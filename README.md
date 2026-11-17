@@ -44,7 +44,9 @@ dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.7.2.tgz
 
 ## 面板能做什么
 
-- **进展**：项目/分支切换，后端视图（合入、CI、验收、门禁），任务视图
+- **进展**：项目/分支切换，后端视图（合入、CI、验收、门禁），任务视图。没自动匹配到 PR
+  的后端会列出候选 PR，点「固定」即可，固定按分支分别记录
+- **看板重启**：看板仓库有新提交后标题栏提示「看板代码已更新」，一键重启（终端里起的也行）
 - **设备**：GPU 机群状态，可按厂商筛选（机群跨项目共用，独立于分支）
 - **任务**：详情页看计划、消息、进展和对话，并可发送后续消息；新建任务可选分支下拉、
   provider（codex / claude / flagscale）、就地补远端工作目录。新建**只准备不启动** ——
@@ -84,6 +86,18 @@ fast-forward；技能根里的真实目录绝不删除。
 
 完整的安全边界、已知限制和自动更新细节见
 [插件 README](integrations/dsh-plugin/README.md)。
+
+## 发布新版本（维护者）
+
+```sh
+python scripts/release_dsh_plugin.py 0.7.3 --dry-run   # 只看会做什么
+python scripts/release_dsh_plugin.py 0.7.3 --publish --sync
+```
+
+它会改 `integrations/dsh-plugin/package.json` 和 README 里的版本号、打 `.tgz`。
+`--publish` 提交、打 tag `dsh-plugin-v<版本>`、推送并建 GitHub Release；
+`--sync` 把新包装进本机 `~/.dsh/fl-plugin-upgrade-workflow`，并同步到 profile 里
+以 `link:` 引用的插件目录。
 
 ## 更多文档
 
