@@ -958,6 +958,28 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
             if target.path == "/api/code-version":
                 self._json(200, code_version.snapshot())
                 return
+            if target.path == "/api/dev-branch":
+                # Local control only: the share gateway does not forward this route.
+                if monitor is None or not hasattr(monitor, "dev_branches"):
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Branch monitor is not configured"})
+                    return
+                try:
+                    query = parse_qs(target.query, keep_blank_values=True)
+                    if set(query) - {"project", "branch", "fresh"} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("Invalid dev branch query")
+                    from fl_dashboard.monitoring.dev_branches import suggest
+                    branch = query.get("branch", [""])[0]
+                    result = {"suggestion": suggest(monitor._branches())}
+                    if branch:
+                        monitor._validate_branch(branch)
+                        result["status"] = monitor.dev_branches().status(
+                            branch, force=query.get("fresh", [""])[0] == "1")
+                    self._json(200, result)
+                except (ValueError, MonitorError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": f"Dev branch status unavailable: {exc}"})
+                return
             if target.path == "/api/capabilities":
                 self._json(200, {"read_only": False, "sessions": sessions is not None,
                                  "refresh": monitor is not None, "workflow": engine is not None,
@@ -1338,6 +1360,27 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         # already running predates the pin. The panel polls.
                         project.invalidate_status(branch=result["branch"])
                         self._json(200, {**result, "refreshing": True})
+                elif target in ("/api/dev-branch/create", "/api/dev-branch/enable-ci"):
+                    # Writes to GitHub as the signed-in user; local control only,
+                    # the share gateway does not forward these routes.
+                    if monitor is None or not hasattr(monitor, "dev_branches"):
+                        self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Branch monitor is not configured"})
+                    else:
+                        manager = monitor.dev_branches()
+                        if target.endswith("/create"):
+                            if set(body) - {"source", "target", "sync", "retire"}:
+                                raise WorkflowError("Creating a dev branch accepts only source, target, sync and retire")
+                            if any(not isinstance(body.get(key, True), bool) for key in ("sync", "retire")):
+                                raise WorkflowError("sync and retire must be booleans")
+                            if not all(isinstance(body.get(key), str) for key in ("source", "target")):
+                                raise WorkflowError("source and target branch names are required")
+                            result = manager.create(body["source"], body["target"], sync=body.get("sync", True),
+                                                    retire=body.get("retire", True))
+                        else:
+                            if set(body) - {"branch"} or not isinstance(body.get("branch"), str):
+                                raise WorkflowError("Enabling CI accepts only branch")
+                            result = manager.enable_ci(body["branch"])
+                        self._json(200, result)
                 elif target == "/api/start":
                     engine.launch(dry_run=body.get("dry_run", False) is True)
                     self._json(HTTPStatus.ACCEPTED, {"accepted": True})

@@ -30,6 +30,28 @@ window.__ModuleLoader__.load({
         pinnedHint: 'Chosen by hand for this branch; outranks the config and automatic matching.',
         unpinHint: 'Go back to the configured or automatically matched PR.',
         draft: 'draft',
+        devTitle: 'New version dev branch',
+        devCi: 'CI',
+        devCiOn: 'on',
+        devCiOff: 'off',
+        devCiUnknown: 'unknown',
+        devCiPending: number => `PR #${number} to enable CI is waiting for merge`,
+        devEnableCi: 'Enable CI',
+        devEnableCiConfirm: branch => `This opens a PR that adds ${branch} to the CI trigger branches. Continue?`,
+        devSync: 'Forward sync',
+        devSyncFrom: (source, active) => `from ${source} (${active ? 'running' : 'not active'})`,
+        devSyncNone: 'none',
+        devSetupPending: number => `Sync setup PR #${number} is waiting for merge; sync starts once merged`,
+        devSource: 'Source branch',
+        devTarget: 'New branch',
+        devWithSync: 'Also set up forward sync (workflow files go through a PR)',
+        devRetire: 'Disable the previous sync workflow',
+        devCreate: 'Create branch',
+        devCreating: 'Creating…',
+        devCreateConfirm: (source, target) => `This creates ${target} on GitHub from the latest commit of ${source}. CI stays off on the new branch. Continue?`,
+        devCreated: target => `Created ${target}`,
+        devStep: step => ({ 'branch-created': 'branch created', 'branch-exists': 'branch already existed', 'setup-pr': 'sync setup PR opened' })[step] || step,
+        devNote: 'The new branch starts at the latest source commit. CI does not run on it until you enable it.',
         gateStale: commit => `Gate evidence exists, but for older commit ${commit}; the gate counts only runs at the current branch HEAD.`,
         gateMissing: 'No gate evidence has been uploaded for the current branch HEAD.',
         running: 'Running',
@@ -306,6 +328,28 @@ window.__ModuleLoader__.load({
         pinnedHint: '在本分支上手动指定，优先于配置和自动匹配。',
         unpinHint: '恢复为配置或自动匹配的 PR。',
         draft: '草稿',
+        devTitle: '新版本 dev 分支',
+        devCi: 'CI',
+        devCiOn: '已开启',
+        devCiOff: '已关闭',
+        devCiUnknown: '未知',
+        devCiPending: number => `开启 CI 的 PR #${number} 待合并`,
+        devEnableCi: '开启 CI',
+        devEnableCiConfirm: branch => `将提交一个 PR，把 ${branch} 加入 CI 触发分支。继续？`,
+        devSync: '自动同步',
+        devSyncFrom: (source, active) => `来自 ${source}（${active ? '运行中' : '未启用'}）`,
+        devSyncNone: '无',
+        devSetupPending: number => `同步配置 PR #${number} 待合并，合并后开始同步`,
+        devSource: '来源分支',
+        devTarget: '新分支',
+        devWithSync: '同时配置自动同步 PR（通过 PR 提交工作流）',
+        devRetire: '停用旧的同步工作流',
+        devCreate: '创建分支',
+        devCreating: '创建中…',
+        devCreateConfirm: (source, target) => `将在 GitHub 上从 ${source} 的最新提交直接创建 ${target}，新分支默认不跑 CI。继续？`,
+        devCreated: target => `已创建 ${target}`,
+        devStep: step => ({ 'branch-created': '分支已创建', 'branch-exists': '分支已存在', 'setup-pr': '同步配置 PR 已提交' })[step] || step,
+        devNote: '新分支从来源分支最新提交切出；CI 默认不触发，需要时点“开启 CI”。',
         gateStale: commit => `已有门禁证据，但属于旧提交 ${commit}；门禁只认当前分支 HEAD 上的运行。`,
         gateMissing: '当前分支 HEAD 上还没有上传过门禁证据。',
         running: '运行中',
@@ -2643,6 +2687,8 @@ window.__ModuleLoader__.load({
       // The dashboard owns tasks created outside this plugin, and there are
       // normally many of them. Default to the ones created here.
       const [mineOnly, setMineOnly] = useCached(scope, 'mineOnly', true)
+      // Bumped after a dev branch is created so the picker lists it.
+      const [branchesEpoch, setBranchesEpoch] = React.useState(0)
 
       // The branch list also reports the dashboard's current branch, which is
       // the default selection until the user picks another.
@@ -2657,7 +2703,7 @@ window.__ModuleLoader__.load({
           })
           .catch(failure => { if (alive) setError(String(failure.message)) })
         return () => { alive = false }
-      }, [project.id, running])
+      }, [project.id, running, branchesEpoch])
 
       const load = React.useCallback(async () => {
         if (!running) return
@@ -2834,6 +2880,17 @@ window.__ModuleLoader__.load({
             : null,
           !status && !error ? h(Skeleton, { rows: 5, label: t.loading }) : null,
           tab === 'backends' && status ? h(BackendTable, { status, t, onPin: pinPr, pinning }) : null,
+          tab === 'backends'
+            ? h(DevBranchCard, {
+              t,
+              project,
+              branch: (status && status.branch) || branch,
+              onCreated: target => {
+                setBranchesEpoch(value => value + 1)
+                setBranch(target)
+              },
+            })
+            : null,
           tab === 'tasks'
             ? h(React.Fragment, null,
               h(RepoCard, { t, project }),
@@ -2865,6 +2922,141 @@ window.__ModuleLoader__.load({
      * be explicitly confirmed. A command they run themselves is the clearest
      * form of that.
      */
+    /*
+     * New version dev branch: CI and forward-sync state of the shown branch,
+     * plus cutting the next dev branch from the latest one.
+     *
+     * Both writes reach GitHub as the signed-in user, so each takes a second
+     * click on a button that states exactly what will happen. The branch is
+     * created directly; workflow changes (sync setup, enabling CI) go through
+     * PRs, so the shown state stays "pending" until those merge.
+     */
+    function DevBranchCard({ t, project, branch, onCreated }) {
+      const scope = `dev:${project.id}`
+      const [info, setInfo] = useCached(scope, `info:${branch || ''}`, null)
+      const [error, setError] = React.useState(null)
+      const [source, setSource] = React.useState('')
+      const [target, setTarget] = React.useState('')
+      const [sync, setSync] = React.useState(true)
+      const [retire, setRetire] = React.useState(true)
+      const [confirming, setConfirming] = React.useState(null)
+      const [busy, setBusy] = React.useState(null)
+      const [done, setDone] = React.useState(null)
+
+      const load = React.useCallback(async fresh => {
+        try {
+          const path = readPath('/api/dev-branch', { project: project.id, branch: branch || undefined })
+          const body = await callJson(fresh ? `${path}&fresh=1` : path)
+          setInfo(body)
+          setError(body && body.error ? String(body.error) : null)
+          const suggestion = (body && body.suggestion) || {}
+          setSource(previous => previous || suggestion.source || '')
+          setTarget(previous => previous || suggestion.target || '')
+        } catch (failure) {
+          setError(String(failure.message))
+        }
+      }, [project.id, branch])
+
+      React.useEffect(() => { load(false) }, [load])
+
+      const post = async (action, payload) => {
+        setBusy(action)
+        setError(null)
+        setDone(null)
+        try {
+          const body = await callJson(`${BASE}${action}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project: project.id, ...payload }),
+          })
+          if (body && body.error) throw new Error(String(body.error))
+          return body
+        } catch (failure) {
+          setError(String(failure.message))
+          return null
+        } finally {
+          setBusy(null)
+          setConfirming(null)
+        }
+      }
+
+      const create = async () => {
+        const body = await post('dev-branch-create', { source, target, sync, retire })
+        if (!body) return
+        setDone([t.devCreated(target), ...(body.steps || []).map(t.devStep)].join(' · '))
+        onCreated(target)
+      }
+
+      const enableCi = async () => {
+        const body = await post('dev-branch-enable-ci', { branch })
+        if (body) await load(true)
+      }
+
+      const status = info && info.status
+      const ci = status && status.ci
+      const syncInfo = status && status.sync
+      const DEV = /^\d+\.\d+\.\d+-dev$/
+      const valid = DEV.test(source) && DEV.test(target) && source !== target
+
+      return h('div', { className: 'flup-card' },
+        h('h3', { className: 'flup-card-title' }, t.devTitle),
+        status && status.exists !== false
+          ? h(React.Fragment, null,
+            h('p', { className: 'flup-meta' },
+              `${t.devCi}: `,
+              h('span', { className: `flup-tag ${ci && ci.enabled ? '' : 'flup-tag-warn'}` },
+                !ci || !ci.known ? t.devCiUnknown : ci.enabled ? t.devCiOn : t.devCiOff),
+              ci && ci.pr ? h('span', null, ' ', h('a', {
+                className: 'flup-link', href: String(ci.pr.url || ''), target: '_blank', rel: 'noreferrer noopener',
+              }, t.devCiPending(ci.pr.number))) : null,
+              ci && ci.known && !ci.enabled && !ci.pr && DEV.test(branch || '')
+                ? h('span', null, ' ',
+                  confirming === 'ci'
+                    ? h('button', {
+                      className: 'flup-btn flup-btn-sm flup-btn-accent', type: 'button', disabled: Boolean(busy),
+                      onClick: enableCi,
+                    }, busy ? h(Pending, { label: t.devEnableCi }) : t.devEnableCiConfirm(branch))
+                    : h('button', {
+                      className: 'flup-btn flup-btn-sm', type: 'button', disabled: Boolean(busy),
+                      onClick: () => setConfirming('ci'),
+                    }, t.devEnableCi))
+                : null),
+            h('p', { className: 'flup-meta' },
+              `${t.devSync}: `,
+              syncInfo && syncInfo.source ? t.devSyncFrom(syncInfo.source, syncInfo.active) : t.devSyncNone,
+              syncInfo && syncInfo.setup_pr ? h('span', null, ' · ', h('a', {
+                className: 'flup-link', href: String(syncInfo.setup_pr.url || ''), target: '_blank', rel: 'noreferrer noopener',
+              }, t.devSetupPending(syncInfo.setup_pr.number))) : null))
+          : null,
+        h('div', { className: 'flup-form' },
+          h('label', { className: 'flup-field' },
+            h('span', { className: 'flup-label' }, t.devSource),
+            h('input', { className: 'flup-input', value: source, onChange: event => setSource(event.target.value.trim()) })),
+          h('label', { className: 'flup-field' },
+            h('span', { className: 'flup-label' }, t.devTarget),
+            h('input', { className: 'flup-input', value: target, onChange: event => setTarget(event.target.value.trim()) })),
+          h('label', { className: 'flup-check' },
+            h('input', { type: 'checkbox', checked: sync, onChange: event => setSync(event.target.checked) }),
+            t.devWithSync),
+          sync
+            ? h('label', { className: 'flup-check' },
+              h('input', { type: 'checkbox', checked: retire, onChange: event => setRetire(event.target.checked) }),
+              t.devRetire)
+            : null,
+          h('p', { className: 'flup-meta' }, t.devNote),
+          h('div', null,
+            confirming === 'create'
+              ? h('button', {
+                className: 'flup-btn flup-btn-accent', type: 'button', disabled: Boolean(busy) || !valid, onClick: create,
+              }, busy ? h(Pending, { label: t.devCreating }) : t.devCreateConfirm(source, target))
+              : h('button', {
+                className: 'flup-btn', type: 'button', disabled: Boolean(busy) || !valid,
+                onClick: () => setConfirming('create'),
+              }, t.devCreate)),
+          done ? h('p', { className: 'flup-ok' }, `✓ ${done}`) : null,
+          error ? h('p', { className: 'flup-err' }, `${t.error}: ${error}`) : null))
+    }
+
     function RepoCard({ t, project }) {
       const ctx = React.useContext(PluginContext)
       const scope = `repo:${project.id}`

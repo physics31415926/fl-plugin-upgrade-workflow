@@ -1111,6 +1111,19 @@ class BranchMonitor:
                 "branches": self._branches(), "models": self.models, "modes": self.modes,
                 "cases": cases, "branch_ci": branch_ci, "backends": backends, "errors": errors}
 
+    def fetch_branch(self, branch: str) -> None:
+        """Bring one remote branch into the local tracking refs."""
+        self._validate_branch(branch)
+        remote = self._resolved_remote(allow_tracking_only=False)
+        self._git("fetch", "--no-tags", remote, f"+refs/heads/{branch}:refs/remotes/{remote}/{branch}", timeout=30)
+
+    def dev_branches(self):
+        """The GitHub-side dev branch manager for this monitored repository."""
+        if getattr(self, "_dev_branches", None) is None:
+            from fl_dashboard.monitoring.dev_branches import DevBranchManager
+            self._dev_branches = DevBranchManager(self.github_repo, fetch=self.fetch_branch)
+        return self._dev_branches
+
     def refresh_branch(self, branch: str | None = None) -> dict[str, Any]:
         branch = branch or self.branch
         self._validate_branch(branch)

@@ -53,6 +53,7 @@ const READ_PATHS = new Set([
   '/api/adaptation-tasks',
   '/api/codex-health',
   '/api/agent-providers',
+  '/api/dev-branch',
 ])
 
 /**
@@ -2482,6 +2483,7 @@ export function apply(ctx, rawConfig) {
           const query = new URLSearchParams()
           if (project) query.set('project', project)
           if (branch) query.set('branch', branch)
+          if (path === '/api/dev-branch' && url.searchParams.get('fresh') === '1') query.set('fresh', '1')
           const suffix = query.size ? `?${query.toString()}` : ''
           let upstream
           try {
@@ -3546,6 +3548,57 @@ export function apply(ctx, rawConfig) {
               }
             }
             sendJson(res, upstream.status, accepted)
+            return
+          }
+          if (action === 'dev-branch-create' || action === 'dev-branch-enable-ci') {
+            const raw = await readBody(req)
+            let parsed
+            try {
+              parsed = JSON.parse(raw || '{}')
+            } catch {
+              sendJson(res, 400, { error: 'body must be JSON' })
+              return
+            }
+            const projectId = typeof parsed?.project === 'string' ? parsed.project : ''
+            const DEV = /^\d+\.\d+\.\d+-dev$/
+            let body
+            if (action === 'dev-branch-create') {
+              const { source, target } = parsed ?? {}
+              const sync = parsed?.sync ?? true
+              const retire = parsed?.retire ?? true
+              if (!projectId || !DEV.test(source ?? '') || !DEV.test(target ?? '')
+                || typeof sync !== 'boolean' || typeof retire !== 'boolean') {
+                sendJson(res, 400, { error: 'project, source and target dev branches are required' })
+                return
+              }
+              body = { source, target, sync, retire }
+            } else {
+              const branch = parsed?.branch
+              if (!projectId || !DEV.test(branch ?? '')) {
+                sendJson(res, 400, { error: 'project and a dev branch are required' })
+                return
+              }
+              body = { branch }
+            }
+            if (!current && !(await syncAdoption())) {
+              sendJson(res, 503, { error: 'dashboard is not running' })
+              return
+            }
+            const route = action === 'dev-branch-create' ? 'create' : 'enable-ci'
+            const upstream = await callUpstream(
+              config.port,
+              'POST',
+              `/api/dev-branch/${route}?project=${encodeURIComponent(projectId)}`,
+              JSON.stringify(body),
+              SLOW_UPSTREAM_TIMEOUT_MS,
+            )
+            res.writeHead(upstream.status, {
+              'Content-Type': upstream.contentType,
+              'Content-Length': Buffer.byteLength(upstream.text),
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+            })
+            res.end(upstream.text)
             return
           }
           if (action === 'pin-pr') {
