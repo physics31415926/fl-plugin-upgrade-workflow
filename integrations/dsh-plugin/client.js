@@ -15,7 +15,8 @@ window.__ModuleLoader__.load({
         heading: 'FL adaptation workbench',
         start: 'Start',
         stop: 'Stop',
-        reload: 'Reload',
+        reload: 'Re-read',
+        reloadHint: 'Re-reads what the dashboard already holds. Contacts neither GitHub nor any machine.',
         restart: 'Restart dashboard',
         restarting: 'Restarting…',
         codeStale: 'Code updated — restart needed',
@@ -79,6 +80,8 @@ window.__ModuleLoader__.load({
         updateCheck: 'Check for updates',
         updateDone: 'Updated to',
         updateRestart: 'Reload the window to run the new version.',
+        updateSaved: 'Installed; restart the Harness to run',
+        updateNeedsRestart: 'The new version is installed and starts with the next Harness restart.',
         updateLinkedHint: 'This plugin runs from a local checkout, so a release cannot be installed over it. Update it with git.',
         updateUnsupportedHint: 'This Harness build cannot install plugins from the panel.',
         updateCheckFailed: 'The update check failed',
@@ -93,6 +96,7 @@ window.__ModuleLoader__.load({
         tabBackends: 'Backends',
         tabDevices: 'Devices',
         tabTasks: 'Tasks',
+        tabDev: 'Version branches',
         backend: 'Backend',
         integration: 'Merge',
         ci: 'CI',
@@ -201,11 +205,20 @@ window.__ModuleLoader__.load({
         evDiff: '[diff updated]',
         evConnection: '[connection]',
         // Collection
-        refreshBranch: 'Refresh branch',
-        refreshBranchHint: 'Runs git fetch against the configured remote. Synchronous, and limited to one manual refresh per branch every 30 seconds.',
+        refreshBranch: 'Re-collect',
+        refreshBranchHint: 'Re-collects everything shown for this branch: git fetch, then backend PRs, CI and gates, the version-branch card and the task list. Runs in the background; the page updates when it ends. At most once per branch every 30 seconds.',
+        elapsedCollecting: seconds => `Collecting… (${seconds} s)`,
+        collectDone: 'Collected just now',
+        collectThrottled: 'Collected less than 30 s ago; showing that result',
+        prCandidatesCount: count => `No PR matched · ${count} candidate${count === 1 ? '' : 's'}`,
+        sumMatched: (matched, total) => `PR matched ${matched}/${total}`,
+        sumCiPassed: count => `CI passed ${count}`,
+        sumCiFailed: count => `CI failed ${count}`,
+        sumGateStale: count => `Gate stale ${count}`,
+        gateStaleSumHint: 'Gate evidence exists only for older commits of these backends; they need a new gate run on the current HEAD.',
         refreshDevices: 'Refresh devices',
-        refreshDevicesHint: 'Opens SSH sessions to the GPU hosts to re-read their counters. Ignored while a round is already in flight.',
-        collectionNote: 'Background collection runs inside the dashboard and starts with it: branch snapshots refresh about every minute, device readings every 5 minutes. There is no separate switch; the buttons above only skip the wait.',
+        refreshDevicesHint: 'Opens SSH sessions to every GPU host of this project to re-read their counters. Runs in the background; ignored while a round is already in flight.',
+        collectionNote: 'Background collection runs inside the dashboard and starts with it: branch snapshots refresh about every minute, device readings every 5 minutes. There is no separate switch; this button only skips the wait.',
         // Workspace
         workspaceReady: 'Code is in the sidebar',
         workspaceAdd: 'Add code to sidebar',
@@ -313,7 +326,8 @@ window.__ModuleLoader__.load({
         heading: 'FL 适配工作台',
         start: '启动',
         stop: '停止',
-        reload: '刷新',
+        reload: '重新读取',
+        reloadHint: '只重新读取看板已有的数据，不访问 GitHub，也不连接任何机器。',
         restart: '重启看板',
         restarting: '重启中…',
         codeStale: '代码已更新，需要重启',
@@ -377,6 +391,8 @@ window.__ModuleLoader__.load({
         updateCheck: '检查更新',
         updateDone: '已更新到',
         updateRestart: '重新加载窗口即可运行新版本。',
+        updateSaved: '已安装，需重启 DSH 后运行',
+        updateNeedsRestart: '新版本已经装好，下次重启 DSH 时生效。',
         updateLinkedHint: '当前插件是从本地检出加载的，不能用发布包覆盖。请用 git 更新。',
         updateUnsupportedHint: '当前 Harness 构建不支持从面板安装插件。',
         updateCheckFailed: '检查更新失败',
@@ -391,6 +407,7 @@ window.__ModuleLoader__.load({
         tabBackends: '后端',
         tabDevices: '设备',
         tabTasks: '任务',
+        tabDev: '版本分支',
         backend: '后端',
         integration: '合入',
         ci: 'CI',
@@ -498,11 +515,20 @@ window.__ModuleLoader__.load({
         evDiff: '[更新 diff]',
         evConnection: '[连接]',
         // 采集
-        refreshBranch: '重新采集分支',
-        refreshBranchHint: '对配置的远端执行 git fetch。同步执行，每个分支 30 秒内只接受一次手动刷新。',
+        refreshBranch: '重新采集',
+        refreshBranchHint: '重新采集本分支显示的全部内容：git fetch，然后是各后端 PR、CI、门禁，版本分支卡片和任务列表。后台运行，结束后页面自动更新。每个分支 30 秒内最多一次。',
+        elapsedCollecting: seconds => `采集中…（已用 ${seconds} 秒）`,
+        collectDone: '刚刚采集完成',
+        collectThrottled: '30 秒内刚采集过，显示的是那次结果',
+        prCandidatesCount: count => `未匹配 PR · ${count} 个候选`,
+        sumMatched: (matched, total) => `已匹配 PR ${matched}/${total}`,
+        sumCiPassed: count => `CI 通过 ${count}`,
+        sumCiFailed: count => `CI 失败 ${count}`,
+        sumGateStale: count => `门禁过期 ${count}`,
+        gateStaleSumHint: '这些后端的门禁证据只对应旧提交，需要在当前 HEAD 上重新跑门禁。',
         refreshDevices: '重新采集设备',
-        refreshDevicesHint: '通过 SSH 连到 GPU 机器重读计数。该项目已有采集在进行时会被忽略。',
-        collectionNote: '后台采集在看板进程内运行，随看板一起启动：分支快照约每分钟一次，设备读数每 5 分钟一次。没有单独的开关，上面的按钮只是不等下一轮。',
+        refreshDevicesHint: '通过 SSH 连到本项目的所有 GPU 机器重读计数。后台运行；已有采集在进行时会被忽略。',
+        collectionNote: '后台采集在看板进程内运行，随看板一起启动：分支快照约每分钟一次，设备读数每 5 分钟一次。没有单独的开关，这个按钮只是不等下一轮。',
         // 工作区
         workspaceReady: '代码已在左侧',
         workspaceAdd: '把代码加到左侧',
@@ -930,6 +956,8 @@ window.__ModuleLoader__.load({
 .flup-inline-note { margin-left: var(--flup-s1); font-size: 11px; }
 .flup-muted { color: var(--dsw-alias-label-secondary); }
 .flup-pr-candidates { display: flex; flex-direction: column; gap: var(--flup-s1); margin-top: var(--flup-s1); font-size: 11px; }
+.flup-pr-candidates > summary { cursor: pointer; }
+.flup-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--flup-s2); margin: 0 0 var(--flup-s2); font-size: 12px; }
 .flup-pr-candidate { display: flex; align-items: center; gap: var(--flup-s1); min-width: 0; }
 .flup-pr-title { flex: 1; min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
 /* Fields that belong to the checkbox above them, indented to say so. */
@@ -1705,11 +1733,12 @@ window.__ModuleLoader__.load({
       }, [])
 
       if (done && done.changed) {
-        // The new code is on disk but this page still runs the old module, so
-        // the honest report is "installed, reload to use it".
-        return h('span', { className: 'flup-state', title: t.updateRestart },
-          h(Dot, { status: 'online' }),
-          `${t.updateDone} ${done.to}`,
+        // Saved but waiting for a Harness restart is reported as such; a live
+        // install only needs this page to pick up the new client module.
+        const restart = Boolean(done.restart)
+        return h('span', { className: 'flup-state', title: restart ? t.updateNeedsRestart : t.updateRestart },
+          h(Dot, { status: restart ? 'unknown' : 'online' }),
+          restart ? `${t.updateSaved} ${done.to}` : `${t.updateDone} ${done.to}`,
         )
       }
 
@@ -1859,8 +1888,10 @@ window.__ModuleLoader__.load({
       if (backend.pr) return null
       const candidates = Array.isArray(backend.prCandidates) ? backend.prCandidates : []
       if (!candidates.length) return h('div', { className: 'flup-inline-note flup-muted' }, t.noPrCandidates)
-      return h('div', { className: 'flup-pr-candidates' },
-        h('span', { className: 'flup-muted' }, t.prCandidates),
+      // Collapsed by default: a list per unmatched backend pushed the table
+      // rows apart. `details` keeps the toggle native and keyboard-operable.
+      return h('details', { className: 'flup-pr-candidates', open: busy || undefined },
+        h('summary', { className: 'flup-muted' }, t.prCandidatesCount(candidates.length)),
         candidates.map(row => h('div', { key: row.number, className: 'flup-pr-candidate' },
           row.url
             ? h('a', { className: 'flup-link', href: String(row.url), target: '_blank', rel: 'noreferrer noopener', title: row.title }, `#${row.number}`)
@@ -1896,13 +1927,34 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Counts across the backend rows, so the table opens with its verdict. */
+    function backendSummary(backends) {
+      const ok = ['passed', 'success', 'merged', 'ok', 'completed']
+      const word = value => String((value && typeof value === 'object' ? value.status : value) || '').toLowerCase()
+      return {
+        total: backends.length,
+        matched: backends.filter(row => row.pr).length,
+        ciPassed: backends.filter(row => ok.includes(word(row.ci))).length,
+        ciFailed: backends.filter(row => ['failed', 'failure', 'error'].includes(word(row.ci))).length,
+        gateStale: backends.filter(row => row.gate && row.gate.status === 'stale').length,
+      }
+    }
+
     function BackendTable({ status, t, onPin, pinning }) {
       const backends = (status && Array.isArray(status.backends)) ? status.backends : []
       if (!backends.length) return h('p', { className: 'flup-empty' }, t.noBackends)
       // Same vendor colours as the fleet view. A backend here and a machine
       // vendor there are the same hardware, so they should look related.
       const hues = huePalette(backends.map(backend => backend.label || backend.id))
-      return h('table', { className: 'flup-table' },
+      const sum = backendSummary(backends)
+      return h(React.Fragment, null,
+        h('p', { className: 'flup-summary' },
+          h('span', null, t.sumMatched(sum.matched, sum.total)),
+          h('span', null, t.sumCiPassed(sum.ciPassed)),
+          sum.ciFailed ? h('span', { className: 'flup-tag flup-tag-warn' }, t.sumCiFailed(sum.ciFailed)) : null,
+          sum.gateStale ? h('span', { title: t.gateStaleSumHint }, t.sumGateStale(sum.gateStale)) : null,
+        ),
+        h('table', { className: 'flup-table' },
         h('thead', null, h('tr', null,
           h('th', null, t.backend),
           h('th', null, t.integration),
@@ -1951,7 +2003,7 @@ window.__ModuleLoader__.load({
             h('td', { className: 'flup-num' }, h(GateCell, { gate, t })),
           )
         })),
-      )
+      ))
     }
 
     /**
@@ -2097,10 +2149,12 @@ window.__ModuleLoader__.load({
           h('button', {
             className: 'flup-btn flup-btn-accent',
             type: 'button',
-            disabled: busy,
+            disabled: busy || Boolean(devices && devices.refreshing),
             title: t.refreshDevicesHint,
             onClick: refresh,
-          }, busy ? h(Pending, { label: t.refreshDevices }) : t.refreshDevices),
+          }, busy || (devices && devices.refreshing)
+            ? h(Pending, { label: t.refreshing })
+            : t.refreshDevices),
         ),
         h('p', { className: 'flup-note' }, t.devicesNote),
         /*
@@ -2743,21 +2797,57 @@ window.__ModuleLoader__.load({
        * outside this machine and stays an explicit button. The device
        * equivalent lives in the device view, with its own fleet.
        */
+      /*
+       * One collection of this branch covers everything under the branch bar:
+       * git fetch, backends/PR/CI/gate, the version-branch card and the task
+       * list. The dashboard is asked to start it and answers at once
+       * (`wait: false`); a collection takes minutes, longer than any request
+       * timeout, so the panel polls branch-status until it goes idle and
+       * shows the elapsed time meanwhile.
+       */
+      const [collectStart, setCollectStart] = React.useState(null)
+      const [collectNote, setCollectNote] = React.useState(null)
+      const [devEpoch, setDevEpoch] = React.useState(0)
+      const [, setTick] = React.useState(0)
+      React.useEffect(() => {
+        if (!collectStart) return undefined
+        const timer = setInterval(() => setTick(value => value + 1), 1_000)
+        return () => clearInterval(timer)
+      }, [collectStart])
       const refresh = React.useCallback(async () => {
+        const target = branch || undefined
         setBusy(true)
+        setCollectNote(null)
+        setError(null)
         try {
-          await callJson(`${BASE}refresh`, {
+          const started = await callJson(`${BASE}refresh`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: '/api/branch-refresh', project: project.id, branch: branch || undefined }),
+            body: JSON.stringify({ path: '/api/branch-refresh', project: project.id, branch: target, wait: false }),
           })
+          if (started && started.collection && started.collection.throttled) {
+            setCollectNote(t.collectThrottled)
+            setStatus(started)
+            return
+          }
+          setCollectStart(Date.now())
+          const deadline = Date.now() + 15 * 60_000
+          for (;;) {
+            await new Promise(done => setTimeout(done, 3_000))
+            const body = await callJson(readPath('/api/branch-status', { project: project.id, branch: target }))
+            setStatus(body)
+            if (!(body && body.collection && body.collection.refreshing) || Date.now() > deadline) break
+          }
           await load()
+          setDevEpoch(value => value + 1)
+          setCollectNote(t.collectDone)
         } catch (failure) {
           setError(String(failure.message))
         } finally {
+          setCollectStart(null)
           setBusy(false)
         }
-      }, [project.id, branch, load])
+      }, [project.id, branch, load, t])
 
       /*
        * Pin (number) or unpin (null) a backend's PR on the shown branch. The
@@ -2822,8 +2912,10 @@ window.__ModuleLoader__.load({
       // branch picker that does not affect them.
       const tabs = [
         ['backends', t.tabBackends],
+        ['dev', t.tabDev],
         ['tasks', t.tabTasks],
       ]
+      const elapsed = collectStart ? Math.max(0, Math.round((Date.now() - collectStart) / 1000)) : 0
 
       return h(React.Fragment, null,
         h('div', { className: 'flup-sub' },
@@ -2852,18 +2944,20 @@ window.__ModuleLoader__.load({
           tag ? h('span', { className: 'flup-tag' }, tag) : null,
           h('span', { className: 'flup-spacer' }),
           // Background collection runs on its own; this forces a round early.
+          collectNote && !busy ? h('span', { className: 'flup-muted' }, collectNote) : null,
+          // Collection has no start/stop: it begins with the dashboard process
+          // and runs on fixed intervals. The tooltip says so, and what one
+          // forced round covers.
           h('button', {
             className: 'flup-btn flup-btn-accent',
             type: 'button',
             disabled: busy,
-            title: t.refreshBranchHint,
+            title: `${t.refreshBranchHint}\n\n${t.collectionNote}`,
             onClick: refresh,
-          }, busy ? h(Pending, { label: t.refreshBranch }) : t.refreshBranch),
+          }, busy
+            ? h(Pending, { label: collectStart ? t.elapsedCollecting(elapsed) : t.refreshBranch })
+            : t.refreshBranch),
         ),
-        // Collection has no start/stop: it begins with the dashboard process
-        // and runs on fixed intervals. Say so, so the absent button is not
-        // read as a missing feature.
-        h('p', { className: 'flup-note' }, t.collectionNote),
         h('div', { className: 'flup-tabs', role: 'tablist' }, tabs.map(([id, text]) => h('button', {
           key: id,
           className: 'flup-tab',
@@ -2880,11 +2974,12 @@ window.__ModuleLoader__.load({
             : null,
           !status && !error ? h(Skeleton, { rows: 5, label: t.loading }) : null,
           tab === 'backends' && status ? h(BackendTable, { status, t, onPin: pinPr, pinning }) : null,
-          tab === 'backends'
+          tab === 'dev'
             ? h(DevBranchCard, {
               t,
               project,
               branch: (status && status.branch) || branch,
+              epoch: devEpoch,
               onCreated: target => {
                 setBranchesEpoch(value => value + 1)
                 setBranch(target)
@@ -2931,7 +3026,7 @@ window.__ModuleLoader__.load({
      * created directly; workflow changes (sync setup, enabling CI) go through
      * PRs, so the shown state stays "pending" until those merge.
      */
-    function DevBranchCard({ t, project, branch, onCreated }) {
+    function DevBranchCard({ t, project, branch, epoch, onCreated }) {
       const scope = `dev:${project.id}`
       const [info, setInfo] = useCached(scope, `info:${branch || ''}`, null)
       const [error, setError] = React.useState(null)
@@ -2958,6 +3053,11 @@ window.__ModuleLoader__.load({
       }, [project.id, branch])
 
       React.useEffect(() => { load(false) }, [load])
+      // A branch re-collection also re-reads this card from GitHub.
+      const firstEpoch = React.useRef(epoch)
+      React.useEffect(() => {
+        if (epoch !== firstEpoch.current) load(true)
+      }, [epoch, load])
 
       const post = async (action, payload) => {
         setBusy(action)
@@ -4298,6 +4398,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             disabled: busy,
             onClick: () => { dropCache(); load() },
+            title: t.reloadHint,
           }, t.reload),
           /*
            * Restart, offered only when the running process is behind the code

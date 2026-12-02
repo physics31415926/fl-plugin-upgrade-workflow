@@ -1344,7 +1344,12 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         branch = body.get("branch")
                         if branch is not None and not isinstance(branch, str):
                             raise WorkflowError("branch must be a string")
-                        self._json(200, project.refresh_status(branch=branch))
+                        # ``wait: false`` starts the collection and answers at
+                        # once; the panel polls branch-status until it ends.
+                        wait = body.get("wait", True)
+                        if not isinstance(wait, bool):
+                            raise WorkflowError("wait must be a boolean")
+                        self._json(200, project.refresh_status(branch=branch, wait=wait))
                 elif target == "/api/pin-pr":
                     if monitor is None or not hasattr(monitor, "pin_pr"):
                         self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Branch monitor is not configured"})

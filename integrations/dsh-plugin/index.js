@@ -10,7 +10,8 @@
 
 import { request as httpRequest } from 'node:http'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { gunzipSync } from 'node:zlib'
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { createServer as createSocketServer } from 'node:net'
 import { createHash } from 'node:crypto'
@@ -602,6 +603,53 @@ function selectRelease(payload) {
 }
 
 /**
+ * Read the files of an npm-style release tarball (`package/...`).
+ *
+ * Only what `pack_dsh_plugin.py` produces is accepted: regular files and
+ * directories, GNU long names, pax headers skipped. Every path must stay
+ * inside `package/`; a link, an absolute path or a `..` segment rejects the
+ * whole archive, because these files are written over a plugin directory.
+ * Returns a Map of path (relative to `package/`, `/`-separated) to bytes.
+ */
+function readReleaseTarball(gzipped) {
+  const tar = gunzipSync(gzipped)
+  const files = new Map()
+  const text = (start, length) => {
+    const raw = tar.subarray(start, start + length)
+    const end = raw.indexOf(0)
+    return raw.subarray(0, end === -1 ? raw.length : end).toString('utf8')
+  }
+  let offset = 0
+  let longName = null
+  while (offset + 512 <= tar.length) {
+    if (tar.subarray(offset, offset + 512).every(byte => byte === 0)) break
+    const size = parseInt(text(offset + 124, 12).trim() || '0', 8)
+    if (!Number.isFinite(size) || size < 0) throw new Error('the release archive is malformed')
+    const type = String.fromCharCode(tar[offset + 156] || 48)
+    const prefix = text(offset + 345, 155)
+    let name = longName ?? (prefix ? `${prefix}/${text(offset, 100)}` : text(offset, 100))
+    longName = null
+    const body = tar.subarray(offset + 512, offset + 512 + size)
+    offset += 512 + Math.ceil(size / 512) * 512
+    if (type === 'L') {
+      longName = body.toString('utf8').replace(/\0+$/, '')
+      continue
+    }
+    if (type === 'x' || type === 'g') continue
+    if (type !== '0' && type !== '5') throw new Error('the release archive holds an entry that is not a file')
+    name = name.replace(/\\/g, '/')
+    if (!name.startsWith('package/')) throw new Error('the release archive has an unexpected layout')
+    const relative = name.slice('package/'.length).replace(/\/+$/, '')
+    if (!relative) continue
+    if (relative.split('/').some(part => part === '' || part === '.' || part === '..') || /^[A-Za-z]:/.test(relative)) {
+      throw new Error('the release archive names a path outside the plugin')
+    }
+    if (type === '0') files.set(relative, Buffer.from(body))
+  }
+  return files
+}
+
+/**
  * A readable name for one task.
  *
  * Upstream supplies `title` only for native observer rows and `thread_name`
@@ -1090,28 +1138,63 @@ export function apply(ctx, rawConfig) {
   })()
 
   /*
-   * Whether this profile carries the plugin as a `link:` dependency.
+   * How this plugin is installed, which decides how an update is applied.
    *
-   * A linked install points at a checkout someone edits; installing a
-   * published tarball over it would take that directory out of the loader and
-   * leave their work orphaned, so the button refuses and says why.
+   *   - `store`: a tarball or registry install inside the profile's
+   *     `node_modules`. The plugin manager installs the new tarball.
+   *   - `copy`: a `link:` dependency pointing at a plain directory of release
+   *     files (what the release script syncs into). Nobody edits it, so the
+   *     verified release is unpacked over it and the bundle reloaded.
+   *   - `checkout`: a `link:` dependency inside a git working tree. That is
+   *     someone's source, and a release must never overwrite it.
    *
-   * Decided by resolving this module's real path: pnpm materialises a linked
-   * dependency as a junction to the checkout, which resolves *outside* the
-   * profile's `node_modules`, while a tarball install resolves inside it. That
-   * is a local filesystem fact, so it needs no network and cannot be
-   * misreported by a registry.
+   * Decided from local filesystem facts only: pnpm materialises a linked
+   * dependency as a junction that resolves outside `node_modules`, and a
+   * working tree has a `.git` in the directory or an ancestor.
    */
+  const pluginDir = (() => {
+    try {
+      return realpathSync(new URL('.', import.meta.url))
+    } catch {
+      return null
+    }
+  })()
+  const installMode = (() => {
+    if (!pluginDir) return 'checkout'
+    if (/[\\/]node_modules[\\/]/.test(pluginDir)) return 'store'
+    let dir = pluginDir
+    for (;;) {
+      if (existsSync(join(dir, '.git'))) return 'checkout'
+      const parent = dirname(dir)
+      if (parent === dir) return 'copy'
+      dir = parent
+    }
+  })()
   const linkedInstall = (() => {
     try {
       const real = realpathSync(new URL('.', import.meta.url))
-      return !/[\\/]node_modules[\\/]/.test(real)
+      // A link into a git working tree is a checkout someone edits.
+      return !/[\\/]node_modules[\\/]/.test(real) && installMode === 'checkout'
     } catch {
       // If the question cannot be answered, do not offer an install that might
       // clobber a checkout.
       return true
     }
   })()
+
+  /*
+   * Where verified release tarballs are kept.
+   *
+   * A store install records `file:<tarball>` in the profile manifest, so the
+   * tarball has to outlive the install: a later `pnpm install` of the profile
+   * reads it again. A fixed directory under the Harness home keeps it.
+   */
+  const releaseDir = () => {
+    const home = (typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim())
+      ? process.env.DSH_HOME.trim()
+      : join(homedir(), '.dsh')
+    return join(home, 'fl-upgrade-releases')
+  }
 
   /**
    * The newest release, cached between checks.
@@ -1205,6 +1288,7 @@ export function apply(ctx, rawConfig) {
       // shows the available version and points at the manual route.
       supported: Boolean(manager),
       linked: linkedInstall,
+      mode: installMode,
       installable: Boolean(manager) && newer && !linkedInstall,
     }
   }
@@ -1278,41 +1362,109 @@ export function apply(ctx, rawConfig) {
       }
     }
 
+    const done = { from: installedVersion, to: release.version, verified: Boolean(release.digest), mode: installMode }
+    if (installMode === 'copy') return installCopy(manager, body, done)
+
     /*
      * The manager installs from a path, so the verified bytes are written to
-     * one. The name carries this process's pid so two Harness instances
-     * sharing a temp directory cannot write the same file, and the mode keeps
-     * it readable only by this user.
+     * one. It is kept, not deleted: the profile manifest records the install
+     * as `file:<this tarball>`, and a later `pnpm install` of the profile
+     * reads it again. The mode keeps it readable only by this user.
      */
-    const target = join(tmpdir(), `dsh-fl-upgrade-${release.version}-${process.pid}.tgz`)
+    const target = join(releaseDir(), `physics31415926-fl-upgrade-workflow-${release.version}.tgz`)
     try {
-      await writeFile(target, body, { mode: 0o600 })
+      await mkdir(releaseDir(), { recursive: true })
+      // Written beside the target and renamed, so a half-written file is
+      // never what the manifest points at.
+      await writeFile(`${target}.part`, body, { mode: 0o600 })
+      await rename(`${target}.part`, target)
       const result = await manager.installBundle(target)
-      /*
-       * The manager reports a saved-but-not-live change rather than throwing,
-       * so a missing `applied` is not assumed to mean success: only an
-       * explicit `true` is. `nextStep` is the manager's own instruction for
-       * finishing the change (a restart, usually) and is passed through for
-       * the panel to show instead of being interpreted here.
-       */
-      const applied = result?.applied === true
-      return {
-        ok: applied,
-        changed: applied,
-        from: installedVersion,
-        to: release.version,
-        verified: Boolean(release.digest),
-        nextStep: typeof result?.nextStep === 'string' ? result.nextStep : null,
-        error: applied ? undefined : (typeof result?.nextStep === 'string'
-          ? result.nextStep
-          : 'the install did not complete'),
+      return reportInstall(result, done)
+    } catch (failure) {
+      await rm(`${target}.part`, { force: true }).catch(() => {})
+      return { ok: false, error: redactText(failure?.message, 300) ?? 'the install failed' }
+    }
+  }
+
+  /**
+   * Translate the plugin manager's ChangeResult for the panel.
+   *
+   * `application` is the manager's verdict: `applied` is live now,
+   * `restart-required` is saved and runs after a Harness restart, anything
+   * else did not happen and carries `error.diagnostic`.
+   */
+  function reportInstall(result, done) {
+    const application = typeof result?.application === 'string' ? result.application : 'failed'
+    if (application === 'applied') return { ok: true, changed: true, restart: false, ...done }
+    if (application === 'restart-required') return { ok: true, changed: true, restart: true, ...done }
+    const diagnostic = result?.error?.diagnostic ?? result?.error?.code ?? application
+    return { ok: false, changed: false, error: redactText(String(diagnostic), 300) ?? 'the install did not complete' }
+  }
+
+  /**
+   * Update a copy install: unpack the verified release over the plugin
+   * directory, then reload the bundle so the Harness runs the new files.
+   *
+   * Every file is written beside its target and renamed over it, so a failure
+   * part-way leaves each file either old or new, never truncated. The bundle
+   * reload is scheduled after the reply is sent, because disabling this
+   * bundle stops the plugin that is answering the request.
+   */
+  async function installCopy(manager, body, done) {
+    let files
+    try {
+      files = readReleaseTarball(body)
+    } catch (failure) {
+      return { ok: false, error: redactText(failure?.message, 300) ?? 'the release archive could not be read' }
+    }
+    let manifest
+    try {
+      manifest = JSON.parse(files.get('package.json')?.toString('utf8') ?? 'null')
+    } catch {
+      manifest = null
+    }
+    if (!manifest || manifest.version !== done.to || !files.has('index.js') || !files.has('client.js')) {
+      return { ok: false, error: 'the release archive does not contain this plugin' }
+    }
+    const bundle = await linkedBundleName(manager)
+    try {
+      for (const [relative, bytes] of files) {
+        const destination = join(pluginDir, ...relative.split('/'))
+        await mkdir(dirname(destination), { recursive: true })
+        await writeFile(`${destination}.part`, bytes)
+        await rename(`${destination}.part`, destination)
       }
     } catch (failure) {
-      return { ok: false, error: redactText(failure?.message, 300) ?? 'the install failed' }
-    } finally {
-      // Best effort: a leftover tarball in temp is harmless, and failing to
-      // remove it must not turn a successful install into an error.
-      await rm(target, { force: true }).catch(() => {})
+      return { ok: false, error: redactText(failure?.message, 300) ?? 'the files could not be written' }
+    }
+    if (!bundle) return { ok: true, changed: true, restart: true, ...done }
+    setTimeout(() => {
+      void (async () => {
+        try {
+          await manager.setBundleEnabled(bundle, false)
+        } finally {
+          await manager.setBundleEnabled(bundle, true)
+        }
+      })().catch(() => {})
+    }, 500)
+    return { ok: true, changed: true, restart: false, reloading: true, ...done }
+  }
+
+  /**
+   * The profile bundle whose `link:` source is this plugin's directory.
+   *
+   * The profile may install the plugin under an alias, so the name is looked
+   * up by source rather than assumed from package.json.
+   */
+  async function linkedBundleName(manager) {
+    try {
+      const normalize = value => String(value).replace(/^link:/, '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+      const own = normalize(pluginDir)
+      const bundles = await manager.listBundles()
+      const match = bundles.find(item => item?.installed && typeof item.source === 'string' && normalize(item.source) === own)
+      return match?.name ?? null
+    } catch {
+      return null
     }
   }
 
@@ -3661,6 +3813,9 @@ export function apply(ctx, rawConfig) {
             const forward = {}
             if (typeof parsed?.branch === 'string') forward.branch = parsed.branch
             if (typeof parsed?.profile_id === 'string') forward.profile_id = parsed.profile_id
+            // A branch collection takes minutes; the panel asks it to start and
+            // polls branch-status, rather than holding this request open.
+            if (path === '/api/branch-refresh' && parsed?.wait === false) forward.wait = false
             const project = typeof parsed?.project === 'string' && parsed.project
               ? `?project=${encodeURIComponent(parsed.project)}`
               : ''

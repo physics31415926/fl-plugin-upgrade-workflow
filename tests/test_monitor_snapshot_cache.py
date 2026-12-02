@@ -318,6 +318,24 @@ class MonitorSnapshotCacheTests(unittest.TestCase):
         self.assertTrue(self.monitor.entered.wait(5))
         self.monitor.release.set()
 
+    def test_refresh_without_wait_answers_while_collection_runs(self):
+        cache = self.cache(refresh_interval=0)
+        cache.refresh("main")
+        self.monitor.release.clear()
+        self.monitor.entered.clear()
+        started = time.monotonic()
+        view = cache.refresh("main", throttle=False, wait=False)
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertTrue(view["collection"]["refreshing"])
+        self.assertTrue(self.monitor.entered.wait(5))
+        self.monitor.release.set()
+
+    def test_throttled_refresh_says_so(self):
+        cache = self.cache(refresh_interval=0)
+        cache.refresh("main")
+        view = cache.refresh("main", wait=False)
+        self.assertTrue(view["collection"].get("throttled"))
+
     def test_returned_values_cannot_mutate_cached_snapshot(self):
         cache = self.cache()
         value = cache.refresh()

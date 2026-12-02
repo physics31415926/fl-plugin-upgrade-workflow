@@ -185,9 +185,11 @@ class MonitorSnapshotCache:
                 self._begin(branch, entry, manual=False)
             return self._view(branch, entry)
 
-    def refresh(self, branch=None, *, throttle=True):
+    def refresh(self, branch=None, *, throttle=True, wait=True):
         # ``throttle=False`` is for a local state change (a PR pin) that the
         # next snapshot must reflect; the 30 s guard exists for repeated clicks.
+        # ``wait=False`` starts (or joins) the collection and answers at once,
+        # for callers that poll instead of holding a request open for minutes.
         with self._lock:
             branch, entry = self._entry(branch)
             if self._closed:
@@ -195,9 +197,13 @@ class MonitorSnapshotCache:
             if entry.flight is not None:
                 flight = entry.flight
             elif throttle and entry.last_manual is not None and time.monotonic() - entry.last_manual < 30:
-                return self._view(branch, entry)
+                value = self._view(branch, entry)
+                value["collection"]["throttled"] = True
+                return value
             else:
                 flight = self._begin(branch, entry, manual=True)
+            if not wait:
+                return self._view(branch, entry)
         flight.wait()
         with self._lock:
             return self._view(branch, entry, cached=False)

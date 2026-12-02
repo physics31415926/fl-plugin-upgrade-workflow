@@ -207,7 +207,93 @@ test('the download is size-capped, digest-checked and redirect-checked', () => {
   assert(block.includes('response.url'), 'inspects the final URL');
   assert(block.includes('isReleaseDownloadHost(landed.hostname)'), 're-checks the landing host');
   assert(block.includes('mode: 0o600'), 'writes the tarball private to this user');
-  assert(block.includes('rm(target'), 'removes the tarball afterwards');
+  // The profile manifest records `file:<tarball>`, so the tarball must outlive
+  // the install; it goes to a fixed directory, never the temp directory.
+  assert(block.includes('releaseDir()'), 'keeps the tarball in the release directory');
+  assert.equal(block.includes('tmpdir()'), false, 'never installs from a temp file');
+  assert.equal(/finally\s*\{[^}]*rm\(target/.test(block), false, 'does not delete the installed tarball');
+});
+
+test('the install verdict is read from the manager\'s `application` field', () => {
+  const block = host.slice(host.indexOf('function reportInstall'), host.indexOf('async function installCopy'));
+  assert(block.includes("application === 'applied'"), 'applied is success');
+  assert(block.includes("application === 'restart-required'"), 'restart-required is saved, not failed');
+  assert(block.includes('error?.diagnostic'), 'a failure shows the manager diagnostic');
+  assert.equal(host.includes('result?.applied'), false, 'the nonexistent `applied` field is not read');
+});
+
+test('a copy install is unpacked over its directory; a git checkout is refused', () => {
+  const mode = host.slice(host.indexOf('const installMode'), host.indexOf('const linkedInstall'));
+  assert(mode.includes("'.git'"), 'a git working tree is detected');
+  assert(mode.includes("return 'checkout'"), 'and treated as a checkout');
+  assert(mode.includes("return 'copy'"), 'a plain linked directory is a copy');
+  const run = host.slice(host.indexOf('async function runUpdate'), host.indexOf('function reportInstall'));
+  assert(run.includes("installMode === 'copy'"), 'copies take the unpack path');
+  const copy = host.slice(host.indexOf('async function installCopy'), host.indexOf('async function linkedBundleName'));
+  assert(copy.includes('readReleaseTarball'), 'unpacks the verified bytes');
+  assert(copy.includes('manifest.version !== done.to'), 'checks the archive is the advertised version');
+  assert(copy.includes('rename('), 'replaces files atomically');
+  assert(copy.includes('setBundleEnabled'), 'reloads the bundle');
+});
+
+const { readReleaseTarball } = (() => {
+  const start = host.indexOf('function readReleaseTarball(');
+  const end = host.indexOf('\n}\n', start);
+  const sandbox = { Buffer, gunzipSync: require('node:zlib').gunzipSync };
+  vm.runInNewContext(`${host.slice(start, end + 3)}\nglobalThis.out = { readReleaseTarball }`, sandbox);
+  return sandbox.out;
+})();
+
+/** Build a ustar archive from [name, content, type] rows and gzip it. */
+function tarball(rows) {
+  const blocks = [];
+  for (const [name, content = '', type = '0'] of rows) {
+    const body = Buffer.from(content);
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 100);
+    header.write('0000644\0', 100);
+    header.write('0000000\0', 108);
+    header.write('0000000\0', 116);
+    header.write(body.length.toString(8).padStart(11, '0') + '\0', 124);
+    header.write('00000000000\0', 136);
+    header.write('        ', 148);
+    header.write(type, 156);
+    header.write('ustar\0', 257);
+    header.write('00', 263);
+    let sum = 0;
+    for (const byte of header) sum += byte;
+    header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return require('node:zlib').gzipSync(Buffer.concat(blocks));
+}
+
+test('the release reader returns the package files', () => {
+  const files = readReleaseTarball(tarball([
+    ['package/package.json', '{"version":"1.2.3"}'],
+    ['package/locale/', '', '5'],
+    ['package/locale/zh.json', '{}'],
+  ]));
+  assert.deepEqual([...files.keys()].sort(), ['locale/zh.json', 'package.json']);
+  assert.equal(files.get('package.json').toString(), '{"version":"1.2.3"}');
+});
+
+test('the release reader rejects paths and entries that could escape', () => {
+  assert.throws(() => readReleaseTarball(tarball([['package/../evil.js', 'x']])), /outside/);
+  assert.throws(() => readReleaseTarball(tarball([['other/index.js', 'x']])), /layout/);
+  assert.throws(() => readReleaseTarball(tarball([['package/link', '', '2']])), /not a file/);
+});
+
+test('the real release archive reads back with its files', () => {
+  const dist = path.join(__dirname, '..', 'dist');
+  if (!fs.existsSync(dist)) return;
+  const archive = fs.readdirSync(dist).filter(name => name.endsWith('.tgz')).sort().pop();
+  if (!archive) return;
+  const files = readReleaseTarball(fs.readFileSync(path.join(dist, archive)));
+  for (const name of ['index.js', 'client.js', 'package.json', 'cordis.patch.yml']) {
+    assert(files.has(name), `${archive} carries ${name}`);
+  }
 });
 
 test('a linked checkout is never overwritten by a release', () => {
