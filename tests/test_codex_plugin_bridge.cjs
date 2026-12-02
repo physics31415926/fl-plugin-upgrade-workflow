@@ -1,0 +1,416 @@
+/* Exercise the installed, self-contained plugin through its public MCP wire. */
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const http = require('node:http')
+const os = require('node:os')
+const path = require('node:path')
+const readline = require('node:readline')
+const { spawn, spawnSync } = require('node:child_process')
+const { once } = require('node:events')
+const { test, before, after } = require('node:test')
+
+const repo = path.resolve(__dirname, '..')
+const scratchRoot = path.resolve(process.env.TMPDIR || os.tmpdir())
+let temporary, checkout, installed, fake, client, port
+const requests = []
+let reply = () => ({ status: 200, body: {} })
+
+function connectMcp(env = {}) {
+  const child = spawn(process.execPath, [path.join(installed, 'server.mjs')], {
+    cwd: temporary,
+    windowsHide: true,
+    env: { ...process.env, FL_WORKFLOW_REPO: checkout, FL_WORKFLOW_PORT: String(port),
+      FL_WORKFLOW_PROJECTS_CONFIG: path.join(checkout, 'runs', 'configured', 'projects.json'), ...env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let nextId = 1, stderr = ''
+  const waiting = new Map()
+  const unexpected = [], unexpectedWaiters = []
+  child.stdin.on('error', () => { /* the process exit handler rejects pending requests */ })
+  child.stderr.on('data', data => { stderr = (stderr + data).slice(-16000) })
+  const lines = readline.createInterface({ input: child.stdout })
+  lines.on('line', line => {
+    let message
+    try { message = JSON.parse(line) } catch {
+      for (const pending of waiting.values()) {
+        clearTimeout(pending.timer)
+        pending.reject(new Error(`Non-JSON MCP stdout: ${line}`))
+      }
+      waiting.clear()
+      return
+    }
+    const pending = waiting.get(message.id)
+    if (pending) {
+      waiting.delete(message.id)
+      clearTimeout(pending.timer)
+      pending.resolve(message)
+    } else {
+      const observer = unexpectedWaiters.shift()
+      if (observer) { clearTimeout(observer.timer); observer.resolve(message) }
+      else unexpected.push(message)
+    }
+  })
+  child.on('exit', (code, signal) => {
+    for (const pending of waiting.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(new Error(`MCP exited (${code ?? signal}): ${stderr}`))
+    }
+    waiting.clear()
+  })
+  child.on('error', error => {
+    for (const pending of waiting.values()) {
+      clearTimeout(pending.timer)
+      pending.reject(error)
+    }
+    waiting.clear()
+  })
+  return {
+    child,
+    request(method, params, timeout = 20000, fragmentAt) {
+      const id = nextId++
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiting.delete(id)
+          reject(new Error(`Timed out waiting for ${method}; stderr: ${stderr}`))
+        }, timeout)
+        waiting.set(id, { resolve, reject, timer })
+        const frame = Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+        if (fragmentAt === undefined) child.stdin.write(frame)
+        else {
+          const at = typeof fragmentAt === 'function' ? fragmentAt(frame) : fragmentAt
+          child.stdin.write(frame.subarray(0, at))
+          setTimeout(() => child.stdin.write(frame.subarray(at)), 15)
+        }
+      })
+    },
+    raw(data) { child.stdin.write(data) },
+    nextUnexpected() {
+      if (unexpected.length) return Promise.resolve(unexpected.shift())
+      return new Promise((resolve, reject) => {
+        const observer = { resolve, timer: setTimeout(() => {
+          const at = unexpectedWaiters.indexOf(observer)
+          if (at >= 0) unexpectedWaiters.splice(at, 1)
+          reject(new Error('Timed out waiting for an unsolicited MCP error'))
+        }, 10000) }
+        unexpectedWaiters.push(observer)
+      })
+    },
+    notify(method, params) {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`)
+    },
+    async close() {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const exited = once(child, 'exit')
+      child.stdin.end()
+      const timer = setTimeout(() => child.kill(), 3000)
+      await exited
+      clearTimeout(timer)
+      lines.close()
+    },
+  }
+}
+
+async function initialize(connection) {
+  const response = await connection.request('initialize', {
+    protocolVersion: '2024-11-05', capabilities: {},
+    clientInfo: { name: 'fl-workflow-test', version: '1.0.0' },
+  })
+  assert.equal(response.jsonrpc, '2.0')
+  assert.equal(typeof response.result?.protocolVersion, 'string')
+  assert.equal(typeof response.result?.serverInfo?.name, 'string')
+  const manifest = JSON.parse(fs.readFileSync(path.join(installed, '.codex-plugin', 'plugin.json'), 'utf8'))
+  assert.equal(response.result.serverInfo.version, manifest.version, 'handshake reports the installed plugin version')
+  assert(response.result?.capabilities?.tools)
+  connection.notify('notifications/initialized', {})
+  return response.result
+}
+
+function toolValue(response) {
+  if (response.error) return { error: response.error.message }
+  assert(Array.isArray(response.result?.content), 'MCP tool must return content blocks')
+  const block = response.result.content.find(item => item.type === 'text')
+  assert(block && typeof block.text === 'string', 'MCP tool must return text')
+  try { return JSON.parse(block.text) } catch { return { error: block.text } }
+}
+
+async function invoke(args, connection = client) {
+  const response = await connection.request('tools/call', {
+    name: 'fl_upgrade_dashboard', arguments: args,
+  })
+  return { response, value: toolValue(response) }
+}
+
+function assertFailure(outcome) {
+  assert(outcome.response.error || outcome.response.result?.isError === true ||
+    outcome.value.ok === false || outcome.value.error, 'operation must fail explicitly')
+}
+
+before(async () => {
+  temporary = fs.mkdtempSync(path.join(scratchRoot, 'fl-codex-bridge-'))
+  checkout = path.join(temporary, 'checkout')
+  fs.mkdirSync(path.join(checkout, 'scripts'), { recursive: true })
+  fs.mkdirSync(path.join(checkout, 'fl_dashboard'), { recursive: true })
+  fs.mkdirSync(path.join(checkout, 'runs', 'configured'), { recursive: true })
+  fs.writeFileSync(path.join(checkout, 'scripts', 'flflow.py'), '# fixture entry point\n')
+  fs.writeFileSync(path.join(checkout, 'runs', 'configured', 'projects.json'), '{"projects": []}\n')
+  fake = http.createServer((req, res) => {
+    requests.push({ method: req.method, url: req.url, host: req.headers.host })
+    const target = new URL(req.url, 'http://localhost')
+    const outcome = target.pathname === '/api/projects'
+      ? { status: 200, body: { projects: [{ id: 'vllm', label: 'vLLM-Plugin-FL' }], multi_project: true } }
+      : reply(target)
+    res.writeHead(outcome.status || 200, { 'Content-Type': outcome.text ? 'text/plain' : 'application/json' })
+    res.end(outcome.text ?? JSON.stringify(outcome.body))
+  })
+  fake.listen(0, '127.0.0.1')
+  await once(fake, 'listening')
+  port = fake.address().port
+  const output = path.join(temporary, 'package')
+  const packed = spawnSync(process.env.PYTHON || 'python', [
+    '-B', path.join(repo, 'scripts', 'pack_codex_plugin.py'),
+    '--output-dir', output, '--repo-path', checkout, '--port', String(port),
+  ], { cwd: repo, encoding: 'utf8', windowsHide: true })
+  assert.equal(packed.status, 0, packed.stderr || packed.stdout)
+  installed = path.join(output, 'fl-upgrade-workflow')
+  assert(fs.existsSync(path.join(installed, 'dashboard.mjs')), 'shared implementation ships inside package')
+  client = connectMcp()
+  await initialize(client)
+})
+
+after(async () => {
+  if (client) await client.close()
+  if (fake?.listening) await new Promise(resolve => fake.close(resolve))
+  if (temporary) {
+    assert(path.resolve(temporary).startsWith(scratchRoot + path.sep), 'cleanup stays inside scratch storage')
+    fs.rmSync(temporary, { recursive: true, force: true })
+  }
+})
+
+test('installed plugin speaks MCP and declares a bounded tool schema', async () => {
+  const ping = await client.request('ping', {})
+  assert.deepEqual(ping.result, {})
+  const listed = await client.request('tools/list', {})
+  const tool = listed.result?.tools?.find(row => row.name === 'fl_upgrade_dashboard')
+  assert(tool, 'the dashboard tool is available after initialization')
+  assert.equal(tool.inputSchema.additionalProperties, false)
+  assert.deepEqual([...tool.inputSchema.properties.action.enum].sort(), ['read', 'start', 'status', 'stop'])
+  assert.equal(tool.inputSchema.properties.full, undefined, 'raw responses are not exposed')
+  const missing = await client.request('unimplemented/method', {})
+  assert.equal(missing.error?.code, -32601)
+  assert.equal(requests.length, 0, 'installation and MCP initialization do not start or query a dashboard')
+})
+
+test('malformed and oversized messages recover at the next complete JSON line', async () => {
+  client.raw('{invalid JSON\n')
+  const malformed = await client.nextUnexpected()
+  assert.equal(malformed.id, null)
+  assert.equal(malformed.error?.code, -32700)
+  client.raw(`"${'x'.repeat(1024 * 1024 + 20)}"\n`)
+  const oversized = await client.nextUnexpected()
+  assert.equal(oversized.id, null)
+  assert.equal(oversized.error?.code, -32600)
+  assert.deepEqual((await client.request('ping', {})).result, {})
+})
+
+test('an existing dashboard is adopted without taking ownership or stopping it', async () => {
+  const status = (await invoke({ action: 'status' })).value
+  assert.equal(status.configured, true)
+  assert.equal(status.running, true)
+  assert.equal(status.managed, false)
+  assert.equal(status.adopted, true)
+  assert.equal(status.dashboardUrl, `http://127.0.0.1:${port}/`)
+  const start = await invoke({ action: 'start' })
+  assert.equal(start.value.state?.running ?? start.value.running, true)
+  assertFailure(await invoke({ action: 'stop' }))
+  assert.equal((await invoke({ action: 'status' })).value.running, true)
+  assert(requests.every(request => request.method === 'GET'), 'adoption never sends control requests')
+})
+
+test('invalid optional launch settings do not hide a running shared dashboard', async () => {
+  const launchFile = path.join(checkout, 'runs', 'configured', 'launch.json')
+  try {
+    for (const saved of [null, [], 42, 'invalid']) {
+      fs.writeFileSync(launchFile, JSON.stringify(saved))
+      const state = (await invoke({ action: 'status' })).value
+      assert.equal(state.configured, true)
+      assert.equal(state.configReason, null)
+      assert.equal(state.running, true)
+      assert.equal(state.managed, false)
+      assert.equal(state.adopted, true)
+      assert.equal((await invoke({ action: 'start' })).value.ok, true)
+    }
+  } finally {
+    fs.rmSync(launchFile, { force: true })
+  }
+})
+
+test('read paths and arguments reject mutation, raw output and arbitrary destinations', async () => {
+  for (const args of [
+    { action: 'delete' },
+    { action: 'read', path: '/api/codex-sessions' },
+    { action: 'read', path: '/api/agent-settings' },
+    { action: 'read', path: '/api/logs' },
+    { action: 'read', path: 'https://example.invalid/api/projects' },
+    { action: 'read', path: '/api/projects?token=secret' },
+    { action: 'read', path: '/api/projects', full: true },
+    { action: 'read', path: '/api/branches', branch: ['dev'] },
+    { action: 'status', path: '/api/projects' },
+  ]) assertFailure(await invoke(args))
+  const unknown = await client.request('tools/call', { name: 'missing-tool', arguments: {} })
+  assertFailure({ response: unknown, value: toolValue(unknown) })
+  assert(requests.every(request => request.method === 'GET' &&
+    new URL(request.url, 'http://localhost').pathname === '/api/projects'))
+})
+
+test('read queries preserve branch names and rewrite the loopback Host', async () => {
+  reply = () => ({ body: { branch: 'feature/a & b', branches: ['feature/a & b'] } })
+  const { value } = await invoke({ action: 'read', path: '/api/branches', project: 'vllm', branch: 'feature/a & b' })
+  assert.equal(value.ok, true)
+  assert.equal(value.summarized, true)
+  const request = requests.findLast(row => row.url.startsWith('/api/branches'))
+  const target = new URL(request.url, 'http://localhost')
+  assert.equal(target.searchParams.get('project'), 'vllm')
+  assert.equal(target.searchParams.get('branch'), 'feature/a & b')
+  assert.equal(target.searchParams.size, 2)
+  assert.equal(request.host, `127.0.0.1:${port}`)
+})
+
+test('UTF-8 characters survive a transport chunk split inside a multibyte character', async () => {
+  const branch = '适配/分支'
+  reply = () => ({ body: { branch, branches: [branch] } })
+  const response = await client.request('tools/call', {
+    name: 'fl_upgrade_dashboard',
+    arguments: { action: 'read', path: '/api/branches', project: 'vllm', branch },
+  }, 20000, bytes => bytes.indexOf(Buffer.from('适')) + 1)
+  const value = toolValue(response)
+  assert.equal(value.ok, true)
+  assert.equal(value.body.branch, branch)
+  const request = requests.findLast(row => row.url.startsWith('/api/branches'))
+  assert.equal(new URL(request.url, 'http://localhost').searchParams.get('branch'), branch)
+})
+
+test('task summaries keep progress but drop machine details and redact agent prose', async () => {
+  reply = () => ({ body: { tasks: [{
+    id: 'task-1', backend: 'cuda', branch: 'dev', status: 'running',
+    worktree: '/root/private/work', ssh_alias: 'private-machine',
+    ssh_connection: 'operator@private-machine', remote_workspace: '/root/private/work',
+    rollout_path: 'C:\\private\\history', goal: 'private-machine raw diagnostic',
+    progress_summary: 'checking /home/operator/build',
+    last_agent_message: 'checked C:\\private\\project via operator@gpu-secret at 10.1.2.3',
+    plan: [{ step: 'test /root/private/work', status: 'in_progress' }],
+  }] } })
+  const { value } = await invoke({ action: 'read', path: '/api/adaptation-tasks', project: 'vllm' })
+  assert.equal(value.ok, true)
+  assert.equal(value.body.tasks[0].status, 'running')
+  assert.equal(value.body.tasks[0].backend, 'cuda')
+  const encoded = JSON.stringify(value)
+  for (const leak of ['private-machine', '/root/private', '/home/operator', 'C:\\\\private',
+    'operator@', 'gpu-secret', '10.1.2.3', 'ssh_alias', 'rollout_path', 'remote_workspace']) {
+    assert.equal(encoded.includes(leak), false, `leaked ${leak}`)
+  }
+  assert(encoded.includes('[path]'))
+  assert(encoded.includes('[host]'))
+})
+
+test('device and branch summaries preserve evidence while removing private diagnostics', async () => {
+  reply = target => target.pathname === '/api/devices'
+    ? { body: { updated_at: '2026-01-02T03:04:05Z', summary: { total: 2 }, hosts: [{
+      id: 'node-1', label: 'GPU 10.1.2.3', backend: 'cuda', verdict: 'available',
+      ssh_connection: 'operator@private-machine', identity_file: '/root/private/key.pem',
+      accel: { total: 2, free: 1, busy: 1, cards: [{ processes: [{ command: '/root/private/train.py' }] }] },
+    }] } }
+    : { body: { branch: 'dev', head: 'a'.repeat(40), observed_at: '2026-01-02T03:04:05Z',
+      errors: ['failed git in /root/private/checkout using operator@private-machine'],
+      collection: { status: 'error', error: 'cannot read /root/private/checkout at 10.1.2.3' },
+      backends: [{ id: 'cuda', ci: { status: 'passed', scope: 'accepted' },
+        gate: { status: 'passed', total: 2, passed: 2, source_thread: '/root/private/session', audit_sources: ['secret'] } }],
+    } }
+  const devices = (await invoke({ action: 'read', path: '/api/devices' })).value
+  assert.equal(devices.body.updated_at, '2026-01-02T03:04:05Z')
+  assert.equal(devices.body.hosts[0].accel.free, 1)
+  const branch = (await invoke({ action: 'read', path: '/api/branch-status', project: 'vllm', branch: 'dev' })).value
+  assert.equal(branch.body.error_count, 1)
+  assert.equal(branch.body.backends[0].ci.status, 'passed')
+  const encoded = JSON.stringify([devices, branch])
+  for (const leak of ['/root/private', '10.1.2.3', 'private-machine', 'identity_file', 'source_thread', 'audit_sources', 'processes']) {
+    assert.equal(encoded.includes(leak), false, `leaked ${leak}`)
+  }
+})
+
+test('HTTP and JSON failures return explicit errors without raw diagnostics', async () => {
+  for (const status of [503, 200]) {
+    reply = () => ({ status, text: 'traceback /root/private/settings using operator@private-machine' })
+    const outcome = await invoke({ action: 'read', path: '/api/branch-status', project: 'vllm' })
+    assertFailure(outcome)
+    const encoded = JSON.stringify(outcome)
+    assert.equal(encoded.includes('/root/private'), false)
+    assert.equal(encoded.includes('operator@private-machine'), false)
+  }
+})
+
+test('another loopback service is neither adopted, overwritten nor stopped', async () => {
+  const foreignRequests = []
+  const foreign = http.createServer((req, res) => {
+    foreignRequests.push({ method: req.method, url: req.url })
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end('{"service":"unrelated"}')
+  })
+  foreign.listen(0, '127.0.0.1')
+  await once(foreign, 'listening')
+  const isolated = connectMcp({ FL_WORKFLOW_PORT: String(foreign.address().port) })
+  try {
+    await initialize(isolated)
+    const status = (await invoke({ action: 'status' }, isolated)).value
+    assert.equal(status.running, false)
+    assert.equal(status.adopted, false)
+    assertFailure(await invoke({ action: 'start' }, isolated))
+    assert.equal((await invoke({ action: 'stop' }, isolated)).value.ok, true)
+    assert.equal(foreign.listening, true)
+    assert(foreignRequests.every(row => row.method === 'GET' && row.url === '/api/projects'))
+  } finally {
+    await isolated.close()
+    await new Promise(resolve => foreign.close(resolve))
+  }
+})
+
+test('a dashboard started by this MCP instance uses fixed loopback arguments and can be stopped', async () => {
+  const reservation = http.createServer()
+  reservation.listen(0, '127.0.0.1')
+  await once(reservation, 'listening')
+  const ownPort = reservation.address().port
+  await new Promise(resolve => reservation.close(resolve))
+  const marker = path.join(temporary, 'started.json')
+  fs.writeFileSync(path.join(checkout, 'scripts', 'flflow.py'), `import json, os, sys\nfrom http.server import BaseHTTPRequestHandler, HTTPServer\nfrom pathlib import Path\nargs = sys.argv[1:]\nPath(os.environ['TEST_FL_WORKFLOW_STARTED']).write_text(json.dumps({'args': args, 'pid': os.getpid()}))\nclass Handler(BaseHTTPRequestHandler):\n    def do_GET(self):\n        body = json.dumps({'projects': [], 'multi_project': True}).encode()\n        self.send_response(200)\n        self.send_header('Content-Length', str(len(body)))\n        self.end_headers()\n        self.wfile.write(body)\n    def log_message(self, *args):\n        pass\nHTTPServer(('127.0.0.1', int(args[args.index('--port') + 1])), Handler).serve_forever()\n`)
+  // A stale host-specific launcher must never provide executable argv to MCP.
+  fs.writeFileSync(path.join(checkout, 'runs', 'configured', 'launch.json'), JSON.stringify({
+    python: 'unexpected-program', arguments: ['serve', '--host', '0.0.0.0', '--port', '1'],
+  }))
+  const owned = connectMcp({
+    FL_WORKFLOW_PORT: String(ownPort),
+    FL_WORKFLOW_PYTHON: process.env.PYTHON || 'python',
+    TEST_FL_WORKFLOW_STARTED: marker,
+  })
+  try {
+    await initialize(owned)
+    const started = await invoke({ action: 'start' }, owned)
+    assert.equal(started.value.ok, true, JSON.stringify(started.value))
+    const status = (await invoke({ action: 'status' }, owned)).value
+    assert.equal(status.running, true)
+    assert.equal(status.managed, true)
+    assert.equal(status.adopted, false)
+    const launch = JSON.parse(fs.readFileSync(marker, 'utf8'))
+    assert.deepEqual(launch.args, ['serve', '--projects-config',
+      path.join(checkout, 'runs', 'configured', 'projects.json'), '--host', '127.0.0.1', '--port', String(ownPort)])
+    const stopped = await invoke({ action: 'stop' }, owned)
+    assert.equal(stopped.value.ok, true)
+    assert.equal((await invoke({ action: 'status' }, owned)).value.running, false)
+  } finally {
+    // Stop only the fixture process whose PID was recorded by our own script.
+    try { await invoke({ action: 'stop' }, owned) } catch {}
+    await owned.close()
+    if (fs.existsSync(marker)) {
+      const pid = JSON.parse(fs.readFileSync(marker, 'utf8')).pid
+      try { process.kill(pid) } catch {}
+    }
+  }
+})

@@ -1,0 +1,291 @@
+/** Local Codex MCP transport. The packaged dashboard.mjs is the Harness module;
+ * only its pure request/projection helpers are used, never its plugin apply(). */
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dashboardBridge } from './dashboard.mjs'
+
+const { readPaths, slowReadPaths, callUpstream, summarizeUpstream, redactText } = dashboardBridge
+const MAX_MESSAGE_BYTES = 1024 * 1024
+const MAX_RESULT_BYTES = 256 * 1024
+const ROOT = dirname(fileURLToPath(import.meta.url))
+const VERSION = JSON.parse(readFileSync(join(ROOT, '.codex-plugin', 'plugin.json'), 'utf8')).version
+
+export function loadSettings(root = ROOT, env = process.env) {
+  const file = join(root, 'settings.json')
+  const settings = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  if (!settings || Array.isArray(settings) || typeof settings !== 'object') throw new Error('invalid plugin settings')
+  return {
+    repoPath: env.FL_WORKFLOW_REPO ?? settings.repoPath ?? '',
+    port: env.FL_WORKFLOW_PORT ?? settings.port ?? 8766,
+    pythonPath: env.FL_WORKFLOW_PYTHON ?? settings.pythonPath ?? '',
+    projectsConfig: env.FL_WORKFLOW_PROJECTS_CONFIG ?? settings.projectsConfig ?? '',
+  }
+}
+
+function normalizeSettings(raw) {
+  const port = Number(raw.port ?? 8766)
+  if ((raw.port !== undefined && !['number', 'string'].includes(typeof raw.port))
+    || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error('port must be an integer from 1 to 65535')
+  const path = key => {
+    const value = raw[key] ?? ''
+    if (typeof value !== 'string' || /[\0\r\n]/.test(value)) throw new Error(`invalid ${key}`)
+    if (value && !isAbsolute(value)) throw new Error(`${key} must be absolute`)
+    return value ? resolve(value) : ''
+  }
+  const pythonPath = raw.pythonPath ?? ''
+  if (typeof pythonPath !== 'string' || /[\0\r\n]/.test(pythonPath)) throw new Error('invalid pythonPath')
+  return { port, repoPath: path('repoPath'), projectsConfig: path('projectsConfig'), pythonPath }
+}
+
+// Keep the shared field projections and redact all remaining prose as well.
+// The fallback routes include capability documents, so remove private keys
+// recursively before returning them. No raw/full response mode is exposed.
+const PRIVATE_KEY = /(?:password|secret|token|credential|api[_-]?key|identity[_-]?file|ssh|worktree|workspace|rollout|model_paths|source_thread|audit_sources|description_blocks|base_url|config_path|log_path)/i
+export function sanitize(value, depth = 0) {
+  if (depth > 24) return null
+  if (typeof value === 'string') {
+    return redactText(value.replace(/(?:https?|ssh):\/\/[^\s/]+@[^\s]+/gi, '[url]'), 8000)
+      .replace(/\b(?:sk-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]+/g, '[secret]')
+      .replace(/\/(?:tmp|var|opt|srv|mnt|media|etc)\/[^\s"'<>|)\]]*/g, '[path]')
+  }
+  if (Array.isArray(value)) return value.map(item => sanitize(item, depth + 1))
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key]) => !PRIVATE_KEY.test(key))
+      .map(([key, item]) => [key, sanitize(item, depth + 1)]))
+  }
+  return value
+}
+
+function launchFor(config) {
+  if (!config.repoPath) return { configured: false, reason: 'repoPath-missing' }
+  if (!existsSync(config.repoPath)) return { configured: false, reason: 'repo-missing' }
+  const entry = join(config.repoPath, 'scripts', 'flflow.py')
+  if (!existsSync(entry)) return { configured: false, reason: 'not-a-checkout' }
+  let saved = {}
+  try {
+    const parsed = JSON.parse(readFileSync(join(config.repoPath, 'runs', 'configured', 'launch.json'), 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) saved = parsed
+  } catch { /* optional */ }
+  const argv = Array.isArray(saved.arguments) ? saved.arguments : []
+  const projectIndex = argv.indexOf('--projects-config')
+  const savedProjects = projectIndex >= 0 && typeof argv[projectIndex + 1] === 'string' && isAbsolute(argv[projectIndex + 1])
+    ? argv[projectIndex + 1] : ''
+  const configured = join(config.repoPath, 'runs', 'configured', 'projects.json')
+  const projects = config.projectsConfig || savedProjects || (existsSync(configured) ? configured : join(config.repoPath, 'projects.json'))
+  if (!existsSync(projects)) return { configured: false, reason: 'projects-missing' }
+  // Launch arguments from a saved profile are never executed. Rebuild the
+  // fixed loopback command so a saved bind address or script cannot change it.
+  const python = config.pythonPath || (typeof saved.python === 'string' && saved.python ? saved.python : 'python')
+  return {
+    configured: true,
+    python,
+    argv: ['-u', '-B', entry, 'serve', '--projects-config', projects, '--host', '127.0.0.1', '--port', String(config.port)],
+    cwd: config.repoPath,
+  }
+}
+
+const pause = ms => new Promise(done => setTimeout(done, ms))
+async function portIsFree(port) {
+  return await new Promise(done => {
+    const probe = createServer()
+    probe.once('error', () => done(false))
+    probe.listen(port, '127.0.0.1', () => probe.close(() => done(true)))
+  })
+}
+
+export function createDashboardRuntime(raw = {}) {
+  const config = normalizeSettings(raw)
+  let child = null
+  let starting = null
+  let stopping = null
+
+  async function probe() {
+    try {
+      const reply = await callUpstream(config.port, 'GET', '/api/projects', undefined, 1500)
+      const body = JSON.parse(reply.text)
+      return reply.status === 200 && Array.isArray(body?.projects)
+    } catch { return false }
+  }
+
+  async function status() {
+    const launch = launchFor(config)
+    const running = await probe()
+    return {
+      configured: launch.configured,
+      configReason: launch.reason ?? null,
+      running,
+      managed: Boolean(running && child),
+      adopted: Boolean(running && !child),
+      dashboardUrl: `http://127.0.0.1:${config.port}/`,
+    }
+  }
+
+  async function start() {
+    if (starting) return await starting
+    starting = (async () => {
+      if (stopping) await stopping
+      const state = await status()
+      if (state.running) return { ok: true, already: true, ...state }
+      const launch = launchFor(config)
+      if (!launch.configured) return { ok: false, error: `dashboard is not configured (${launch.reason})`, ...state }
+      if (!(await portIsFree(config.port))) return { ok: false, error: 'port is occupied by another service', ...state }
+      let failure = null
+      // A detached dashboard can also be used by Harness and later chats.
+      // No shell is used, and no child stdout can enter the MCP transport.
+      const owned = spawn(launch.python, launch.argv, {
+        cwd: launch.cwd, windowsHide: true, detached: true, stdio: 'ignore',
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+      })
+      child = owned
+      owned.once('error', () => { failure = 'could not launch Python; check the configured interpreter'; if (child === owned) child = null })
+      owned.once('exit', () => { if (child === owned) child = null })
+      owned.unref()
+      for (let attempt = 0; attempt < 60; attempt++) {
+        if (failure || child !== owned) break
+        if (await probe()) return { ok: true, ...await status() }
+        await pause(250)
+      }
+      if (child === owned) {
+        owned.kill()
+        child = null
+      }
+      return { ok: false, error: failure || 'dashboard did not become ready; start it in a terminal to inspect its startup error', ...await status() }
+    })()
+    try { return await starting } finally { starting = null }
+  }
+
+  async function stop() {
+    if (stopping) return await stopping
+    stopping = (async () => {
+      if (starting) await starting
+      const state = await status()
+      if (!child) {
+        return state.running
+          ? { ok: false, error: 'dashboard was started outside this MCP instance; stop it where it was started', ...state }
+          : { ok: true, already: true, ...state }
+      }
+      const owned = child
+      owned.kill()
+      for (let attempt = 0; child === owned && attempt < 30; attempt++) await pause(100)
+      if (child === owned) return { ok: false, error: 'dashboard has not stopped yet', ...await status() }
+      return { ok: true, ...await status() }
+    })()
+    try { return await stopping } finally { stopping = null }
+  }
+
+  async function read(args) {
+    if (!readPaths.includes(args.path)) return { ok: false, error: 'path must be one of the allowed read endpoints', allowed: readPaths }
+    if (!(await probe())) return { ok: false, error: 'dashboard is not running', ...await status() }
+    const query = new URLSearchParams()
+    for (const key of ['project', 'branch']) if (args[key]) query.set(key, args[key])
+    const suffix = query.size ? `?${query.toString()}` : ''
+    const upstream = await callUpstream(config.port, 'GET', args.path + suffix, undefined, slowReadPaths.includes(args.path) ? 90_000 : 30_000)
+    if (upstream.status >= 400) return { ok: false, status: upstream.status, error: 'dashboard rejected the read request' }
+    let body
+    try { body = JSON.parse(upstream.text) } catch { return { ok: false, error: 'dashboard returned invalid JSON' } }
+    // /api/projects carries public labels as well as per-project filesystem
+    // information on older dashboards; expose its identity fields only.
+    if (args.path === '/api/projects') body = {
+      default_project: body.default_project ?? null,
+      projects: Array.isArray(body.projects) ? body.projects.map(project => ({
+        id: project.id, label: project.label, engine: project.engine,
+        default_branch: project.default_branch,
+      })) : [],
+    }
+    const result = { ok: !body?.error, status: upstream.status, summarized: true, body: sanitize(summarizeUpstream(args.path, body)) }
+    if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT_BYTES) return { ok: false, error: 'summary is too large; select a project or branch' }
+    return result
+  }
+
+  async function execute(args) {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('arguments must be an object')
+    for (const key of Object.keys(args)) if (!['action', 'path', 'project', 'branch'].includes(key)) throw new Error('unknown argument')
+    if (!['status', 'start', 'stop', 'read'].includes(args.action)) throw new Error('unsupported action')
+    for (const key of ['path', 'project', 'branch']) {
+      if (args[key] !== undefined && (typeof args[key] !== 'string' || args[key].length > 1024 || /[\0\r\n]/.test(args[key]))) throw new Error(`invalid ${key}`)
+      if (args.action !== 'read' && args[key] !== undefined) throw new Error('read parameters require action read')
+    }
+    try {
+      if (args.action === 'status') return await status()
+      if (args.action === 'start') return await start()
+      if (args.action === 'stop') return await stop()
+      return await read(args)
+    } catch (error) {
+      return { ok: false, error: sanitize(String(error?.message ?? error)) }
+    }
+  }
+  return { execute }
+}
+
+export const tool = {
+  name: 'fl_upgrade_dashboard',
+  description: 'Read the shared FL adaptation dashboard (projects, PR/CI/acceptance, GPU devices and task progress), get its local page URL, or start/stop this instance\'s local dashboard process. No task execution or credential writes. Reads always return redacted summaries.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['status', 'start', 'stop', 'read'] },
+      path: { type: 'string', enum: readPaths },
+      project: { type: 'string', maxLength: 1024 },
+      branch: { type: 'string', maxLength: 1024 },
+    },
+    required: ['action'], additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+}
+
+export function serveStdio(runtime, input = process.stdin, output = process.stdout) {
+  const send = message => output.write(JSON.stringify(message) + '\n')
+  const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } })
+  async function handle(line) {
+    let request
+    try { request = JSON.parse(line) } catch { fail(null, -32700, 'Parse error'); return }
+    if (!request || Array.isArray(request) || request.jsonrpc !== '2.0' || typeof request.method !== 'string'
+      || (request.id !== undefined && typeof request.id !== 'string' && typeof request.id !== 'number')) {
+      fail(null, -32600, 'Invalid Request'); return
+    }
+    if (request.id === undefined) return
+    const reply = result => send({ jsonrpc: '2.0', id: request.id, result })
+    if (request.method === 'initialize') {
+      const supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
+      reply({ protocolVersion: supported.includes(request.params?.protocolVersion) ? request.params.protocolVersion : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fl-upgrade-workflow', version: VERSION } })
+    } else if (request.method === 'ping') reply({})
+    else if (request.method === 'tools/list') reply({ tools: [tool] })
+    else if (request.method === 'tools/call') {
+      if (request.params?.name !== tool.name) { fail(request.id, -32602, 'Unknown tool'); return }
+      try {
+        const result = await runtime.execute(request.params.arguments ?? {})
+        reply({ content: [{ type: 'text', text: JSON.stringify(result) }], isError: result.ok === false })
+      } catch (error) { fail(request.id, -32602, sanitize(String(error?.message ?? error))) }
+    } else fail(request.id, -32601, 'Method not found')
+  }
+  let buffer = Buffer.alloc(0)
+  let discarding = false
+  input.on('data', chunk => {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    let offset = 0
+    while (offset < data.length) {
+      const newline = data.indexOf(10, offset)
+      const end = newline < 0 ? data.length : newline
+      if (!discarding) {
+        const part = data.subarray(offset, end)
+        if (buffer.length + part.length > MAX_MESSAGE_BYTES) {
+          buffer = Buffer.alloc(0); discarding = true
+          fail(null, -32600, 'Message exceeds size limit')
+        } else buffer = Buffer.concat([buffer, part])
+      }
+      if (newline < 0) break
+      if (!discarding && buffer.length) void handle(buffer.toString('utf8'))
+      buffer = Buffer.alloc(0); discarding = false; offset = newline + 1
+    }
+  })
+  input.on('end', () => { buffer = Buffer.alloc(0) })
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  try { serveStdio(createDashboardRuntime(loadSettings())) }
+  catch { process.stderr.write('Cannot load FL workflow settings; check the installed settings.json and FL_WORKFLOW_* environment variables.\n'); process.exitCode = 1 }
+}

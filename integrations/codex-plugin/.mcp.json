@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "fl_upgrade_workflow": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server.mjs"],
+      "env_vars": [
+        "FL_WORKFLOW_REPO",
+        "FL_WORKFLOW_PORT",
+        "FL_WORKFLOW_PYTHON",
+        "FL_WORKFLOW_PROJECTS_CONFIG"
+      ],
+      "startup_timeout_sec": 10,
+      "tool_timeout_sec": 120
+    }
+  }
+}

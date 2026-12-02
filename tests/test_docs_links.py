@@ -18,6 +18,7 @@ DOCS = [
     "docs/REFERENCE.md",
     "docs/ARCHITECTURE.md",
     "integrations/dsh-plugin/README.md",
+    "integrations/codex-plugin/README.md",
 ]
 
 LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")

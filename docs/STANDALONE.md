@@ -2,9 +2,10 @@
 
 [返回项目首页](../README.md) · [部署与局域网访问](DEPLOYMENT.md)
 
-不装 DeepSeek Harness 也可以用：本项目自带一套浏览器页面，在本机起一个 Python 看板，
-功能和 Harness 面板一致，还多了局域网只读访问和分享链接。两种用法读的是同一份配置和
-同一份采集数据，可以并存 —— Harness 面板本身就是去读这个看板的。
+不装宿主插件也可以用：本项目自带一套浏览器页面，在本机起一个 Python 看板，
+功能和 Harness 面板一致，还多了局域网只读访问和分享链接。浏览器、Harness 和 Codex
+读的是同一份配置和采集数据，可以并存。Codex 的查询工具也连接这个看板，安装方式见
+[Codex 插件说明](../integrations/codex-plugin/README.md)。
 
 ![独立看板页面的适配进展总览](images/dashboard-demo.jpg)
 

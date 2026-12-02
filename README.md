@@ -1,15 +1,37 @@
 # FL 插件适配工作台
 
-**DeepSeek Harness** 插件：在左侧边栏里跟踪 **vLLM-Plugin-FL** 和 **SGLang-Plugin-FL**
-的适配进展 —— 各 backend 的 PR、CI、验收、GPU 设备和 agent 任务，都在一个原生面板里，
-跟随主题和语言，不用 iframe。
+同时支持 **DeepSeek Harness** 和 **Codex**，跟踪 **vLLM-Plugin-FL** 和 **SGLang-Plugin-FL**
+的适配进展：各 backend 的 PR、CI、验收、GPU 设备和 agent 任务。Harness 提供跟随主题和
+语言的原生侧边栏面板；Codex 提供技能和本地 MCP 工具，并连接同一份看板配置与数据。
 
 <!-- 截图待补：Harness 左栏「FL 适配」图标 + 右侧原生面板。 -->
 
-面板读的是本机一个 Python 看板进程；插件负责拉起它、代理它的只读接口、把结果画进面板。
-那个看板也能脱离 Harness 单独用浏览器打开，见[独立使用](docs/STANDALONE.md)。
+两个宿主共用本机 Python 看板，查询共用接口白名单与摘要逻辑。同端口的现有服务会被复用，
+不会重复拉起；各宿主只停止自己启动的进程。完整看板也能用浏览器打开，见
+[独立使用](docs/STANDALONE.md)。
 
 ## 安装
+
+### Codex
+
+从 [Releases](../../releases) 下载 `fl-upgrade-workflow-codex-0.9.0.zip` 并解压到固定目录，
+将解压目录作为本地 marketplace 添加。需要本机 Node.js 22+；看板 checkout、Python 和端口
+可通过环境变量设置，详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
+
+从源码构建时，在本仓库检出中生成不含机器档案或凭据的 Codex 安装目录（`--output-dir` 使用新的绝对路径，
+`--repo-path` 指向本仓库）：
+
+```sh
+python -B scripts/pack_codex_plugin.py --output-dir /absolute/output --repo-path /absolute/checkout
+codex plugin marketplace add /absolute/output
+codex plugin add fl-upgrade-workflow@fl-workflow-local
+```
+
+装好后在新聊天中使用「FL 适配工作台」查询进展或获取看板地址。Codex 不会自动 clone 或启动
+看板；需要时可通过工具启动本机服务。完整操作页面与 Harness 共用，任务启动和凭据录入
+仍在看板页面中完成。安装、配置和工具参数详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
+
+### DeepSeek Harness
 
 从 [Releases](../../releases) 下载 `physics31415926-fl-upgrade-workflow-<版本>.tgz`，在左侧边栏
 **插件 → 添加插件**里填它的**绝对路径**，点安装。需要本机有 **Python 3.11+ 和 Git**
@@ -18,7 +40,7 @@
 命令行等价写法：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.8.1.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.9.0.tgz
 ```
 
 **装好即用，不用先手动 clone 看板仓库。** `repoPath` 留空时，插件首次激活会把看板仓库
