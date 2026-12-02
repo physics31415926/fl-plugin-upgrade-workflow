@@ -83,6 +83,20 @@ class CodeVersionTests(unittest.TestCase):
         self.assertEqual(argv[1:], ["-u", "scripts/flflow.py", "serve", "--port", "8766"])
 
 
+class InheritedOutputTests(unittest.TestCase):
+    def test_a_pipe_is_not_handed_to_the_copy_but_a_file_is(self):
+        import tempfile
+        read_end, write_end = os.pipe()
+        try:
+            with os.fdopen(write_end, "w", closefd=False) as pipe:
+                self.assertIs(code_version._inherited(pipe), code_version.subprocess.DEVNULL)
+        finally:
+            os.close(read_end)
+            os.close(write_end)
+        with tempfile.TemporaryFile("w") as log:
+            self.assertEqual(code_version._inherited(log), log.fileno())
+
+
 class RestartRouteTests(unittest.TestCase):
     def setUp(self):
         self.server = flflow.make_server(None, "127.0.0.1", 0)

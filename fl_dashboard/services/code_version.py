@@ -13,6 +13,7 @@ interpreter arguments, so a restart keeps every flag the operator chose
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import sys
 import threading
@@ -100,11 +101,20 @@ class CodeVersion:
 
 
 def _inherited(stream) -> object:
+    """This process's output handle, if the copy can keep writing to it.
+
+    Only a regular file (a log) or a console survives this process exiting.
+    A pipe belongs to whoever started this process (the plugin reads it) and
+    breaks once that reader goes away; the copy would then fail every request
+    when it logs it, answering with an empty reply.
+    """
     try:
         stream.flush()
-        return stream.fileno()
+        fd = stream.fileno()
+        mode = os.fstat(fd).st_mode
     except (AttributeError, OSError, ValueError):
         return subprocess.DEVNULL
+    return fd if stat.S_ISREG(mode) or stat.S_ISCHR(mode) else subprocess.DEVNULL
 
 
 def respawn(argv: list[str] | None = None) -> subprocess.Popen:
