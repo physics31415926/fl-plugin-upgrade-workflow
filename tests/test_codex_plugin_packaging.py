@@ -1,6 +1,8 @@
 """A Codex install must be self-contained and must never copy runtime state."""
 
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -17,22 +19,24 @@ class CodexPackagingTests(unittest.TestCase):
         self.source = self.root / "source"
         self.manifest = {
             "name": PLUGIN_NAME,
-            "version": "0.7.2",
+            "version": "0.11.0",
             "skills": "./skills/",
             "mcpServers": "./.mcp.json",
             "interface": {"composerIcon": "./assets/icon.svg"},
         }
         self.write(".codex-plugin/plugin.json", json.dumps(self.manifest))
         self.write(".mcp.json", json.dumps({"mcpServers": {
-            "fl_upgrade_workflow": {"command": "node", "args": ["${PLUGIN_ROOT}/server.mjs"]},
+            "fl_upgrade_workflow": {"command": "node", "args": ["./server.mjs"], "cwd": "./"},
         }}))
         self.write("server.mjs", "import { dashboardBridge } from './dashboard.mjs'\r\n")
         self.write("skills/fl-upgrade-workbench/SKILL.md", "---\nname: fl-upgrade-workbench\n---\n")
         self.write("README.md", "# Codex workbench\r\n")
         self.write("assets/icon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\r\n")
+        self.write("ui/workbench.html", "<!doctype html><title>FL workbench</title>\r\n")
         self.shared = self.root / "shared" / "index.js"
         self.shared.parent.mkdir()
         self.shared.write_bytes(b"export const dashboardBridge = {}\r\n")
+        (self.shared.parent / "package.json").write_text(json.dumps({"version": self.manifest["version"]}), encoding="utf-8")
         self.checkout = self.root / "checkout"
         (self.checkout / "scripts").mkdir(parents=True)
         (self.checkout / "scripts" / "flflow.py").write_text("# dashboard entry\n", encoding="utf-8")
@@ -115,9 +119,37 @@ class CodexPackagingTests(unittest.TestCase):
 
     def test_missing_mcp_entry_script_is_rejected_before_any_output(self):
         self.write(".mcp.json", json.dumps({"mcpServers": {
-            "fl_upgrade_workflow": {"command": "node", "args": ["${PLUGIN_ROOT}/missing.mjs"]},
+            "fl_upgrade_workflow": {"command": "node", "args": ["./missing.mjs"], "cwd": "./"},
         }}))
         with self.assertRaisesRegex(ValueError, "absent"):
+            self.pack()
+        self.assertFalse((self.root / "output").exists())
+
+    def test_packaged_mcp_config_starts_the_packaged_entrypoint(self):
+        if shutil.which("node") is None:
+            self.skipTest("Node.js is unavailable")
+        self.write("server.mjs", "import './dashboard.mjs'; process.stdout.write(JSON.stringify({started:true})+'\\n')\n")
+        plugin = self.pack()
+        mcp = json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["fl_upgrade_workflow"]
+        started = subprocess.run([mcp["command"], *mcp["args"]], cwd=plugin / mcp["cwd"],
+                                 text=True, capture_output=True, timeout=10)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertEqual(json.loads(started.stdout), {"started": True})
+
+    def test_mcp_configuration_rejects_literal_placeholders_and_escaping_paths(self):
+        for args, cwd in ((["${PLUGIN_ROOT}/server.mjs"], "./"), (["../server.mjs"], "./"),
+                          (["./server.mjs"], "./../"), (["./server.mjs"], "/tmp")):
+            with self.subTest(args=args, cwd=cwd):
+                self.write(".mcp.json", json.dumps({"mcpServers": {
+                    "fl_upgrade_workflow": {"command": "node", "args": args, "cwd": cwd},
+                }}))
+                with self.assertRaises(ValueError):
+                    self.pack()
+                self.assertFalse((self.root / "output").exists())
+
+    def test_packaging_refuses_host_version_drift(self):
+        (self.shared.parent / "package.json").write_text(json.dumps({"version": "0.10.0"}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "versions must match"):
             self.pack()
         self.assertFalse((self.root / "output").exists())
 

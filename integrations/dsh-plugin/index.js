@@ -483,7 +483,7 @@ function redactText(value, limit) {
   if (typeof value !== 'string') return null
   const clean = value
     // Windows absolute paths, both `C:\x` and the `C:/x` form agents emit.
-    .replace(/[A-Za-z]:[\\/][^\s"'<>|)\]]*/g, '[path]')
+    .replace(/(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'<>|)\]]*/g, '[path]')
     // UNC shares.
     .replace(/\\\\[^\s"'<>|)\]]+/g, '[path]')
     // POSIX home and root-owned working directories.

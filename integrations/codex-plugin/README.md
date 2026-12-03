@@ -1,13 +1,13 @@
 # FL 适配工作台（Codex 插件）
 
-在 Codex 插件列表中安装 FL 适配工作台，通过本地 MCP 工具查看
+在 Codex 内打开 FL 适配工作台，切换项目与分支，查看
 vLLM-Plugin-FL / SGLang-Plugin-FL 的 PR、CI、验收、设备和任务进展。
-完整界面使用现有浏览器看板；DeepSeek Harness 的原生侧栏面板继续使用，
-两个宿主可以共用同一套看板服务、配置和采集数据。
+页面通过 MCP Apps 资源注册，提供全局入口和会话页签，跟随宿主主题；
+DeepSeek Harness 的原生侧栏面板继续使用，两个宿主共用看板服务、配置和采集数据。
 
 ## 依赖
 
-- 支持插件及本地 MCP 的 Codex。
+- 支持插件、本地 MCP、MCP Apps 和全局/会话入口扩展的 Codex 桌面客户端。
 - PATH 上可执行的 Node.js 22+，以及 Python 3.11+、Git。
 - 本仓库的本地 checkout 和已有项目配置；无需安装 pip 或 npm 依赖。
 
@@ -16,7 +16,7 @@ vLLM-Plugin-FL / SGLang-Plugin-FL 的 PR、CI、验收、设备和任务进展�
 
 ## 发布包安装
 
-从仓库 Releases 下载 `fl-upgrade-workflow-codex-0.9.0.zip`，完整解压到固定目录，
+从仓库 Releases 下载 `fl-upgrade-workflow-codex-0.11.1.zip`，完整解压到固定目录，
 保留其中的 `.agents/` 目录，然后添加该解压目录并安装：
 
 ```sh
@@ -50,6 +50,20 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 安装后按 Codex 的提示重新加载插件或新建聊天。可以请求：
 “查看 FL 适配工作台状态”“查看 vLLM 的适配进展”或“打开本机 FL 适配工作台”。
 先检查状态，再按需启动；安装成功与看板已配置、采集成功是不同状态。
+
+## Codex 内页面
+
+使用插件的「FL 适配工作台」入口，或在会话中请求「打开 FL 适配工作台」。
+`fl_upgrade_open` 是独立的空参数页面工具，既可作为全局应用打开，也可在会话内容页签中打开。
+支持的桌面客户端可使用入口深链接：
+`codex://plugins/fl-upgrade-workflow@fl-workflow-local/app/fl_upgrade_open`。
+
+页面包含适配进展、设备和任务三个页签。项目与分支切换会读取对应缓存；
+「刷新」重新读取，「重新采集」提交后台采集并轮询结果。采集中、限流、数据过期和采集错误
+会分别显示，未知或过期结果不会被当作已通过。页面通过宿主工具读取脱敏数据，不直接请求本机 HTTP 接口。
+
+不支持 MCP Apps 的客户端仍可使用文字工具；完整任务管理和凭据录入保留在原看板页面。
+页面注册方式参考 [OpenAI 官方示例](https://github.com/openai/mcp-extensions/tree/main/plugins/bits-and-bolts)。
 
 ## 本机配置
 
@@ -85,6 +99,13 @@ MCP server 为 `fl_upgrade_workflow`，工具为 `fl_upgrade_dashboard`：
 | `start` | 按需启动本机看板；已有看板则复用 |
 | `stop` | 仅停止本 MCP 实例启动的看板 |
 | `read` | 用白名单中的 `path` 及可选 `project` / `branch` 读取脱敏摘要 |
+
+`fl_upgrade_open({})` 打开页面并返回初始状态；
+`fl_upgrade_refresh({target: "branch" | "devices", project, branch?})` 只触发所选分支或设备的后台采集，
+不创建或执行适配任务。采集期间仍可切换页签，后续读取会显示进度。
+
+服务端以包目录为工作目录启动。`.mcp.json` 使用 `args: ["./server.mjs"]` 和 `cwd: "./"`，
+避免未展开的根目录占位符导致工具和页面都无法加载。安装后需同时确认服务器已连接与页面可打开。
 
 若 Harness 或其他实例已启动同端口看板，状态中的 `adopted` 为真。
 Codex 不会终止该服务；退出聊天也不会关闭共享看板。若端口被其他类型的

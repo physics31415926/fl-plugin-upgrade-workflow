@@ -2,7 +2,7 @@
 
 同时支持 **DeepSeek Harness** 和 **Codex**，跟踪 **vLLM-Plugin-FL** 和 **SGLang-Plugin-FL**
 的适配进展：各 backend 的 PR、CI、验收、GPU 设备和 agent 任务。Harness 提供跟随主题和
-语言的原生侧边栏面板；Codex 提供技能和本地 MCP 工具，并连接同一份看板配置与数据。
+语言的原生侧边栏面板；Codex 提供可视工作台、技能和本地 MCP 工具，并连接同一份看板配置与数据。
 
 <!-- 截图待补：Harness 左栏「FL 适配」图标 + 右侧原生面板。 -->
 
@@ -14,7 +14,7 @@
 
 ### Codex
 
-从 [Releases](../../releases) 下载 `fl-upgrade-workflow-codex-0.9.0.zip` 并解压到固定目录，
+从 [Releases](../../releases) 下载 `fl-upgrade-workflow-codex-0.11.1.zip` 并解压到固定目录，
 将解压目录作为本地 marketplace 添加。需要本机 Node.js 22+；看板 checkout、Python 和端口
 可通过环境变量设置，详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
 
@@ -27,9 +27,10 @@ codex plugin marketplace add /absolute/output
 codex plugin add fl-upgrade-workflow@fl-workflow-local
 ```
 
-装好后在新聊天中使用「FL 适配工作台」查询进展或获取看板地址。Codex 不会自动 clone 或启动
-看板；需要时可通过工具启动本机服务。完整操作页面与 Harness 共用，任务启动和凭据录入
-仍在看板页面中完成。安装、配置和工具参数详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
+装好后从插件入口或在会话中说「打开 FL 适配工作台」，即可在 Codex 内查看页面：切换项目和分支，
+浏览适配进展、设备、任务，或手动触发后台采集。页面支持全局入口和会话页签，并跟随宿主主题。
+Codex 不会自动 clone 或启动看板；需要时可在页面中启动本机服务。任务执行和凭据录入
+仍在完整看板中完成。安装、配置和工具参数详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
 
 ### DeepSeek Harness
 
@@ -40,7 +41,7 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 命令行等价写法：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.10.0.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.11.1.tgz
 ```
 
 **装好即用，不用先手动 clone 看板仓库。** `repoPath` 留空时，插件首次激活会把看板仓库

@@ -1,7 +1,7 @@
 /** Local Codex MCP transport. The packaged dashboard.mjs is the Harness module;
  * only its pure request/projection helpers are used, never its plugin apply(). */
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,6 +12,8 @@ const MAX_MESSAGE_BYTES = 1024 * 1024
 const MAX_RESULT_BYTES = 256 * 1024
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const VERSION = JSON.parse(readFileSync(join(ROOT, '.codex-plugin', 'plugin.json'), 'utf8')).version
+export const UI_URI = `ui://fl-workflow/workbench-${VERSION}.html`
+const UI_MIME = 'text/html;profile=mcp-app'
 
 export function loadSettings(root = ROOT, env = process.env) {
   const file = join(root, 'settings.json')
@@ -201,6 +203,41 @@ export function createDashboardRuntime(raw = {}) {
     return result
   }
 
+  async function refresh(args) {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('arguments must be an object')
+    if (Object.keys(args).some(key => !['target', 'project', 'branch'].includes(key))) throw new Error('unknown argument')
+    if (!['branch', 'devices'].includes(args.target)) throw new Error('target must be branch or devices')
+    for (const key of ['project', 'branch']) {
+      if (args[key] !== undefined && (typeof args[key] !== 'string' || !args[key] || args[key].length > 1024 || /[\0\r\n]/.test(args[key]))) throw new Error(`invalid ${key}`)
+    }
+    if (args.target === 'devices' && args.branch !== undefined) throw new Error('device collection does not accept branch')
+    if (!(await probe())) return { ok: false, error: 'dashboard is not running', ...await status() }
+    const path = args.target === 'branch' ? '/api/branch-refresh' : '/api/devices/refresh'
+    const query = new URLSearchParams()
+    if (args.project) query.set('project', args.project)
+    const body = args.target === 'branch' ? { wait: false, ...(args.branch ? { branch: args.branch } : {}) } : {}
+    try {
+      const upstream = await callUpstream(config.port, 'POST', path + (query.size ? `?${query}` : ''), JSON.stringify(body), 15_000)
+      if (upstream.status >= 400) return { ok: false, status: upstream.status, error: 'dashboard rejected the collection request' }
+      let parsed
+      try { parsed = JSON.parse(upstream.text) } catch { return { ok: false, error: 'dashboard returned invalid JSON' } }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, error: 'dashboard returned an invalid collection response' }
+      const projected = args.target === 'branch'
+        ? summarizeUpstream('/api/branch-status', parsed)
+        : Object.fromEntries(['accepted', 'refreshing', 'throttled', 'updated_at', 'error'].filter(key => key in parsed).map(key => [key, parsed[key]]))
+      const result = { ok: true, status: upstream.status, body: sanitize(projected) }
+      if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT_BYTES) return { ok: false, error: 'collection summary is too large; select a project or branch' }
+      return result
+    } catch (error) { return { ok: false, error: sanitize(String(error?.message ?? error)) } }
+  }
+
+  async function open(args) {
+    if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length) throw new Error('the workbench entrypoint takes an empty object')
+    const state = await status()
+    const projects = state.running ? await read({ path: '/api/projects' }) : null
+    return { state, projects: projects?.body?.projects ?? [] }
+  }
+
   async function execute(args) {
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('arguments must be an object')
     for (const key of Object.keys(args)) if (!['action', 'path', 'project', 'branch'].includes(key)) throw new Error('unknown argument')
@@ -218,7 +255,7 @@ export function createDashboardRuntime(raw = {}) {
       return { ok: false, error: sanitize(String(error?.message ?? error)) }
     }
   }
-  return { execute }
+  return { execute, open, refresh }
 }
 
 export const tool = {
@@ -235,6 +272,46 @@ export const tool = {
     required: ['action'], additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  _meta: { ui: { visibility: ['model', 'app'] } },
+}
+
+export const openTool = {
+  name: 'fl_upgrade_open',
+  title: 'FL 适配工作台',
+  description: 'Open the interactive FL adaptation workbench inside Codex. Shows project and branch progress, PR/CI/acceptance, GPU devices and tasks in a global app or conversation tab. Does not start the dashboard or execute tasks.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  outputSchema: { type: 'object', properties: { state: { type: 'object' }, projects: { type: 'array', items: { type: 'object' } } }, required: ['state', 'projects'] },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  _meta: {
+    ui: { resourceUri: UI_URI, visibility: ['model', 'app'] },
+    'openai/ui': { entrypoints: [{ type: 'global' }, { type: 'thread' }] },
+  },
+}
+
+export const refreshTool = {
+  name: 'fl_upgrade_refresh',
+  title: '重新采集 FL 状态',
+  description: 'Manually request background collection for the selected branch or GPU devices. Returns promptly; read the dashboard again to observe progress. This only refreshes monitoring data and never creates or runs agent tasks.',
+  inputSchema: {
+    type: 'object', properties: {
+      target: { type: 'string', enum: ['branch', 'devices'] },
+      project: { type: 'string', minLength: 1, maxLength: 1024 },
+      branch: { type: 'string', minLength: 1, maxLength: 1024 },
+    }, required: ['target'], additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  _meta: { ui: { visibility: ['model', 'app'] } },
+}
+
+function workbenchResource() {
+  return {
+    uri: UI_URI, mimeType: UI_MIME,
+    text: readFileSync(join(ROOT, 'ui', 'workbench.html'), 'utf8').replaceAll('__FL_PLUGIN_VERSION__', VERSION),
+    _meta: {
+      ui: { prefersBorder: false, csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } },
+      'openai/ui': { availableDisplayModes: ['inline', 'fullscreen'], preferredDisplayMode: 'fullscreen' },
+    },
+  }
 }
 
 export function serveStdio(runtime, input = process.stdin, output = process.stdout) {
@@ -250,15 +327,23 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
     if (request.id === undefined) return
     const reply = result => send({ jsonrpc: '2.0', id: request.id, result })
     if (request.method === 'initialize') {
-      const supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']
-      reply({ protocolVersion: supported.includes(request.params?.protocolVersion) ? request.params.protocolVersion : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fl-upgrade-workflow', version: VERSION } })
+      const supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25', '2026-07-28']
+      reply({ protocolVersion: supported.includes(request.params?.protocolVersion) ? request.params.protocolVersion : '2025-06-18', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'fl-upgrade-workflow', version: VERSION } })
     } else if (request.method === 'ping') reply({})
-    else if (request.method === 'tools/list') reply({ tools: [tool] })
+    else if (request.method === 'tools/list') reply({ tools: [tool, openTool, refreshTool] })
+    else if (request.method === 'resources/list') reply({ resources: [{ uri: UI_URI, name: 'fl-upgrade-workbench', title: 'FL 适配工作台', mimeType: UI_MIME }] })
+    else if (request.method === 'resources/templates/list') reply({ resourceTemplates: [] })
+    else if (request.method === 'resources/read') {
+      if (request.params?.uri !== UI_URI) { fail(request.id, -32602, 'Unknown resource'); return }
+      try { reply({ contents: [workbenchResource()] }) }
+      catch { fail(request.id, -32603, 'Workbench UI resource is unavailable') }
+    }
     else if (request.method === 'tools/call') {
-      if (request.params?.name !== tool.name) { fail(request.id, -32602, 'Unknown tool'); return }
+      const execute = new Map([[tool.name, runtime.execute], [openTool.name, runtime.open], [refreshTool.name, runtime.refresh]]).get(request.params?.name)
+      if (!execute) { fail(request.id, -32602, 'Unknown tool'); return }
       try {
-        const result = await runtime.execute(request.params.arguments ?? {})
-        reply({ content: [{ type: 'text', text: JSON.stringify(result) }], isError: result.ok === false })
+        const result = await execute(request.params.arguments ?? {})
+        reply({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError: result.ok === false })
       } catch (error) { fail(request.id, -32602, sanitize(String(error?.message ?? error))) }
     } else fail(request.id, -32601, 'Method not found')
   }
@@ -285,7 +370,7 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
   input.on('end', () => { buffer = Buffer.alloc(0) })
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (process.argv[1] && pathToFileURL(realpathSync(resolve(process.argv[1]))).href === import.meta.url) {
   try { serveStdio(createDashboardRuntime(loadSettings())) }
   catch { process.stderr.write('Cannot load FL workflow settings; check the installed settings.json and FL_WORKFLOW_* environment variables.\n'); process.exitCode = 1 }
 }

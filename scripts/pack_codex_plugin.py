@@ -35,6 +35,7 @@ FILES = (
     "skills/fl-upgrade-workbench/SKILL.md",
     "README.md",
     "assets/icon.svg",
+    "ui/workbench.html",
 )
 
 
@@ -69,6 +70,8 @@ def _reference(value: object, files: set[str], label: str, *, directory: bool = 
     if not isinstance(value, str) or not value.startswith("./") or "\\" in value:
         raise ValueError(f"{label} must be a ./-prefixed package-relative path")
     relative = value[2:].rstrip("/")
+    if directory and not relative:
+        return
     if not relative or any(part in ("", ".", "..") for part in relative.split("/")):
         raise ValueError(f"{label} must stay inside the plugin")
     if PurePosixPath(relative).is_absolute():
@@ -100,9 +103,26 @@ def _validate_manifest(payloads: dict[str, bytes]) -> None:
     for server in mcp["mcpServers"].values():
         if not isinstance(server, dict):
             raise ValueError("MCP server configuration must be an object")
-        for argument in server.get("args", []):
-            if isinstance(argument, str) and argument.startswith("${PLUGIN_ROOT}/"):
-                _reference("./" + argument[len("${PLUGIN_ROOT}/"):], files, "MCP argument")
+        if server.get("command") != "node":
+            raise ValueError("MCP server must launch node directly")
+        cwd = server.get("cwd")
+        _reference(cwd, files, "MCP cwd", directory=True)
+        arguments = server.get("args")
+        if (not isinstance(arguments, list) or not arguments
+                or any(not isinstance(item, str) or any(c in item for c in "\0\r\n") for item in arguments)):
+            raise ValueError("MCP server must declare its packaged entrypoint")
+        # Codex resolves cwd relative to the installed package. The process
+        # arguments are literal, so ${PLUGIN_ROOT} would reach Node unchanged.
+        entry = arguments[0]
+        _reference(entry, files, "MCP entrypoint")
+        prefix = cwd[2:].rstrip("/")
+        if prefix:
+            _reference(f"./{prefix}/{entry[2:]}", files, "MCP entrypoint relative to cwd")
+        for argument in arguments[1:]:
+            if "${" in argument or argument.startswith(("../", "..\\", "/", "\\")):
+                raise ValueError("MCP argument must not refer outside the plugin")
+            if argument.startswith("./"):
+                _reference("./" + (prefix + "/" if prefix else "") + argument[2:], files, "MCP argument")
 
 
 def build(
@@ -137,6 +157,10 @@ def build(
     # Resolve only the parent: resolving the file first would hide a symlink.
     shared_root = shared.parent.resolve()
     payloads["dashboard.mjs"] = _source_bytes(shared_root, shared.name)
+    shared_manifest = _json(_source_bytes(shared_root, "package.json"), "Harness plugin manifest")
+    codex_manifest = _json(payloads[".codex-plugin/plugin.json"], "Codex plugin manifest")
+    if not shared_manifest.get("version") or shared_manifest["version"] != codex_manifest.get("version"):
+        raise ValueError("Codex and Harness plugin versions must match before packaging")
     if destination == shared_root or destination.is_relative_to(shared_root):
         raise ValueError("output directory must be outside the shared integration source")
     _validate_manifest(payloads)

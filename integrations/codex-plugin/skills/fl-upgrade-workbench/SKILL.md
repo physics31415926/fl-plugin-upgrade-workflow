@@ -1,11 +1,18 @@
 ---
 name: fl-upgrade-workbench
-description: Read vLLM-Plugin-FL and SGLang-Plugin-FL adaptation progress, PR and CI status, acceptance results, GPU fleet state, and task progress through the local FL workbench. Use also to open or manage its dashboard service. Model migration and GPU environment setup use their own workflows.
+description: Open the interactive FL workbench inside Codex or read vLLM-Plugin-FL and SGLang-Plugin-FL adaptation progress, PR and CI status, acceptance results, GPU fleet state, and task progress. Use also to refresh monitoring or manage its dashboard service. Model migration and GPU environment setup use their own workflows.
 ---
 
 # FL adaptation workbench
 
-Use the `fl_upgrade_dashboard` tool from MCP server `fl_upgrade_workflow`.
+When the user asks to open the workbench, see its page, or interact visually,
+call `fl_upgrade_open` with an empty object. It renders the packaged MCP App
+inside Codex with project/branch selectors and progress, device and task tabs.
+Do not substitute a plain URL for the requested plugin page. Hosts supporting
+entrypoints can also open it from the plugin's global or conversation entry.
+
+Use the `fl_upgrade_dashboard` tool from MCP server `fl_upgrade_workflow`
+for direct status and data queries.
 It reads the existing local dashboard and manages a dashboard process when needed;
 installation itself does not clone repositories or start the service.
 
@@ -35,6 +42,12 @@ For `read`, use one of these paths and supply `project` and `branch` when releva
 | Agent connection health | `/api/codex-health` |
 | Available agent providers | `/api/agent-providers` |
 
+For an explicit request to collect new monitoring data, use `fl_upgrade_refresh`
+with `target: branch` or `target: devices`, plus the selected project and optional
+branch. Collection runs in the background; poll the relevant read endpoint,
+honor `collection.refreshing`/`throttled`, and keep the last successful timestamp.
+Reading or opening the page alone should not trigger a new collection round.
+
 Responses are redacted summaries. There is no raw response mode, arbitrary URL,
 task execution, or credential write tool. Check reported collection times,
 errors, and stale or unknown states before describing results as current.
@@ -42,7 +55,8 @@ Distinguish a running server from successful collection, and CI results from
 acceptance or gate evidence. An empty task or device list is not proof of a
 successful collection round.
 
-For the full interface, present or open the `dashboardUrl` returned by `status`.
+For task management beyond the embedded page, present or open the
+`dashboardUrl` returned by `status`.
 Task creation, task execution, credentials, and other changes belong in that
 browser workbench. The Harness sidebar remains a separate client of the same
 service.

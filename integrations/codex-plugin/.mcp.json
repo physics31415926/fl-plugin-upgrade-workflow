@@ -2,7 +2,8 @@
   "mcpServers": {
     "fl_upgrade_workflow": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/server.mjs"],
+      "args": ["./server.mjs"],
+      "cwd": "./",
       "env_vars": [
         "FL_WORKFLOW_REPO",
         "FL_WORKFLOW_PORT",

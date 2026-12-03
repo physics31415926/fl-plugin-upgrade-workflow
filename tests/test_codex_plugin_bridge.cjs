@@ -15,11 +15,15 @@ let temporary, checkout, installed, fake, client, port
 const requests = []
 let reply = () => ({ status: 200, body: {} })
 
-function connectMcp(env = {}) {
-  const child = spawn(process.execPath, [path.join(installed, 'server.mjs')], {
-    cwd: temporary,
+function connectMcp(env = {}, pluginRoot = installed) {
+  // Match the host loader: only a relative cwd is rooted at the plugin. Args
+  // remain literal, so an unsupported ${PLUGIN_ROOT} argument fails this test.
+  const declaration = JSON.parse(fs.readFileSync(path.join(pluginRoot, '.mcp.json'), 'utf8')).mcpServers.fl_upgrade_workflow
+  const cwd = declaration.cwd === undefined ? temporary : path.resolve(pluginRoot, declaration.cwd)
+  const child = spawn(declaration.command, declaration.args || [], {
+    cwd,
     windowsHide: true,
-    env: { ...process.env, FL_WORKFLOW_REPO: checkout, FL_WORKFLOW_PORT: String(port),
+    env: { ...process.env, ...declaration.env, FL_WORKFLOW_REPO: checkout, FL_WORKFLOW_PORT: String(port),
       FL_WORKFLOW_PROJECTS_CONFIG: path.join(checkout, 'runs', 'configured', 'projects.json'), ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
@@ -121,6 +125,7 @@ async function initialize(connection) {
   const manifest = JSON.parse(fs.readFileSync(path.join(installed, '.codex-plugin', 'plugin.json'), 'utf8'))
   assert.equal(response.result.serverInfo.version, manifest.version, 'handshake reports the installed plugin version')
   assert(response.result?.capabilities?.tools)
+  assert(response.result?.capabilities?.resources)
   connection.notify('notifications/initialized', {})
   return response.result
 }
@@ -130,12 +135,19 @@ function toolValue(response) {
   assert(Array.isArray(response.result?.content), 'MCP tool must return content blocks')
   const block = response.result.content.find(item => item.type === 'text')
   assert(block && typeof block.text === 'string', 'MCP tool must return text')
-  try { return JSON.parse(block.text) } catch { return { error: block.text } }
+  let value
+  try { value = JSON.parse(block.text) } catch { return { error: block.text } }
+  assert.deepEqual(response.result.structuredContent, value, 'tools expose the same structured data to the UI and model')
+  return value
 }
 
 async function invoke(args, connection = client) {
+  return await invokeTool('fl_upgrade_dashboard', args, connection)
+}
+
+async function invokeTool(name, args, connection = client) {
   const response = await connection.request('tools/call', {
-    name: 'fl_upgrade_dashboard', arguments: args,
+    name, arguments: args,
   })
   return { response, value: toolValue(response) }
 }
@@ -154,13 +166,18 @@ before(async () => {
   fs.writeFileSync(path.join(checkout, 'scripts', 'flflow.py'), '# fixture entry point\n')
   fs.writeFileSync(path.join(checkout, 'runs', 'configured', 'projects.json'), '{"projects": []}\n')
   fake = http.createServer((req, res) => {
-    requests.push({ method: req.method, url: req.url, host: req.headers.host })
-    const target = new URL(req.url, 'http://localhost')
-    const outcome = target.pathname === '/api/projects'
-      ? { status: 200, body: { projects: [{ id: 'vllm', label: 'vLLM-Plugin-FL' }], multi_project: true } }
-      : reply(target)
-    res.writeHead(outcome.status || 200, { 'Content-Type': outcome.text ? 'text/plain' : 'application/json' })
-    res.end(outcome.text ?? JSON.stringify(outcome.body))
+    const request = { method: req.method, url: req.url, host: req.headers.host,
+      origin: req.headers.origin, fetchSite: req.headers['sec-fetch-site'], body: '' }
+    requests.push(request)
+    req.on('data', chunk => { request.body += chunk.toString('utf8') })
+    req.on('end', () => {
+      const target = new URL(req.url, 'http://localhost')
+      const outcome = target.pathname === '/api/projects'
+        ? { status: 200, body: { projects: [{ id: 'vllm', label: 'vLLM-Plugin-FL' }], multi_project: true } }
+        : reply(target, request)
+      res.writeHead(outcome.status || 200, { 'Content-Type': outcome.text ? 'text/plain' : 'application/json' })
+      res.end(outcome.text ?? JSON.stringify(outcome.body))
+    })
   })
   fake.listen(0, '127.0.0.1')
   await once(fake, 'listening')
@@ -187,6 +204,10 @@ after(async () => {
 })
 
 test('installed plugin speaks MCP and declares a bounded tool schema', async () => {
+  const declaration = JSON.parse(fs.readFileSync(path.join(installed, '.mcp.json'), 'utf8')).mcpServers.fl_upgrade_workflow
+  assert.equal(path.resolve(installed, declaration.cwd || ''), installed, 'host launches the plugin from its installed directory')
+  assert(declaration.cwd, 'a relative script requires an explicit plugin-root cwd')
+  assert(declaration.args.every(arg => !arg.includes('${')), 'runtime arguments do not rely on unsupported placeholder expansion')
   const ping = await client.request('ping', {})
   assert.deepEqual(ping.result, {})
   const listed = await client.request('tools/list', {})
@@ -200,6 +221,34 @@ test('installed plugin speaks MCP and declares a bounded tool schema', async () 
   assert.equal(requests.length, 0, 'installation and MCP initialization do not start or query a dashboard')
 })
 
+test('the actual MCP declaration starts correctly through a linked plugin directory', async t => {
+  const linked = path.join(temporary, 'linked-plugin-cache')
+  assert(path.resolve(linked).startsWith(path.resolve(temporary) + path.sep), 'the cache alias stays inside scratch storage')
+  try {
+    fs.symlinkSync(installed, linked, process.platform === 'win32' ? 'junction' : 'dir')
+  } catch (error) {
+    if (process.platform !== 'win32' && ['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(error.code)) {
+      t.skip(`directory symlink unavailable: ${error.code}`)
+      return
+    }
+    throw error
+  }
+  assert.equal(fs.realpathSync(linked), fs.realpathSync(installed))
+  let linkedClient
+  try {
+    linkedClient = connectMcp({}, linked)
+    await initialize(linkedClient)
+    assert.deepEqual((await linkedClient.request('ping', {})).result, {})
+    const listed = await linkedClient.request('tools/list', {})
+    assert(listed.result.tools.some(tool => tool.name === 'fl_upgrade_open'))
+  } finally {
+    if (linkedClient) await linkedClient.close()
+    assert(fs.lstatSync(linked).isSymbolicLink(), 'cleanup removes only the generated directory link')
+    fs.unlinkSync(linked)
+    assert(fs.existsSync(path.join(installed, 'server.mjs')), 'removing the cache alias preserves its package target')
+  }
+})
+
 test('malformed and oversized messages recover at the next complete JSON line', async () => {
   client.raw('{invalid JSON\n')
   const malformed = await client.nextUnexpected()
@@ -210,6 +259,55 @@ test('malformed and oversized messages recover at the next complete JSON line', 
   assert.equal(oversized.id, null)
   assert.equal(oversized.error?.code, -32600)
   assert.deepEqual((await client.request('ping', {})).result, {})
+})
+
+test('the empty-input entry point opens a versioned MCP Apps resource', async () => {
+  const listed = await client.request('tools/list', {})
+  const open = listed.result.tools.find(row => row.name === 'fl_upgrade_open')
+  assert(open, 'a tool exists for the plugin entry point')
+  assert.equal(open.inputSchema.type, 'object')
+  assert.equal(open.inputSchema.additionalProperties, false)
+  assert.deepEqual(Object.keys(open.inputSchema.properties || {}), [])
+  assert.deepEqual(open.inputSchema.required || [], [])
+  assert.deepEqual(open._meta?.['openai/ui']?.entrypoints?.map(entry => entry.type).sort(), ['global', 'thread'])
+  const version = JSON.parse(fs.readFileSync(path.join(installed, '.codex-plugin', 'plugin.json'), 'utf8')).version
+  assert.equal(open._meta?.ui?.resourceUri, `ui://fl-workflow/workbench-${version}.html`)
+  const opened = await invokeTool('fl_upgrade_open', {})
+  assert.equal(opened.value.state.running, true)
+  assert.equal(opened.value.state.dashboardUrl, `http://127.0.0.1:${port}/`)
+  const projects = Array.isArray(opened.value.projects) ? opened.value.projects : opened.value.projects?.projects
+  assert(Array.isArray(projects), 'the entry point provides project metadata to render')
+  assert(projects.some(project => project.id === 'vllm'))
+  assertFailure(await invokeTool('fl_upgrade_open', { action: 'start' }))
+})
+
+test('UI discovery serves only the registered self-contained MCP Apps document', async () => {
+  const tools = await client.request('tools/list', {})
+  const uri = tools.result.tools.find(row => row.name === 'fl_upgrade_open')._meta.ui.resourceUri
+  const listed = await client.request('resources/list', {})
+  const resource = listed.result?.resources?.find(row => row.uri === uri)
+  assert(resource, 'the tool template is registered as a resource')
+  assert.equal(resource.mimeType, 'text/html;profile=mcp-app')
+  const read = await client.request('resources/read', { uri })
+  const content = read.result?.contents?.find(row => row.uri === uri)
+  assert.equal(content?.mimeType, 'text/html;profile=mcp-app')
+  assert.deepEqual(content?._meta?.ui?.csp, { connectDomains: [], resourceDomains: [], frameDomains: [] })
+  assert.match(content.text, /<!doctype html>/i)
+  assert.match(content.text, /ui\/initialize/)
+  assert.match(content.text, /tools\/call/)
+  assert.match(content.text, /postMessage/)
+  const version = JSON.parse(fs.readFileSync(path.join(installed, '.codex-plugin', 'plugin.json'), 'utf8')).version
+  assert.doesNotMatch(content.text, /__FL_PLUGIN_VERSION__/, 'served UI replaces every version template token')
+  assert(content.text.includes(`MCP App · ${version}`), 'the footer reports the installed plugin version')
+  const appVersion = /appInfo\s*:\s*\{[^}]*\bversion\s*:\s*['"]([^'"]+)['"]/.exec(content.text)?.[1]
+  assert.equal(appVersion, version, 'the UI host handshake uses the installed plugin version')
+  assert.doesNotMatch(content.text, /\b(?:fetch|WebSocket|EventSource)\s*\(|\bXMLHttpRequest\b/, 'UI data travels through the host tool bridge')
+  assert.doesNotMatch(content.text, /<iframe\b|<script\b[^>]*\bsrc\s*=/i, 'the resource renders its own packaged UI')
+  for (const arbitrary of ['file:///etc/passwd', 'ui://fl-workflow/../../settings.json', `${uri}?path=settings.json`]) {
+    const denied = await client.request('resources/read', { uri: arbitrary })
+    assert(denied.error, 'unregistered resource URIs are rejected')
+    assert.equal(denied.result, undefined)
+  }
 })
 
 test('an existing dashboard is adopted without taking ownership or stopping it', async () => {
@@ -245,6 +343,7 @@ test('invalid optional launch settings do not hide a running shared dashboard', 
 })
 
 test('read paths and arguments reject mutation, raw output and arbitrary destinations', async () => {
+  const before = requests.length
   for (const args of [
     { action: 'delete' },
     { action: 'read', path: '/api/codex-sessions' },
@@ -258,7 +357,7 @@ test('read paths and arguments reject mutation, raw output and arbitrary destina
   ]) assertFailure(await invoke(args))
   const unknown = await client.request('tools/call', { name: 'missing-tool', arguments: {} })
   assertFailure({ response: unknown, value: toolValue(unknown) })
-  assert(requests.every(request => request.method === 'GET' &&
+  assert(requests.slice(before).every(request => request.method === 'GET' &&
     new URL(request.url, 'http://localhost').pathname === '/api/projects'))
 })
 
@@ -337,6 +436,29 @@ test('device and branch summaries preserve evidence while removing private diagn
   }
 })
 
+test('public HTTPS PR and commit links survive redaction beside local filesystem paths', async () => {
+  const commit = 'a'.repeat(40)
+  const prUrl = 'https://github.com/example/fl-plugin/pull/123'
+  const headUrl = `https://github.com/example/fl-plugin/commit/${commit}`
+  const ciUrl = 'https://github.com/example/fl-plugin/actions/runs/456'
+  reply = () => ({ body: { branch: 'dev', head: commit, head_url: headUrl, backends: [{
+    id: 'cuda', pr: { number: 123, state: 'open', merged: false, url: prUrl },
+    ci: { status: 'passed', scope: 'accepted', url: ciUrl,
+      detail: `See ${prUrl}; report C:/private/report.txt; logs C:\\private\\logs; cache /home/operator/private` },
+  }] } })
+  const { value } = await invoke({ action: 'read', path: '/api/branch-status', project: 'vllm', branch: 'dev' })
+  assert.equal(value.ok, true)
+  assert.equal(value.body.head_url, headUrl)
+  assert.equal(value.body.backends[0].pr.url, prUrl)
+  assert.equal(value.body.backends[0].ci.url, ciUrl)
+  assert(value.body.backends[0].ci.detail.includes(prUrl))
+  assert.match(value.body.backends[0].ci.detail, /\[path\]/)
+  const encoded = JSON.stringify(value)
+  for (const local of ['C:/private', 'C:\\\\private', '/home/operator/private']) {
+    assert.equal(encoded.includes(local), false, `leaked ${local}`)
+  }
+})
+
 test('HTTP and JSON failures return explicit errors without raw diagnostics', async () => {
   for (const status of [503, 200]) {
     reply = () => ({ status, text: 'traceback /root/private/settings using operator@private-machine' })
@@ -345,6 +467,66 @@ test('HTTP and JSON failures return explicit errors without raw diagnostics', as
     const encoded = JSON.stringify(outcome)
     assert.equal(encoded.includes('/root/private'), false)
     assert.equal(encoded.includes('operator@private-machine'), false)
+  }
+})
+
+test('refresh only queues allowlisted collectors and returns redacted acknowledgements', async () => {
+  const before = requests.length
+  reply = target => target.pathname === '/api/branch-refresh'
+    ? { body: { branch: 'feature/a & b', observed_at: '2026-01-02T03:04:05Z', backends: [],
+      errors: ['git failed in /root/private/source'], collection: { error: 'cannot read /root/private/source at 10.1.2.3' },
+      secret: 'private-result', worktree: '/root/private/source',
+    } }
+    : { body: { refreshing: true, accepted: true, updated_at: '2026-01-02T03:04:05Z',
+      hosts: [{ ssh_alias: 'private-machine', identity_file: '/root/private/key.pem' }], output: 'private-result',
+    } }
+  const branch = await invokeTool('fl_upgrade_refresh', { target: 'branch', project: 'vllm', branch: 'feature/a & b' })
+  assert.equal(branch.value.ok, true)
+  assert.equal(branch.value.status, 200)
+  assert.equal(branch.value.body.branch, 'feature/a & b')
+  const devices = await invokeTool('fl_upgrade_refresh', { target: 'devices', project: 'vllm' })
+  assert.equal(devices.value.ok, true)
+  assert.equal(devices.value.body.refreshing, true)
+  const posted = requests.slice(before).filter(row => row.method === 'POST')
+  assert.equal(posted.length, 2)
+  const branchUrl = new URL(posted[0].url, 'http://localhost')
+  assert.equal(branchUrl.pathname, '/api/branch-refresh')
+  assert.equal(branchUrl.searchParams.get('project'), 'vllm')
+  assert.equal(branchUrl.searchParams.size, 1)
+  assert.deepEqual(JSON.parse(posted[0].body), { wait: false, branch: 'feature/a & b' })
+  const devicesUrl = new URL(posted[1].url, 'http://localhost')
+  assert.equal(devicesUrl.pathname, '/api/devices/refresh')
+  assert.equal(devicesUrl.searchParams.get('project'), 'vllm')
+  assert.deepEqual(JSON.parse(posted[1].body), {})
+  for (const request of posted) {
+    assert.equal(request.host, `127.0.0.1:${port}`)
+    assert.equal(request.origin, `http://127.0.0.1:${port}`)
+    assert.equal(request.fetchSite, 'same-origin')
+  }
+  const encoded = JSON.stringify([branch.value, devices.value])
+  for (const leak of ['/root/private', '10.1.2.3', 'private-machine', 'private-result', 'identity_file', 'ssh_alias', '"hosts"']) {
+    assert.equal(encoded.includes(leak), false, `leaked ${leak}`)
+  }
+})
+
+test('refresh rejects task, credential and caller-controlled request parameters', async () => {
+  const before = requests.length
+  for (const args of [
+    { target: 'tasks' }, { target: 'credential' },
+    { target: 'branch', path: '/api/codex-sessions' },
+    { target: 'devices', url: 'https://example.invalid/' },
+    { target: 'devices', profile: 'private-machine' },
+    { target: 'devices', branch: 'dev' },
+    { target: 'branch', body: { wait: true } },
+    { target: 'branch', project: ['vllm'] },
+  ]) assertFailure(await invokeTool('fl_upgrade_refresh', args))
+  assert.equal(requests.slice(before).some(row => row.method === 'POST'), false)
+  for (const status of [503, 200]) {
+    reply = () => ({ status, text: 'private-result at /root/private/source using operator@private-machine' })
+    const failed = await invokeTool('fl_upgrade_refresh', { target: 'branch', project: 'vllm' })
+    assertFailure(failed)
+    const encoded = JSON.stringify(failed)
+    for (const leak of ['/root/private', 'private-machine', 'private-result']) assert.equal(encoded.includes(leak), false)
   }
 })
 
@@ -404,6 +586,7 @@ test('a dashboard started by this MCP instance uses fixed loopback arguments and
     const stopped = await invoke({ action: 'stop' }, owned)
     assert.equal(stopped.value.ok, true)
     assert.equal((await invoke({ action: 'status' }, owned)).value.running, false)
+    assertFailure(await invokeTool('fl_upgrade_refresh', { target: 'devices' }, owned))
   } finally {
     // Stop only the fixture process whose PID was recorded by our own script.
     try { await invoke({ action: 'stop' }, owned) } catch {}
