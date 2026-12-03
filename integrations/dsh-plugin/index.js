@@ -482,6 +482,8 @@ function callUpstream(port, method, path, body, timeoutMs = UPSTREAM_TIMEOUT_MS)
 function redactText(value, limit) {
   if (typeof value !== 'string') return null
   const clean = value
+    // Preserve ordinary web links, but never credentials embedded in a URL.
+    .replace(/(?:https?|ssh):\/\/[^\s/]+@[^\s]+/gi, '[url]')
     // Windows absolute paths, both `C:\x` and the `C:/x` form agents emit.
     .replace(/(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'<>|)\]]*/g, '[path]')
     // UNC shares.

@@ -10,6 +10,15 @@ const host=fs.readFileSync(path.join(__dirname,'..','integrations/dsh-plugin/ind
 // with an explicit export statement naming what the test needs.
 function lift(start,end,names){const a=host.indexOf(start),b=host.indexOf(end,a);assert(a>=0&&b>a,'cannot locate '+start);const context={};vm.createContext(context);vm.runInContext(host.slice(a,b)+'\n'+names.map(n=>`this.${n}=${n};`).join(''),context);return context;}
 
+test('public URLs survive while authenticated URLs and adjacent local paths are redacted',()=>{
+  const {redactText}=lift('function redactText(','function taskLabel(',['redactText']);
+  const url='https://github.com/flagos-ai/vllm-plugin-FL/pull/615';
+  assert.equal(redactText(url,4000),url);
+  assert.equal(redactText('read '+url+' from C:/private/result.txt',4000),'read '+url+' from [path]');
+  assert.equal(redactText('fetch https://account:example-secret@example.test/repo.git',4000),'fetch [url]');
+  assert.equal(redactText('ssh://account:example-secret@gpu.example/home/data',4000),'[url]');
+});
+
 test('free-form agent text loses local paths, hosts and accounts',()=>{
   const {redactText}=lift('function redactText(','function taskLabel(',['redactText']);
   // Absolute paths appear in agent prose in both spellings, and an earlier
