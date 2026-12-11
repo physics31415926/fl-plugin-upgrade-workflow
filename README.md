@@ -14,7 +14,7 @@
 
 ### Codex
 
-从 [Releases](../../releases) 下载 `fl-upgrade-workflow-codex-0.11.1.zip` 并解压到固定目录，
+从 [Releases](../../releases) 下载 `fl-upgrade-workflow-codex-0.11.2.zip` 并解压到固定目录，
 将解压目录作为本地 marketplace 添加。需要本机 Node.js 22+；看板 checkout、Python 和端口
 可通过环境变量设置，详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
 
@@ -41,7 +41,7 @@ Codex 不会自动 clone 或启动看板；需要时可在页面中启动本机�
 命令行等价写法：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.11.1.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.11.2.tgz
 ```
 
 **装好即用，不用先手动 clone 看板仓库。** `repoPath` 留空时，插件首次激活会把看板仓库
@@ -88,6 +88,8 @@ dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.11.1.tgz
 面板检测到缺失时会给出「立即克隆」按钮。
 
 ### FlagScale Agent 预设（可选）
+
+这里同步的是 Harness 预设的技能和知识库，不会安装原生 agent。若要在任务页选择 `provider=flagscale` 创建和启动任务，请按[原生 FlagScale 接入说明](docs/REFERENCE.md#flagscale-agent)安装、设置解释器并配置独立 API key。
 
 想让 agent 带 FlagScale-Agent 的工作流和知识库，跑一条命令即可 —— 缺检出就 clone，
 已有就 fast-forward 拉取，然后链接技能并重建知识索引：

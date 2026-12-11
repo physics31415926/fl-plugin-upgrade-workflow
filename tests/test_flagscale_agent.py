@@ -342,7 +342,8 @@ class WorkerIntegrationTest(unittest.TestCase):
             self.assertNotIn(KEY_ENV,kwargs["env"])
             if command[-1]=="--version":
                 return subprocess.CompletedProcess(command,0,"FlagScale Agent 0.0.1","")
-            bootstrap="import sys;sys.path.insert(0,"+repr(str(self.package))+");"+command[-1]
+            bootstrap=("import sys,runpy;sys.path.insert(0,"+repr(str(self.package))+");"
+                       "sys.argv="+repr(command[2:])+";runpy.run_path("+repr(command[2])+",run_name='__main__')")
             return subprocess.run([sys.executable,"-B","-c",bootstrap],**kwargs)
         value=flagscale_availability(sys.executable,"optional-cli",runner=runner)
         self.assertTrue(value["available"])
@@ -353,6 +354,9 @@ class WorkerIntegrationTest(unittest.TestCase):
         failed=flagscale_availability(sys.executable,runner=bad)
         self.assertFalse(failed["available"])
         self.assertNotIn(DUMMY_KEY,json.dumps(failed))
+        fixture=self.package / "flagscale_agent/react/fixture.py"
+        fixture.write_text(NATIVE.replace("def run(self, single_shot_query=None):", "def run(self, query=None):"),encoding="utf-8")
+        self.assertFalse(flagscale_availability(sys.executable,runner=runner)["available"])
 
 
 PROTOCOL = r'''
@@ -391,6 +395,82 @@ class ProtocolTest(unittest.TestCase):
                         client._reader.join(5)
                         self.assertEqual(events[-1]["params"]["turn"]["status"],"failed")
                     finally: client.close()
+
+
+class NativeCompatibilityTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows session lock bridge")
+    def test_windows_lock_is_exclusive_and_released_on_process_exit(self):
+        from fl_dashboard.agents.flagscale_worker import prepare_native_runtime
+        # Keep the shim confined to this test; the dashboard must not import it.
+        previous = sys.modules.pop("fcntl", None)
+        try:
+            prepare_native_runtime()
+            import fcntl
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "session.lock"
+                fd = os.open(path, os.O_CREAT | os.O_RDWR)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    # Match upstream's truncate/write sequence while locked.
+                    os.truncate(fd, 0)
+                    os.write(fd, b'{"pid":1}')
+                    bootstrap = ("import os;from fl_dashboard.agents.flagscale_worker import prepare_native_runtime;"
+                                 "prepare_native_runtime();import fcntl;"
+                                 "fd=os.open("+repr(str(path))+",os.O_RDWR);"
+                                 "fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)")
+                    denied = subprocess.run([sys.executable,"-c",bootstrap],capture_output=True)
+                    self.assertNotEqual(denied.returncode, 0)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    acquired = subprocess.run([sys.executable,"-c",bootstrap],capture_output=True)
+                    self.assertEqual(acquired.returncode, 0, acquired.stderr)
+                    # Child exited without unlock: the OS must release its lock.
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+        finally:
+            sys.modules.pop("fcntl", None)
+            if previous is not None:
+                sys.modules["fcntl"] = previous
+
+    @unittest.skipUnless(os.environ.get("FLFLOW_TEST_FLAGSCALE_PYTHON"), "optional real upstream installation")
+    def test_installed_upstream_worker_without_network(self):
+        python = os.environ["FLFLOW_TEST_FLAGSCALE_PYTHON"]
+        self.assertTrue(flagscale_availability(python)["available"])
+        worker = Path(__file__).resolve().parents[1] / "fl_dashboard/agents/flagscale_worker.py"
+        runtime = worker.parents[2] / "runs"
+        runtime.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=runtime) as directory:
+            root = Path(directory)
+            cwd = root / "worktree"
+            cwd.mkdir()
+            # Only replace the LLM transport. Constructor, guards, real kernel,
+            # history, session locks, skills and single-shot lifecycle are native.
+            bootstrap = '''import runpy,sys
+from unittest.mock import patch
+worker=sys.argv[1]
+bridge=runpy.run_path(worker,run_name='bridge')
+bridge['prepare_native_runtime']()
+from flagscale_agent.react.agent import WorkerAgent
+response={'content':'Native bridge smoke check. [TASK_COMPLETE]\\n_override_reason: no changes requested', 'tool_calls':None}
+with patch.object(WorkerAgent,'_call_llm_stream',return_value=(response,{'input_tokens':10,'output_tokens':5})):
+    sys.exit(bridge['main']())
+'''
+            request = {"schema_version":1,"thread_id":"12345678-1234-1234-1234-123456789abc",
+                       "turn_id":"a"*32,"prompt":"Report readiness; no shell commands or changes.",
+                       "settings":validate_flagscale_settings({}),"state_dir":str(root/"state")}
+            from fl_dashboard.agents.claude_agent import process_environment
+            env = process_environment()
+            env.update({KEY_ENV:DUMMY_KEY,"PYTHONUTF8":"1","PYTHONIOENCODING":"utf-8"})
+            result = subprocess.run([python,"-B","-c",bootstrap,str(worker)],input=json.dumps(request),
+                                    capture_output=True,text=True,encoding="utf-8",env=env,cwd=cwd,timeout=60)
+            self.assertEqual(result.returncode,0,result.stderr+result.stdout)
+            records = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual(records[0]["type"],"init")
+            self.assertEqual(records[-1]["status"],"completed",records)
+            self.assertNotIn(DUMMY_KEY,result.stdout+result.stderr)
+            self.assertTrue(list((root/"state").rglob("conversation.json")))
+            self.assertEqual(list(cwd.iterdir()),[])
 
 
 class ManagerTest(unittest.TestCase):

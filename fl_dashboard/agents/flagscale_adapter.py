@@ -35,17 +35,7 @@ def flagscale_availability(python, executable=None, *, runner=subprocess.run):
     if not python:
         result["error"] = "FlagScale Python executable was not found"
         return result
-    probe = ("import contextlib,io,json,importlib.metadata; "
-             "f=io.StringIO(); "
-             "exec('with contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):\\n"
-             " from flagscale_agent.react.config import AgentConfig\\n"
-             " from flagscale_agent.react.agent import WorkerAgent\\n"
-             " from flagscale_agent.react.kernel import AgentKernel'); "
-             "names=('provider','model','api_key','base_url','session_dir','shell_env','max_iterations','max_continuations',"
-             "'max_context_tokens','max_output_tokens','thinking_budget','time_budget_sec'); "
-             "ok=all(n in AgentConfig.__dataclass_fields__ for n in names) and all(callable(getattr(WorkerAgent,n,None)) "
-             "for n in ('run','_react_loop','_save_conversation','_get_last_assistant_text')) and callable(getattr(AgentKernel,'run_turn',None)); "
-             "print(json.dumps({'compatible':ok,'version':importlib.metadata.version('flagscale-agent')}))")
+    worker = Path(__file__).with_name("flagscale_worker.py").resolve()
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     try:
         if executable:
@@ -53,7 +43,7 @@ def flagscale_availability(python, executable=None, *, runner=subprocess.run):
                          encoding="utf-8", errors="replace", timeout=25, creationflags=flags, env=process_environment())
             if cli.returncode != 0:
                 raise ValueError()
-        checked = runner([python, "-B", "-c", probe], capture_output=True, text=True,
+        checked = runner([python, "-B", str(worker), "--check"], capture_output=True, text=True,
                          encoding="utf-8", errors="replace", timeout=25, creationflags=flags, env=process_environment())
         value = json.loads(checked.stdout or "")
         result["available"] = checked.returncode == 0 and value.get("compatible") is True

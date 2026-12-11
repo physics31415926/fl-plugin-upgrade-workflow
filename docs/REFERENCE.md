@@ -54,6 +54,15 @@ Claude CLI 必须支持 `--bare`、`--output-format stream-json` 和 `--include-
 
 在运行看板的 Python 环境安装 [FlagScale Agent](https://github.com/flagos-ai/FlagScale-Agent)，或在本机监控配置填写 `flagscale_python`，指向已安装它的 Python。看板只执行兼容性检查，不在配置检查时调用模型 API。FlagScale 任务使用独立的 `runs/<project>/flagscale-sessions`，不会转发给现有 Codex 会话服务。
 
+建议使用独立 Python 3.11+ 环境安装上游，而不是只同步技能。安装和升级示例（将 `python` 换成配置中使用的解释器）：
+
+```sh
+python -m pip install --upgrade "flagscale-agent @ git+https://github.com/flagos-ai/FlagScale-Agent.git"
+python -B fl_dashboard/agents/flagscale_worker.py --check
+```
+
+`--check` 与任务启动共用 worker 的导入路径，只返回兼容性和版本，不创建 agent、不读取 API key、不调用模型。当前核对的上游为 `0.1.0`（提交 `7b2b7c7e27a1e604bfecf7d0785e7c88869bd035`）。Windows worker 为上游 Unix `fcntl.flock` 会话锁提供进程内的真实 Windows 文件锁兼容；不改安装包，不禁用并发锁。健康检查通过仍不代表模型认证、远端 SSH 或硬件验收已通过。仅运行技能同步脚本不会安装原生 agent，也不会使 `provider=flagscale` 自动可用。
+
 在任务页选择 FlagScale Agent，配置 `Anthropic` 或 `OpenAI 兼容` API 协议、匹配的 Base URL、模型和 API key。它的 key 与 Claude 独立，并以当前 Windows 用户 DPAPI 加密保存在忽略的运行目录。留空保留已有 key，移除按钮只删除当前 provider 的 key。任务请求、命令参数和运行记录均不包含 key。
 
 支持创建、启动、进展、事件、中断及跟进。跟进沿用同一工作树和已保存的任务上下文，开启新的原生 FlagScale 执行轮次；当前上游单次执行接口不提供原生会话续接或运行中插入消息。每轮时间预算用于提醒与收尾，不会在时间到达时强制停止进程。Agent 轮次完成与实际 Gate 验收独立判定。
@@ -84,7 +93,7 @@ python -B <tools>/sglang_evidence.py --repo <clean-candidate> --branch <baseline
 
 候选及显式配置的 PR 都必须由 GitHub 详情确认其目标分支（base.ref）与页面所选分支完全一致；旧分支的 PR、CI 和验收引用不会带入新分支，无法确认目标分支时不显示该 PR。适配目标必须唯一；多个候选不自动选择。已明确配置的打开 PR 和已验证合入当前分支的 PR 保持优先。backend_pr_discovery 的 head_prefixes 和可选 title_terms 是维护者显式覆盖规则。cuda 与 nvidia 统一为一个 NVIDIA backend，CI 同时兼容这两个名称；corex 与 iluvatar 视为同一 backend；AMD 与 ROCm 统一识别为 AMD。明确的新增 backend 适配 PR 即使尚未写入 platforms.yml，也会在其目标分支中自动生成一行；切换到其他分支不会带入该行。PR 关联、合入状态、CI 和验收记录分别判定，描述中的通过结果不会覆盖真实 CI 状态。
 
-适配 CI 只汇总对应 backend 的测试，准备步骤和通知不参与判定，其他 backend 的失败不会影响它。PR 合入目标分支并验证合入提交后，继续显示该适配 PR 原提交的测试结果；后续分支的同 backend CI 在展开详情中单独显示。缺少测试记录时显示未知，代码合入本身不代表测试通过。显式配置的已验收 CI 运行仍校验测试提交、运行次数与当前代码树。
+适配 CI 只汇总对应 backend 的真实测试，忽略大小写识别准备和通知步骤，其他 backend 的失败不会影响它。同一提交的多次 workflow 运行按 backend 分开选择最近实际执行的记录，不把历史失败与新一轮通过混算；后续运行完全跳过该 backend 时，不覆盖已有真实测试结果。较新运行在准备阶段失败、取消或仍在等待时，不借用旧通过；仅 caller 成功不能算测试通过。分支 HEAD 最多回查最近 3 次 CI 运行，测试 job 分页读取。PR 合入目标分支并验证合入提交后，继续显示该适配 PR 原提交的测试结果；后续分支的同 backend CI 在展开详情中单独显示。缺少测试记录时显示未知，代码合入本身不代表测试通过。显式配置的已验收 CI 运行仍校验测试提交、运行次数与当前代码树。
 
 监控清单从**所选分支**的 `.github/configs/platforms.yml` 和 `tools/adaptation-gate-cases/test_*.py` 读取。当前 `0.4.0-dev` 的 gate 包含两个 Qwen3.6 模型、eager/graph 两种模式、每组 5 个 pytest 场景（合计 20 个场景、104 个请求）。代码已合入、CI 成功和 Gate 通过是三个独立状态。直接验收结果由运行清单绑定 backend、实际测试提交、模型、模式和端口，再检查每个 JSON 的逐请求结果。历史验收记录会单独标注来源和接受版本，不会伪装成当前 HEAD 的新一轮测试；本机演示结果也不会计入分支监控。
 

@@ -38,6 +38,59 @@ class NullOutput(io.TextIOBase):
         pass
 
 
+def prepare_native_runtime():
+    """Bridge upstream's flock-only session lock on Windows, in this process only.
+
+    Do not disable locking or modify the installed package. Windows byte-range
+    locks are kernel-owned and released on process exit, like upstream flock.
+    Only the exclusive/nonblocking/unlock operations used upstream are exposed.
+    """
+    if os.name != "nt":
+        return
+    import importlib.util
+    if "fcntl" in sys.modules or importlib.util.find_spec("fcntl") is not None:
+        return
+    import msvcrt
+    import types
+
+    module = types.ModuleType("fcntl")
+    module.LOCK_EX, module.LOCK_NB, module.LOCK_UN = 2, 4, 8
+
+    def flock(fd, operation):
+        if operation not in (module.LOCK_EX | module.LOCK_NB, module.LOCK_UN):
+            raise ValueError("Unsupported FlagScale session lock operation")
+        position = os.lseek(fd, 0, os.SEEK_CUR)
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK if operation == module.LOCK_UN else msvcrt.LK_NBLCK, 1)
+        finally:
+            os.lseek(fd, position, os.SEEK_SET)
+
+    module.flock = flock
+    sys.modules["fcntl"] = module
+
+
+def check_installation():
+    """Use the same import bootstrap as execution, without constructing an agent."""
+    import importlib.metadata
+    import inspect
+    with contextlib.redirect_stdout(NullOutput()), contextlib.redirect_stderr(NullOutput()):
+        prepare_native_runtime()
+        from flagscale_agent.react.config import AgentConfig
+        from flagscale_agent.react.agent import WorkerAgent
+        from flagscale_agent.react.kernel import AgentKernel
+        fields = ("provider", "model", "api_key", "base_url", "session_dir", "shell_env",
+                  "max_iterations", "max_continuations", "max_context_tokens", "max_output_tokens",
+                  "thinking_budget", "time_budget_sec")
+        compatible = (all(name in AgentConfig.__dataclass_fields__ for name in fields)
+                      and all(callable(getattr(WorkerAgent, name, None)) for name in
+                              ("run", "_react_loop", "_save_conversation", "_get_last_assistant_text"))
+                      and "single_shot_query" in inspect.signature(WorkerAgent.run).parameters
+                      and callable(getattr(AgentKernel, "run_turn", None)))
+        version = importlib.metadata.version("flagscale-agent")
+    return {"compatible": compatible, "version": version}
+
+
 def outcome(result, text, failed=False):
     """An exit code or saved conversation is not proof of task completion."""
     if failed or result is None:
@@ -83,6 +136,7 @@ def execute(request, key, output):
         state.chmod(0o700)
     os.environ["FLAGSCALE_HOME"] = str(state)
     logging.disable(logging.CRITICAL)
+    prepare_native_runtime()
     from flagscale_agent.react.config import AgentConfig
     from flagscale_agent.react.agent import WorkerAgent
 
@@ -221,4 +275,11 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if sys.argv[1:] == ["--check"]:
+        try:
+            print(json.dumps(check_installation()))
+        except Exception:
+            print(json.dumps({"compatible": False, "version": None}))
+            raise SystemExit(1)
+    else:
+        raise SystemExit(main())

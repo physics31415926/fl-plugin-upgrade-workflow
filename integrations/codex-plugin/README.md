@@ -16,7 +16,7 @@ DeepSeek Harness 的原生侧栏面板继续使用，两个宿主共用看板服
 
 ## 发布包安装
 
-从仓库 Releases 下载 `fl-upgrade-workflow-codex-0.11.1.zip`，完整解压到固定目录，
+从仓库 Releases 下载 `fl-upgrade-workflow-codex-0.11.2.zip`，完整解压到固定目录，
 保留其中的 `.agents/` 目录，然后添加该解压目录并安装：
 
 ```sh

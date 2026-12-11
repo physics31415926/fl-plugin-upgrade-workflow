@@ -21,6 +21,95 @@ class BackendScopeTests(unittest.TestCase):
         self.assertEqual(monitor._ci_status(monitor._ci_test_jobs("corex", jobs)), "unknown")
         self.assertEqual(monitor._ci_status(monitor._ci_test_jobs("musa", jobs)), "failed")
 
+    @staticmethod
+    def job(name, run, conclusion, started, status="completed"):
+        return {"name": name, "status": status, "conclusion": conclusion, "started_at": started,
+                "details_url": f"https://github.com/o/r/actions/runs/{run}/job/{run}1"}
+
+    def status_of(self, backend, jobs):
+        monitor = self.monitor()
+        return monitor._ci_status(monitor._ci_test_jobs(backend, jobs))
+
+    def test_lowercase_setup_and_notify_are_not_tests(self):
+        jobs = [self.job("test-thead / setup", 1, "failure", "t1"),
+                self.job("test-thead / test", 1, "success", "t1"),
+                self.job("TEST-THEAD / Notify / notify (thead)", 1, "failure", "t1")]
+        self.assertEqual(self.status_of("thead", jobs), "passed")
+
+    def test_newer_run_failure_is_not_hidden_by_older_pass(self):
+        jobs = [self.job("test-ascend / unit / Unit (ascend)", 10, "success", "2026-01-01T00:00:00Z"),
+                self.job("test-ascend / unit / Unit (ascend)", 20, "failure", "2026-01-02T00:00:00Z")]
+        self.assertEqual(self.status_of("ascend", jobs), "failed")
+
+    def test_newer_run_pass_supersedes_older_failure(self):
+        jobs = [self.job("test-ascend / unit / Unit (ascend)", 10, "failure", "2026-01-01T00:00:00Z"),
+                self.job("test-ascend / unit / Unit (ascend)", 20, "success", "2026-01-02T00:00:00Z"),
+                self.job("test-musa / unit / Unit (musa)", 20, "failure", "2026-01-02T00:00:00Z")]
+        self.assertEqual(self.status_of("ascend", jobs), "passed")
+
+    def test_old_pending_then_new_pass(self):
+        jobs = [self.job("test-ascend / e2e / E2E", 10, None, "2026-01-01T00:00:00Z", "queued"),
+                self.job("test-ascend / e2e / E2E", 20, "success", "2026-01-02T00:00:00Z")]
+        self.assertEqual(self.status_of("ascend", jobs), "passed")
+
+    def test_old_pass_then_new_pending(self):
+        jobs = [self.job("test-ascend / e2e / E2E", 10, "success", "2026-01-01T00:00:00Z"),
+                self.job("test-ascend / e2e / E2E", 20, None, None, "queued")]
+        # A queued job has no start time yet; its creation time ranks it.
+        jobs[1]["created_at"] = "2026-01-02T00:00:00Z"
+        self.assertEqual(self.status_of("ascend", jobs), "running")
+
+    def test_later_all_skipped_run_keeps_real_earlier_result(self):
+        jobs = [self.job("test-ascend / unit / Unit (ascend)", 10, "success", "2026-01-01T00:00:00Z"),
+                self.job("test-ascend / benchmark", 20, "skipped", "2026-01-02T00:00:00Z"),
+                self.job("test-ascend / Setup (ascend)", 20, "success", "2026-01-02T00:00:00Z"),
+                self.job("test-ascend", 30, "skipped", "2026-01-03T00:00:00Z")]
+        self.assertEqual(self.status_of("ascend", jobs), "passed")
+
+    def test_newer_setup_failure_blocks_older_pass(self):
+        jobs = [self.job("test-ascend / unit / Unit (ascend)", 10, "success", "2026-01-01T00:00:00Z"),
+                self.job("test-ascend / Setup (ascend)", 20, "failure", "2026-01-02T00:00:00Z")]
+        self.assertEqual(self.status_of("ascend", jobs), "failed")
+
+    def test_setup_failure_with_skipped_tests_is_not_hidden(self):
+        jobs = [self.job("test-ascend / unit / Unit (ascend)", 10, "success", "2026-01-01T00:00:00Z"),
+                self.job("test-ascend / Setup (ascend)", 20, "failure", "2026-01-02T00:00:00Z"),
+                self.job("test-ascend / unit / Unit (ascend)", 20, "skipped", "2026-01-02T00:00:00Z")]
+        self.assertEqual(self.status_of("ascend", jobs), "failed")
+
+    def test_rerun_attempt_of_older_run_becomes_current(self):
+        jobs = [self.job("test-ascend / unit / Unit (ascend)", 20, "failure", "2026-01-02T00:00:00Z"),
+                self.job("test-ascend / unit / Unit (ascend)", 10, "success", "2026-01-03T00:00:00Z")]
+        self.assertEqual(self.status_of("ascend", jobs), "passed")
+
+    def test_bare_caller_success_is_not_a_pass(self):
+        monitor = self.monitor()
+        result = monitor._branch_backend_ci("ascend", [{"name": "test-ascend", "status": "completed",
+                                                         "conclusion": "success"}], {})
+        self.assertEqual(result["status"], "unknown")
+
+    def test_branch_ci_reads_earlier_runs_for_backends_skipped_later(self):
+        monitor = self.monitor()
+        sha = "a" * 40
+        runs = [{"id": 2, "name": "CI", "head_sha": sha, "status": "completed", "conclusion": "success",
+                 "created_at": "2026-01-02T00:00:00Z"},
+                {"id": 1, "name": "CI", "head_sha": sha, "status": "completed", "conclusion": "failure",
+                 "created_at": "2026-01-01T00:00:00Z"}]
+        jobs = {1: [{"name": "test-ascend / unit / Unit (ascend)", "status": "completed",
+                     "conclusion": "success", "started_at": "2026-01-01T00:00:00Z"}],
+                2: [{"name": "test-ascend", "status": "completed", "conclusion": "skipped",
+                     "started_at": "2026-01-02T00:00:00Z"}]}
+        def api(path, force):
+            if path.startswith("actions/runs?"):
+                return {"workflow_runs": runs}
+            return {"jobs": jobs[int(path.split("/")[2])]}
+        monitor._api = api
+        errors = []
+        result, branch_jobs = monitor._branch_ci("dev/test", sha, False, errors)
+        self.assertFalse(errors)
+        self.assertEqual(result["detail"], "CI run #2: success")
+        self.assertEqual(monitor._branch_backend_ci("ascend", branch_jobs, result)["status"], "passed")
+
     def test_backend_checks_after_first_page_are_not_lost(self):
         monitor = self.monitor()
         calls = []

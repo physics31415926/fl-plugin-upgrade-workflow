@@ -42,6 +42,7 @@ SHA = re.compile(r"^[0-9a-f]{40}$")
 REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 PLATFORM = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+RUN_URL = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 CASE_DIR = "tools/adaptation-gate-cases"
 LABELS = {
     "cuda": "NVIDIA / 英伟达",
@@ -303,10 +304,77 @@ class BranchMonitor:
             return ("cuda", "nvidia")
         return (platform,)
 
+    def _ci_job_kind(self, backend: str, job: dict[str, Any]) -> str | None:
+        """Classify a check/job as this backend's real test, bare caller, or neither."""
+        name = str(job.get("name") or "").strip().casefold()
+        for platform in self._ci_platforms(backend):
+            caller = f"test-{platform}"
+            if name == caller:
+                return "bare"
+            if name.startswith(caller + " / "):
+                # Setup and notify jobs are orchestration; they are not tests.
+                stage = name[len(caller) + 3:].split(" / ", 1)[0].split(" (", 1)[0].strip()
+                if stage == "notify":
+                    return None
+                return "setup" if stage == "setup" else "test"
+        return None
+
+    @staticmethod
+    def _ci_run_key(job: dict[str, Any]) -> tuple[int, int]:
+        """Workflow run identity of a check run or job; (0, 0) when unknown."""
+        run_id = job.get("run_id")
+        if type(run_id) is not int:
+            match = RUN_URL.search(str(job.get("details_url") or job.get("html_url") or ""))
+            run_id = int(match.group(1)) if match else 0
+        attempt = job.get("run_attempt")
+        return run_id, attempt if type(attempt) is int else 0
+
     def _ci_test_jobs(self, backend: str, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        prefixes = tuple(f"test-{platform} / " for platform in self._ci_platforms(backend))
-        return [job for job in jobs if job.get("name", "").startswith(prefixes) and
-                not any(part in job.get("name", "") for part in (" / notify / ", " / Setup ("))]
+        """This backend's real test jobs from its latest workflow run that ran them.
+
+        A commit can carry several workflow runs (PR CI, re-dispatch, nightly).
+        Mixing them lets an old pass hide a newer failure or vice versa, and a
+        later run that skipped this backend says nothing about its tests.
+        """
+        mine = [(self._ci_job_kind(backend, job), job) for job in jobs if isinstance(job, dict)]
+        mine = [(kind, job) for kind, job in mine if kind]
+        real = [job for kind, job in mine if kind == "test"]
+        keys = {self._ci_run_key(job) for _, job in mine}
+        # Without a run identity for every job, grouping could drop a failure.
+        if (0, 0) in keys:
+            return real
+        # A run counts for this backend when it executed its tests, or when its
+        # setup/caller job failed, was cancelled, or is still pending: then that
+        # newer run, not an older pass, describes the backend. GitHub run IDs
+        # increase with creation; re-attempts keep the ID and replace jobs.
+        def decisive(kind, job):
+            if job.get("status") != "completed":
+                return True
+            conclusion = job.get("conclusion")
+            if kind == "test":
+                # An all-skipped later run executed nothing for this backend.
+                return conclusion not in ("skipped", "neutral")
+            return conclusion not in ("success", "skipped", "neutral")
+        # Rank runs by their newest job activity (start or creation time),
+        # then run ID/attempt: re-running an older run after a newer one makes
+        # the older run current, and a pending job only wins when newer.
+        activity: dict[tuple[int, int], str] = {}
+        for kind, job in mine:
+            if decisive(kind, job):
+                key = self._ci_run_key(job)
+                moment = str(job.get("started_at") or job.get("created_at") or job.get("completed_at") or "")
+                activity[key] = max(activity.get(key, ""), moment)
+        if not activity:
+            return real
+        latest = max(activity, key=lambda key: (activity[key], key))
+        blockers = [job for kind, job in mine if kind != "test"
+                    and self._ci_run_key(job) == latest and decisive(kind, job)]
+        chosen = [job for job in real if self._ci_run_key(job) == latest]
+        if chosen:
+            # Skipped placeholders must not hide setup/caller failures in this run.
+            return chosen if any(decisive("test", job) for job in chosen) else chosen + blockers
+        # The newest run stopped before tests: report its blocking setup/caller.
+        return blockers
 
     def _version(self, sha: str) -> str | None:
         try:
@@ -478,16 +546,34 @@ class BranchMonitor:
                         r.get("name") == "CI" and r.get("head_branch", branch) == branch]
             if not runs:
                 return result, []
-            run = max(runs, key=lambda r: r.get("created_at", ""))
+            runs.sort(key=lambda r: (r.get("created_at", ""), r.get("id", 0)), reverse=True)
+            run = runs[0]
             result.update(status=self._ci_status([{"status": run.get("status"), "conclusion": run.get("conclusion")}]),
                           detail=f"CI run #{run['id']}: {run.get('conclusion') or run.get('status')}",
                           url=run.get("html_url"))
-            jobs_data = self._api(f"actions/runs/{run['id']}/jobs?per_page=100", force)
-            jobs = jobs_data.get("jobs", [])
-            return result, jobs if isinstance(jobs, list) else []
+            # A later run on the same commit may route only some platforms.
+            # Keep a few earlier runs so each backend can use its own latest
+            # run that actually executed its tests (see _ci_test_jobs).
+            jobs = []
+            for item in runs[:3]:
+                for job in self._run_jobs(f"actions/runs/{item['id']}/jobs", force):
+                    jobs.append({"run_id": item["id"], **job})
+            return result, jobs
         except (KeyError, OSError, ValueError, MonitorError) as exc:
             errors.append(f"GitHub branch CI unavailable: {exc}")
             return result, []
+
+    def _run_jobs(self, endpoint: str, force: bool) -> list[dict[str, Any]]:
+        jobs: list[dict[str, Any]] = []
+        for page in range(1, 6):
+            suffix = "" if page == 1 else f"&page={page}"
+            batch = self._api(f"{endpoint}?per_page=100{suffix}", force).get("jobs", [])
+            if not isinstance(batch, list):
+                break
+            jobs.extend(job for job in batch if isinstance(job, dict))
+            if len(batch) < 100:
+                break
+        return jobs
 
     def _pr_selector(self, backend: str) -> dict[str, Any] | None:
         if backend in self.backend_pr_discovery:
@@ -715,10 +801,19 @@ class BranchMonitor:
     def _branch_backend_ci(self, backend: str, branch_jobs: list[dict[str, Any]],
                            branch_ci: dict[str, Any]) -> dict[str, Any]:
         jobs = self._ci_test_jobs(backend, branch_jobs)
-        if not jobs:
-            names = {f"test-{platform}" for platform in self._ci_platforms(backend)}
-            jobs = [job for job in branch_jobs if job.get("name") in names]
         status = self._ci_status(jobs)
+        if not jobs:
+            # A bare caller job means CI routed around this backend (skipped)
+            # or failed before its tests started. It is never test evidence,
+            # so a bare success must not read as passed.
+            bare = [job for job in branch_jobs if isinstance(job, dict)
+                    and self._ci_job_kind(backend, job) == "bare"]
+            if bare:
+                latest = max(self._ci_run_key(job) for job in bare)
+                jobs = [job for job in bare if self._ci_run_key(job) == latest]
+                status = self._ci_status(jobs)
+                if status in ("passed", "partial"):
+                    status = "unknown"
         return {"status": status, "scope": "branch", "detail": f"{len(jobs)} backend test jobs at branch HEAD",
                 "url": self._ci_check_url(jobs, status) or branch_ci.get("url"), "commit": branch_ci.get("commit")}
 
