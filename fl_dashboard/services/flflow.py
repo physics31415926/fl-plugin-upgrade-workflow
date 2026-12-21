@@ -1130,12 +1130,10 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                     for proj in registry.projects:
                         eng = proj.workflow
                         if eng is None:
-                            runs.append({"project_id": proj.id, "label": proj.label,
-                                         "configured": False, "error": proj.workflow_error})
-                        else:
-                            if eng.cfg.get("demo_only"):
-                                continue
-                            try:
+                            continue
+                        if eng.cfg.get("demo_only"):
+                            continue
+                        try:
                                 state = eng.status()
                             except Exception as exc:
                                 state = {"status": "error", "error": str(exc)}
