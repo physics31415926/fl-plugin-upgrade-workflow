@@ -82,12 +82,21 @@
     .group-row:hover>td{background:var(--soft)!important;cursor:default;}
 
     /* ── Step chips ────────────────────────────────────────────────────── */
-    .chips{display:flex;gap:3px;flex-wrap:nowrap;align-items:center;}
-    .chip{padding:2px 6px;border-radius:5px;font-size:10px;font-weight:650;white-space:nowrap;color:var(--muted);background:var(--line);}
-    .chip.done{color:var(--ok);background:var(--ok-bg);}
-    .chip.active{color:#275eac;background:var(--a-soft);}
-    .chip.fail{color:var(--err);background:var(--err-bg);}
-    .chip.skip{opacity:.4;}
+    .chips{display:flex;gap:0;align-items:center;flex-wrap:nowrap;}
+    .chip{display:flex;flex-direction:column;align-items:center;gap:2px;}
+    .chip-dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);background:var(--soft);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;transition:border-color .15s,background .15s;}
+    .chip-lbl{font-size:9px;color:var(--muted);white-space:nowrap;text-align:center;max-width:46px;line-height:1.2;}
+    .chip-conn{width:14px;height:2px;background:var(--line);flex-shrink:0;margin-bottom:12px;}
+    .chip.done .chip-dot{border-color:var(--ok);background:var(--ok-bg);color:var(--ok);}
+    .chip.done .chip-lbl{color:var(--ok);}
+    .chip.active .chip-dot{border-color:var(--accent);background:var(--a-soft);color:var(--accent);}
+    .chip.active .chip-lbl{color:var(--accent);font-weight:650;}
+    .chip.fail .chip-dot{border-color:var(--err);background:var(--err-bg);color:var(--err);}
+    .chip.fail .chip-lbl{color:var(--err);}
+    .chip.skip .chip-dot{opacity:.3;}
+    .chip.skip .chip-lbl{opacity:.35;}
+    .chip-conn.done{background:var(--ok);}
+    .chip-conn.active{background:var(--accent);}
 
     /* ── Drawer ────────────────────────────────────────────────────────── */
     .drawer{background:var(--soft);border:1px solid var(--line);border-radius:var(--r);margin-top:10px;padding:18px 20px;}
@@ -420,7 +429,17 @@
 
     const chips = stepChips(run);
     const chipsEl = el('div', 'chips');
-    chips.forEach(c => chipsEl.append(el('span', 'chip ' + c.cls, c.label)));
+    chips.forEach((c, i) => {
+      const node = el('div', 'chip ' + c.cls);
+      const dot = el('div', 'chip-dot', c.icon || '');
+      const lbl = el('div', 'chip-lbl', c.label);
+      node.append(dot, lbl);
+      chipsEl.append(node);
+      if (i < chips.length - 1) {
+        const conn = el('div', 'chip-conn ' + (c.cls === 'done' ? 'done' : c.cls === 'active' ? 'active' : ''));
+        chipsEl.append(conn);
+      }
+    });
 
     const platforms = Object.keys(run.platforms || {})
       .filter(n => !(run.platforms[n].kind || '').startsWith('cuda'))
@@ -832,27 +851,50 @@
 
   async function nwfSubmit() {
     if (!nwfSelectedId) return;
+    const proj = nwfProjects.find(p => p.id === nwfSelectedId); if (!proj) return;
     const dryRun = !!$('nwf-dryrun').checked;
     const profileId = ($('nwf-machine') || {}).value || '';
+    const branch    = ($('nwf-branch') || {}).value || '';
+    const upstream  = (($('nwf-upstream') || {}).value || '').trim();
+    const wfLabel   = nwfWfType(proj);
+    const backendSel = $('nwf-backend');
+    const backendHint = backendSel ? (backendSel.value || '') : '';
+    // Build goal instruction for the agent
+    const goalParts = [
+      '任务类型：' + wfLabel,
+      '目标分支：' + (branch || '（使用项目默认）'),
+      upstream ? '目标上游版本：' + upstream : '',
+      backendHint ? '目标 Backend：' + backendHint : '',
+      dryRun ? '运行模式：dry-run（仅验证，不执行适配）' : '运行模式：完整适配',
+      '请根据任务类型自动选择对应的适配/升级 skill，读取 AGENTS.md，确认版本和 backend，然后执行。',
+    ].filter(Boolean).join('\n');
+
     const btn = $('nwf-submit');
     const res = $('nwf-result');
-    btn.disabled = true; btn.textContent = '启动中…'; res.hidden = true;
+    btn.disabled = true; btn.textContent = '创建任务中…'; res.hidden = true;
     try {
-      const r = await fetch('/api/start?project=' + encodeURIComponent(nwfSelectedId), {
+      const payload = {
+        provider: 'flagscale',
+        branch: branch || undefined,
+        goal: goalParts,
+        start: true,
+      };
+      if (profileId) payload.profile_id = profileId;
+      const r = await fetch('/api/codex-sessions?project=' + encodeURIComponent(nwfSelectedId), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.assign({ dry_run: dryRun }, profileId ? { profile_id: profileId } : {})),
+        body: JSON.stringify(payload),
         credentials: 'same-origin', cache: 'no-store',
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
       res.className = 'nwf-result';
-      res.textContent = (dryRun ? '✓ 模拟运行已接受。' : '✓ Workflow 运行已启动。') + ' 1.5 秒后切换到「Workflow 运行」查看进度。';
+      res.textContent = '✓ Agent 任务已创建并启动。1.5 秒后切换到「Workflow 运行」查看进度。';
       res.hidden = false;
       setTimeout(() => switchTab('tab-workflow'), 1500);
     } catch (e) {
       res.className = 'nwf-result err';
-      res.textContent = '启动失败：' + e.message;
+      res.textContent = '任务创建失败：' + e.message;
       res.hidden = false;
     } finally {
       btn.disabled = false; btn.textContent = '启动 Workflow 运行';
