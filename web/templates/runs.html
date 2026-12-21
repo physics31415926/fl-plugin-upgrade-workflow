@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workflow 运行看板 · FL 插件适配</title>
+  <style>
+    :root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: light-dark(#f4f7fb, #101827); color: light-dark(#18243a, #edf2f9); }
+    main { max-width: 1240px; margin: auto; padding: 28px 24px 60px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 22px; }
+    h1 { font-size: 24px; margin: 0 0 4px; font-weight: 700; letter-spacing: -.02em; }
+    p { margin: 0; }
+    .subtle { color: light-dark(#64748b, #a0aec2); font-size: 12px; }
+    nav { display: flex; gap: 14px; font-size: 13px; margin-bottom: 12px; }
+    nav a { color: light-dark(#315bdb, #9bb8ff); text-decoration: none; }
+    nav a:hover { text-decoration: underline; }
+    .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .summary > div { border: 1px solid light-dark(#e1e8f0, #334257); background: light-dark(#fff, #1b2637); border-radius: 12px; padding: 13px 15px; min-height: 78px; }
+    .label { display: block; color: light-dark(#64748b, #a0aec2); font-size: 12px; margin-bottom: 8px; }
+    .value { font-size: 19px; font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    section { border: 1px solid light-dark(#e1e8f0, #334257); background: light-dark(#fff, #1b2637); border-radius: 13px; padding: 18px 20px; margin-bottom: 16px; }
+    h2 { font-size: 16px; margin: 0 0 12px; font-weight: 650; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid light-dark(#e9edf2, #2e3c50); vertical-align: top; }
+    th { color: light-dark(#64748b, #a0aec2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 650; background: light-dark(#edf1f6, #2b3850); color: light-dark(#57677f, #c0cbe0); white-space: nowrap; }
+    .pill.passed { background: light-dark(#e2f5ec, #163526); color: light-dark(#08724e, #85dda4); }
+    .pill.running, .pill.preparing, .pill.queued, .pill.pausing { background: light-dark(#e6f0ff, #193458); color: light-dark(#2259ae, #9abaff); }
+    .pill.failed, .pill.blocked, .pill.error { background: light-dark(#fce9eb, #4a2429); color: light-dark(#b23b48, #ff9b9b); }
+    .pill.paused { background: light-dark(#fff2db, #4a3b18); color: light-dark(#a4660d, #f0cd75); }
+    .pill.ready_for_integration, .pill.simulated { background: light-dark(#fff4d9, #4a3b18); color: light-dark(#856300, #f0cd75); }
+    .pill.cancelled, .pill.idle, .pill.unknown { background: light-dark(#edf1f6, #2b3850); color: light-dark(#64748b, #c0cbe0); }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+    .step-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+    .step-chip { padding: 3px 9px; border-radius: 8px; border: 1px solid light-dark(#dce3eb, #344154); font-size: 11px; white-space: nowrap; }
+    .step-chip.passed { border-color: #3ca66a; color: light-dark(#1f7542, #85dda4); }
+    .step-chip.failed { border-color: #d35b5b; color: light-dark(#a63f3f, #ff9b9b); }
+    .step-chip.running { border-color: #4285f4; color: light-dark(#2259ae, #9abaff); }
+    .empty { color: light-dark(#64748b, #a0aec2); padding: 14px 0; }
+    .notice { margin-bottom: 14px; padding: 11px 14px; border-left: 4px solid #d35b5b; background: light-dark(#fff0f0, #372126); border-radius: 4px; }
+    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .detail-grid > div { border: 1px solid light-dark(#e1e8f0, #334257); border-radius: 9px; padding: 10px 12px; }
+    .detail-grid dt { color: light-dark(#64748b, #a0aec2); font-size: 11px; }
+    .detail-grid dd { margin: 5px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+    .text-button { border: 0; background: transparent; padding: 0; color: light-dark(#1856d3, #9abaff); text-decoration: underline; cursor: pointer; font: inherit; }
+    footer { color: light-dark(#64748b, #a0aec2); font-size: 12px; margin-top: 16px; }
+    @media (max-width: 640px) { main { padding: 18px 14px 40px; } header { flex-direction: column; align-items: start; } }
+  </style>
+</head>
+<body>
+<main>
+  <nav><a href="/">双仓库总览</a><a href="/workflow">升级工作流</a><a href="/sessions">升级任务</a><a href="/devices">设备视图</a></nav>
+  <header>
+    <div>
+      <h1>Workflow 运行看板</h1>
+      <p class="subtle">按项目分组 · 运行状态 · 当前阶段 · 步骤时间线 · 关联设备与日志</p>
+    </div>
+  </header>
+  <div id="notice" class="notice" role="alert" hidden></div>
+  <div class="summary">
+    <div><span class="label">项目数</span><span class="value" id="count-projects">—</span></div>
+    <div><span class="label">运行中</span><span class="value" id="count-running">—</span></div>
+    <div><span class="label">已通过</span><span class="value" id="count-passed">—</span></div>
+    <div><span class="label">失败 / 待处理</span><span class="value" id="count-failed">—</span></div>
+    <div><span class="label">待汇合验收</span><span class="value" id="count-integration">—</span></div>
+  </div>
+  <section aria-labelledby="runs-heading">
+    <h2 id="runs-heading">各项目运行状态</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>项目</th><th>运行状态</th><th>当前阶段</th><th>目标版本</th><th>插件基线</th><th>运行编号</th><th>步骤概览</th><th>设备 / 后端</th><th>操作</th></tr></thead>
+        <tbody id="runs"><tr><td colspan="9" class="empty">连接中</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+  <section aria-labelledby="detail-heading" id="detail-section" hidden>
+    <h2 id="detail-heading">运行详情</h2>
+    <p class="subtle" id="detail-error"></p>
+    <div class="detail-grid" id="detail-meta"></div>
+    <div class="table-wrap" style="margin-top:14px">
+      <table>
+        <thead><tr><th>平台</th><th>阶段状态</th><th>尝试次数</th><th>证据计数</th><th>错误</th><th>日志</th></tr></thead>
+        <tbody id="detail-platforms"></tbody>
+      </table>
+    </div>
+    <pre id="detail-log" class="mono" hidden style="margin-top:12px;max-height:300px;overflow:auto;white-space:pre-wrap;background:light-dark(#f4f6f9,#121a26);padding:12px;border-radius:8px"></pre>
+  </section>
+  <footer id="updated">页面每 2 秒刷新状态。运行级控制（启动 / 暂停 / 重试 / 取消）仍位于“升级工作流”页面。</footer>
+</main>
+<script>
+const projectId = new URLSearchParams(location.search).get('project');
+function projectUrl(path) { const url=new URL(path,location.href);if(projectId)url.searchParams.set('project',projectId);return url.href; }
+(() => {
+  const $ = id => document.getElementById(id);
+  const names = {idle:'未启动', pending:'待运行', preparing:'准备中', queued:'排队中', running:'运行中', passed:'通过', completed:'完成', failed:'失败', blocked:'阻塞', paused:'已暂停', pausing:'暂停中', cancelling:'取消中', cancelled:'已取消', simulated:'模拟完成（未验收）', skipped:'跳过', ready_for_integration:'待汇合验收', error:'读取失败', unknown:'未知'};
+  const safe = v => v == null || v === '' ? '—' : String(v);
+  const stateName = v => names[String(v||'').toLowerCase()] || safe(v);
+  const pill = v => { const s=document.createElement('span'); s.className='pill '+String(v||'').toLowerCase(); s.textContent=stateName(v); return s; };
+  const phaseNames = {idle:'未启动', preflight:'预检', cuda_adapt:'CUDA 适配', cuda_test:'CUDA 验收', backend_adapt_test:'Backend 并行', complete:'收尾', integration:'汇合验收'};
+  let selected = null;
+  let selectedLabel = '';
+  function showNotice(m) { $('notice').hidden = !m; $('notice').textContent = m || ''; }
+  function stepChips(state) {
+    const lanes = Object.values(state.platforms || {});
+    const cuda = lanes.find(x => x.kind === 'cuda');
+    const others = lanes.filter(x => x.kind !== 'cuda');
+    const attempt = cuda && cuda.attempts && cuda.attempts[cuda.attempts.length-1];
+    const adapt = attempt && attempt.commands && attempt.commands.find(x => x.label === 'adapt');
+    const tests = attempt ? Object.values(attempt.tests || {}) : [];
+    const backendPassed = others.length && others.every(x => x.status === 'passed');
+    const rows = [
+      ['预检', state.status === 'idle' ? 'pending' : 'passed'],
+      ['CUDA 适配', (adapt && adapt.status) || (state.phase === 'cuda_adapt' ? 'running' : 'pending')],
+      ['CUDA 验收', cuda && cuda.status === 'passed' ? 'passed' : tests.some(x => x.status === 'failed') ? 'failed' : (state.phase === 'cuda_test' ? 'running' : 'pending')],
+      ['Backend 并行', others.length ? (backendPassed ? 'passed' : others.some(x => x.status === 'failed') ? 'failed' : (state.phase === 'backend_adapt_test' ? 'running' : 'pending')) : 'pending'],
+      ['最终门禁', state.status === 'passed' ? 'passed' : state.status === 'ready_for_integration' ? 'ready_for_integration' : state.status === 'failed' ? 'failed' : 'pending']
+    ];
+    return rows;
+  }
+  function renderDetail(run) {
+    selected = run; selectedLabel = run.label || run.project_id;
+    const section = $('detail-section');
+    section.hidden = false;
+    $('detail-error').textContent = run.error ? String(run.error) : '';
+    const meta = $('detail-meta'); meta.replaceChildren();
+    const fields = [
+      ['项目', run.label || run.project_id],
+      ['运行编号', run.run_id], ['运行状态', stateName(run.status)],
+      ['当前阶段', phaseNames[run.phase] || safe(run.phase)],
+      ['目标 vLLM / 上游', run.target_vllm_ref || (run.config && run.config.target_vllm_ref)],
+      ['插件基线', run.plugin_base_sha || (run.config && run.config.base_sha)],
+      ['开始时间', run.started_at], ['结束时间', run.finished_at]
+    ];
+    for (const [k, v] of fields) {
+      const wrap = document.createElement('div');
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd'); dd.textContent = safe(v);
+      wrap.append(dt, dd); meta.append(wrap);
+    }
+    const body = $('detail-platforms'); body.replaceChildren();
+    const lanes = Object.entries(run.platforms || {});
+    if (!lanes.length) { const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=6; td.className='empty'; td.textContent='该运行尚未配置平台'; tr.append(td); body.append(tr); }
+    for (const [name, lane] of lanes) {
+      const tr = document.createElement('tr');
+      const nameCell = document.createElement('td'); nameCell.textContent = name + (lane.kind === 'cuda' ? '（基线）' : '');
+      const attempt = (lane.attempts && lane.attempts[lane.attempts.length-1]) || {};
+      const adapt = attempt.commands && attempt.commands.find(x => x.label === 'adapt');
+      const tests = Object.values(attempt.tests || {});
+      const statusCell = document.createElement('td');
+      const adaptPill = pill((adapt && adapt.status) || lane.status || 'pending');
+      const lanePill = pill(lane.status || 'pending');
+      statusCell.append(adaptPill, ' / ', lanePill);
+      const attemptCell = document.createElement('td'); attemptCell.className='mono'; attemptCell.textContent = attempt.number ? `第 ${attempt.number} 次` : '—';
+      const counts = tests.reduce((n,x) => { for (const key of ['executed','passed','failed','skipped']) n[key] += (x.evidence && x.evidence[key]) || 0; return n; }, {executed:0,passed:0,failed:0,skipped:0});
+      const countCell = document.createElement('td'); countCell.className='mono';
+      countCell.textContent = counts.executed ? `执行 ${counts.executed} · 通过 ${counts.passed} · 失败 ${counts.failed} · 跳过 ${counts.skipped}` : '—';
+      const errCell = document.createElement('td'); errCell.className='subtle'; errCell.textContent = attempt.error || lane.error || '—';
+      const logCell = document.createElement('td');
+      if (attempt.number) {
+        const btn = document.createElement('button'); btn.type='button'; btn.className='text-button'; btn.textContent='查看';
+        btn.addEventListener('click', () => loadLog(run, name, attempt.number));
+        logCell.append(btn);
+      } else logCell.textContent = '—';
+      tr.append(nameCell, statusCell, attemptCell, countCell, errCell, logCell);
+      body.append(tr);
+    }
+    section.scrollIntoView({behavior:'smooth',block:'nearest'});
+  }
+  async function loadLog(run, platform, attempt) {
+    try {
+      const base = new URL('/api/logs', location.href);
+      base.searchParams.set('platform', platform); base.searchParams.set('attempt', attempt); base.searchParams.set('tail','120');
+      if (projectId) base.searchParams.set('project', projectId); else if (run.project_id) base.searchParams.set('project', run.project_id);
+      const response = await fetch(base.href, {cache:'no-store'});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || ('日志接口返回 ' + response.status));
+      const content = (result.logs || []).map(x => ('# ' + x.label + '\n' + (x.lines || []).join('\n'))).join('\n\n');
+      $('detail-log').textContent = content || '尚无日志';
+      $('detail-log').hidden = false;
+    } catch (error) { showNotice('无法读取日志：' + error.message); }
+  }
+  function render(data) {
+    const runs = data.runs || [];
+    const projects = runs.filter(r => r.configured);
+    $('count-projects').textContent = String(runs.length);
+    $('count-running').textContent = String(projects.filter(r => ['running','pausing','preparing','queued'].includes(r.status)).length);
+    $('count-passed').textContent = String(projects.filter(r => r.status === 'passed').length);
+    $('count-failed').textContent = String(projects.filter(r => ['failed','blocked','error'].includes(r.status)).length);
+    $('count-integration').textContent = String(projects.filter(r => r.status === 'ready_for_integration').length);
+    const body = $('runs'); body.replaceChildren();
+    if (!runs.length) { const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=9; td.className='empty'; td.textContent='没有已配置的项目'; tr.append(td); body.append(tr); return; }
+    for (const run of runs) {
+      const tr = document.createElement('tr');
+      const projectCell = document.createElement('td');
+      const strong = document.createElement('strong'); strong.textContent = run.label || run.project_id;
+      const sub = document.createElement('span'); sub.className='subtle'; sub.style.display='block';
+      sub.textContent = run.project_id ? ('项目 ' + run.project_id) : '';
+      projectCell.append(strong, sub);
+      const statusCell = document.createElement('td'); statusCell.append(run.configured ? pill(run.status || 'idle') : pill('unknown'));
+      const phaseCell = document.createElement('td');
+      phaseCell.textContent = run.configured ? (phaseNames[run.phase] || safe(run.phase)) : safe(run.error);
+      const targetCell = document.createElement('td'); targetCell.className='mono';
+      targetCell.textContent = run.configured ? safe(run.target_vllm_ref || (run.config && run.config.target_vllm_ref)) : '—';
+      const baseCell = document.createElement('td'); baseCell.className='mono';
+      baseCell.textContent = run.configured ? safe(run.plugin_base_sha || (run.config && run.config.base_sha)) : '—';
+      const runCell = document.createElement('td'); runCell.className='mono'; runCell.textContent = run.configured ? safe(run.run_id) : '—';
+      const stepCell = document.createElement('td');
+      const strip = document.createElement('div'); strip.className='step-strip';
+      if (run.configured && run.platforms) {
+        for (const [label, st] of stepChips(run)) {
+          const chip = document.createElement('span'); chip.className='step-chip ' + st; chip.textContent = label;
+          strip.append(chip);
+        }
+      }
+      stepCell.append(strip);
+      const deviceCell = document.createElement('td'); deviceCell.className='mono';
+      const lanes = run.platforms ? Object.values(run.platforms) : [];
+      deviceCell.textContent = run.configured && lanes.length ? lanes.map(x => x.kind === 'cuda' ? 'cuda*' : (x.name || '')).filter(Boolean).join(', ') || '—' : '—';
+      const opCell = document.createElement('td');
+      if (run.configured) {
+        const btn = document.createElement('button'); btn.type='button'; btn.className='text-button'; btn.textContent='详情';
+        btn.addEventListener('click', () => renderDetail(run));
+        opCell.append(btn);
+      } else opCell.textContent = '—';
+      tr.append(projectCell, statusCell, phaseCell, targetCell, baseCell, runCell, stepCell, deviceCell, opCell);
+      body.append(tr);
+    }
+    $('updated').textContent = ('最近刷新：' + new Date().toLocaleTimeString() + ' · 页面每 2 秒刷新状态。');
+  }
+  async function refresh() {
+    try {
+      const response = await fetch(projectUrl('/api/workflow-runs'), {cache:'no-store'});
+      if (!response.ok) throw new Error(('状态接口返回 ' + response.status));
+      render(await response.json());
+      showNotice('');
+    } catch (error) { showNotice('无法读取运行看板数据：' + error.message); }
+  }
+  refresh(); setInterval(refresh, 2000);
+})();
+</script>
+</body>
+</html>

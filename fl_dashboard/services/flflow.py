@@ -1124,6 +1124,27 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
             if target.path == "/api/status":
                 self._json(200, engine.status())
                 return
+            if target.path == "/api/workflow-runs":
+                try:
+                    runs = []
+                    for proj in registry.projects:
+                        eng = proj.workflow
+                        if eng is None:
+                            runs.append({"project_id": proj.id, "label": proj.label,
+                                         "configured": False, "error": proj.workflow_error})
+                        else:
+                            try:
+                                state = eng.status()
+                            except Exception as exc:
+                                state = {"status": "error", "error": str(exc)}
+                            state["project_id"] = proj.id
+                            state["label"] = proj.label
+                            state["configured"] = True
+                            runs.append(state)
+                    self._json(200, {"runs": runs})
+                except Exception as exc:
+                    self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Could not read workflow runs: {exc}"})
+                return
             if target.path == "/api/logs":
                 query = parse_qs(target.query)
                 platform = query.get("platform", [""])[0]
@@ -1148,8 +1169,9 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 except (KeyError, IndexError, ValueError):
                     self._json(400, {"error": "Invalid platform, attempt, or tail"})
                 return
-            if target.path in ("/", "/index.html", "/monitor", "/monitor.html", "/workflow", "/workflow.html", "/sessions", "/sessions.html", "/devices", "/devices.html"):
+            if target.path in ("/", "/index.html", "/monitor", "/monitor.html", "/workflow", "/workflow.html", "/sessions", "/sessions.html", "/devices", "/devices.html", "/runs", "/runs.html"):
                 filename = ("devices.html" if target.path in ("/devices", "/devices.html") else
+                            "runs.html" if target.path in ("/runs", "/runs.html") else
                             "sessions.html" if target.path in ("/sessions", "/sessions.html") else
                             "workflow.html" if target.path in ("/workflow", "/workflow.html") else
                             "overview.html" if registry.multi_project and target.path in ("/", "/index.html") else "index.html")
