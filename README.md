@@ -166,4 +166,4 @@ python scripts/release_dsh_plugin.py 0.7.3 --publish --sync   # 提交、打 tag
 
 ## 未来规划
 
-见 [ROADMAP.md](ROADMAP.md)：多 workflow 步骤追踪、失败自动重试与人工审核、workflow 运行看板，以及通用适配平台的功能需求。
+见 [Issue #40 路线图追踪](https://github.com/physics31415926/fl-plugin-upgrade-workflow/issues/40)：多 workflow 步骤追踪、失败自动重试与人工审核、workflow 运行看板，以及通用适配平台的功能需求。
