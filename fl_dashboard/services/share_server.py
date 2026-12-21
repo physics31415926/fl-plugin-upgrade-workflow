@@ -368,7 +368,7 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
         from fl_dashboard.services.share_gateway import ShareGateway
         gateway = ShareGateway(access_shares, control_url, tls_context=tls_context, base_path=prefix)
     registry = cache.registry if isinstance(cache, ProjectSnapshotCache) else ProjectRegistry.single(monitor=cache.monitor)
-    page = Path(index_path or (TEMPLATES / ("overview.html" if registry.multi_project else "index.html"))).read_bytes()
+    page = Path(index_path or (TEMPLATES / "devices.html")).read_bytes()
     monitor_page = Path(index_path or (TEMPLATES / "index.html")).read_bytes()
     devices_page = (TEMPLATES / "devices.html").read_bytes()
     def public_projects():
@@ -456,7 +456,7 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
             except ValueError:
                 self._send(400, {"error": "Unknown or duplicate project"})
                 return
-            if path in ("/", "/index.html"):
+            if path in ("/", "/index.html", "/devices", "/devices.html"):
                 self._send(200, page, content_type="text/html; charset=utf-8")
             elif path == "/assets/overview-export.js":
                 asset = ASSETS / "overview-export.js"

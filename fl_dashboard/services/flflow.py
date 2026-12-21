@@ -1175,7 +1175,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                             "sessions.html" if target.path in ("/sessions", "/sessions.html") else
                             "tasks.html" if target.path in ("/tasks", "/tasks.html") else
                             "workflow.html" if target.path in ("/workflow", "/workflow.html") else
-                            "overview.html" if registry.multi_project and target.path in ("/", "/index.html") else "index.html")
+                             "devices.html" if target.path in ("/", "/index.html") else "index.html")
                 path = TEMPLATES / filename
                 if not path.is_file():
                     self._json(404, {"error": f"{filename} is not installed"})
