@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -51,7 +51,7 @@
 </head>
 <body>
 <div class="shell">
-  <header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span><span><span id="project-brand">vLLM-Plugin-FL</span> <span class="brand-extra" style="font-weight:400;color:var(--muted)">/ 升级任务</span></span></div></header>
+  <header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span><span>Plugin-Workflow <span class="brand-extra" style="font-weight:400;color:var(--muted)">/ 升级任务</span></span></div></header>
   <nav class="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
   <main>
     <section class="hero"><div><div class="eyebrow">Backend upgrade sessions</div><h1>任务工作台</h1><p>查看任务进展、处理待办，或选择设备和 Agent 开始新任务。</p></div></section>
@@ -1008,7 +1008,6 @@ Grep</textarea><small class="hint">SSH 命令可显式配置 Bash(ssh *)。未�
       if (!params.get('branch') && !state.branchEdited && capabilities.default_branch) $('branch').value = capabilities.default_branch;
       renderBranchOptions();
       if ((capabilities.project_label || capabilities.label)) {
-        $('project-brand').textContent = (capabilities.project_label || capabilities.label);
         document.title = 'Backend 升级任务 · ' + (capabilities.project_label || capabilities.label);
       }
       $('overview-link').hidden = !capabilities.multi_project;

@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -139,14 +139,9 @@
   <header class="topbar">
     <div class="brand">
       <span class="mark" aria-hidden="true">FL</span>
-      <span><span id="project-brand">FL 插件适配</span><span style="font-weight:400;color:var(--muted)"> / 工作台</span></span>
+      <span>Plugin-Workflow</span>
     </div>
-    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-      <label id="project-picker" hidden style="font-size:13px;color:var(--muted);">仓库
-        <select id="project-select" aria-label="选择仓库"></select>
-      </label>
-      <span id="refresh-ts" class="refresh-ts"></span>
-    </div>
+    <span id="refresh-ts" class="refresh-ts"></span>
   </header>
 
   <!-- ── Unified site navigation ────────────────────────────────────────── -->
@@ -553,23 +548,7 @@
       const cap = await req('/api/capabilities');
       if (cap.multi_project) {
         projectId = projectId || cap.project_id || '';
-        const pdata = await req('/api/projects');
-        for (const item of pdata.projects || []) {
-          const opt = el('option', '', item.label); opt.value = item.id;
-          $('project-select').append(opt);
-        }
-        $('project-select').value = cap.project_id || '';
-        $('project-picker').hidden = false;
-        $('project-select').addEventListener('change', () => {
-          const url = new URL(location.href);
-          url.searchParams.set('project', $('project-select').value);
-          location.assign(url.href);
-        });
       }
-      // overview-link carries project context
-      $('overview-link').href = projectUrl('/');
-      const label = cap.project_label || cap.label;
-      if (label) { $('project-brand').textContent = label; document.title = 'FL 插件适配工作台 · ' + label; }
     } catch (_) {}
 
     await fetchWorkflow();

@@ -59,6 +59,7 @@
     .sitenav a{color:var(--muted,#64748b);font-size:13px;padding:6px 11px;border-radius:7px;display:inline-flex;align-items:center;white-space:nowrap;min-height:34px;text-decoration:none;}
     .sitenav a:hover{color:var(--ink,#18243a);background:var(--a-soft,#e8eeff);text-decoration:none;}
     .sitenav a.current{color:var(--accent,#315bdb);background:var(--a-soft,#e8eeff);font-weight:650;}
+    .brand-bar{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;letter-spacing:-.02em;padding:14px 0 6px;}.brand-bar .mark{display:grid;place-items:center;width:34px;height:34px;color:white;border-radius:10px;background:linear-gradient(145deg,#204cbd,#6c8ef3);flex-shrink:0;}
   </style>
 </head>
 <body>
@@ -74,6 +75,7 @@
       <button id="cancel" type="button">取消</button>
     </div>
   </header>
+  <div class="brand-bar"><span class="mark" aria-hidden="true">FL</span>Plugin-Workflow</div>
   <nav class="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
   <div id="notice" class="notice" role="alert" hidden></div>
   <div class="summary">
