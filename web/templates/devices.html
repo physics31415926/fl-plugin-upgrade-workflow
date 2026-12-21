@@ -19,7 +19,7 @@
 </head>
 <body>
 <div class="shell">
-<header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span>设备资源</div><nav class="nav" aria-label="页面导航"><a href="/">总览</a><a id="sessions-link" href="/tasks">任务工作台</a><a href="/runs">运行看板</a><a href="/devices" aria-current="page">设备资源</a><span id="shared-mode" class="pill" hidden>分享管理权限</span></nav></header>
+<header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span>设备资源</div></header>
   <nav class="sitenav" aria-label="全站导航"><a href="/">分支进展</a><a href="/sessions">工作台</a><a href="/tasks">任务</a><a href="/devices" class="current" aria-current="page">设备</a><a href="/runs">运行看板</a></nav>
 <main>
 <section class="hero"><div><div class="eyebrow">Fleet availability · jms-top</div><h1>先看资源，再开始任务</h1><p>查看各设备的可用卡、显存和负载，从 JumpServer 同步授权机器，或使用工作台已有的 SSH 连接。</p></div><div id="collection-actions" class="actions"><button id="refresh-devices" class="button primary" type="button" disabled>立即刷新资源</button></div></section>
@@ -308,5 +308,7 @@ $('refresh-devices').addEventListener('click',refreshResources);$('search').addE
 initialize();setInterval(tick,3000);
 })();
 </script>
+
+<div hidden aria-hidden="true"><a id="sessions-link"></a><span id="shared-mode" class="pill"></span></div>
 </body>
 </html>
