@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -123,6 +123,42 @@
     .empty{border:1px dashed var(--line);border-radius:var(--r);padding:36px 24px;text-align:center;color:var(--muted);background:var(--panel);}
     .empty strong{display:block;color:var(--ink);font-size:15px;margin-bottom:6px;}
 
+    /* ── New-workflow form panel ────────────────────────────────────────── */
+    /* project selector row */
+    .nwf-proj-row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px;}
+    .nwf-proj-btn{display:flex;align-items:center;gap:8px;
+      padding:9px 16px;border:2px solid var(--line);border-radius:var(--r);
+      background:var(--panel);cursor:pointer;box-shadow:var(--shadow);
+      transition:border-color .12s,background .12s;white-space:nowrap;}
+    .nwf-proj-btn:hover:not(.disabled){border-color:#9eb6e8;background:var(--a-soft);}
+    .nwf-proj-btn.selected{border-color:var(--accent);background:var(--a-soft);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 15%,transparent);}
+    .nwf-proj-btn.disabled{opacity:.5;cursor:not-allowed;}
+    .nwf-proj-btn-name{font-size:13px;font-weight:650;color:var(--ink);}
+    .nwf-proj-btn-status{font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;}
+    .nwf-proj-btn-status.ok{color:var(--ok);background:var(--ok-bg);}
+    .nwf-proj-btn-status.err{color:var(--err);background:var(--err-bg);}
+    /* main form */
+    .nwf-form-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:24px 28px;box-shadow:var(--shadow);max-width:720px;}
+    .nwf-form-card h3{font-size:15px;margin:0 0 20px;padding-bottom:12px;border-bottom:1px solid var(--line);}
+    .nwf-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 24px;}
+    @media(max-width:640px){.nwf-form-grid{grid-template-columns:1fr;}}
+    .field{display:flex;flex-direction:column;gap:5px;margin-bottom:16px;}
+    .field label{font-size:12px;font-weight:650;color:var(--muted);}
+    .field input[type=text],.field select{border:1px solid var(--line);border-radius:var(--rs);padding:8px 10px;background:var(--soft);color:var(--ink);font-size:13px;width:100%;}
+    .field input[type=text]:focus,.field select:focus{outline:3px solid #95b5ff;outline-offset:1px;border-color:var(--accent);}
+    .field input:disabled,.field select:disabled{opacity:.5;cursor:not-allowed;}
+    .field .hint{font-size:11px;color:var(--muted);font-weight:400;}
+    .field-full{grid-column:1/-1;}
+    .nwf-section-label{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.04em;margin:0 0 10px;}
+    .toggle-row{display:flex;align-items:center;gap:10px;padding:8px 0;}
+    .toggle-row input[type=checkbox]{width:16px;height:16px;cursor:pointer;flex-shrink:0;}
+    .toggle-row span{font-size:13px;font-weight:400;}
+    .nwf-actions{display:flex;gap:10px;align-items:center;margin-top:8px;grid-column:1/-1;}
+    .nwf-submit{min-width:160px;}
+    .nwf-result{margin-top:14px;font-size:12px;padding:10px 14px;border-radius:var(--rs);background:var(--ok-bg);color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 30%,transparent);grid-column:1/-1;}
+    .nwf-result.err{background:var(--err-bg);color:var(--err);border-color:color-mix(in srgb,var(--err) 30%,transparent);}
+    .nwf-result[hidden]{display:none;}
+
     @media(max-width:700px){
       .shell{padding:0 14px 36px;}
       .stat{min-width:80px;padding:10px 12px;}
@@ -147,7 +183,8 @@
   <nav class="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions" class="current" aria-current="page">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
 
   <div class="tabs-nav" role="tablist" aria-label="工作区">
-    <button class="tab-btn" role="tab" aria-selected="true"  aria-controls="panel-workflow" id="tab-workflow">Workflow 运行</button>
+    <button class="tab-btn" role="tab" aria-selected="true"  aria-controls="panel-workflow"     id="tab-workflow">Workflow 运行</button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-new-workflow" id="tab-new-workflow">新建 Workflow</button>
   </div>
 
   <!-- ── PANEL 1: Workflow runs (grouped by type) ───────────────────────── -->
@@ -179,6 +216,65 @@
     <div id="wf-drawer" class="drawer" hidden></div>
   </div>
 
+  <!-- ── PANEL 2: Create new workflow run ─────────────────────────────────── -->
+  <div id="panel-new-workflow" role="tabpanel" aria-labelledby="tab-new-workflow" class="tab-panel" hidden>
+    <div id="nwf-notice" class="notice error" role="alert" hidden></div>
+
+    <!-- Project selector: compact buttons across the top -->
+    <p class="nwf-section-label">选择项目</p>
+    <div class="nwf-proj-row" id="nwf-proj-row">
+      <span style="font-size:12px;color:var(--muted)">正在加载…</span>
+    </div>
+
+    <!-- Main form -->
+    <div class="nwf-form-card">
+      <h3 id="nwf-form-title">配置 Workflow 运行</h3>
+      <div class="nwf-form-grid">
+        <div class="field">
+          <label for="nwf-wf-type">Workflow 类型</label>
+          <input type="text" id="nwf-wf-type" readonly value="—">
+        </div>
+        <div class="field">
+          <label for="nwf-branch">目标分支 <span class="hint">（选择要运行升级的分支）</span></label>
+          <select id="nwf-branch" disabled>
+            <option value="">— 先选择项目 —</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="nwf-upstream">目标上游版本</label>
+          <input type="text" id="nwf-upstream" readonly value="—">
+        </div>
+        <div class="field">
+          <label for="nwf-head">插件仓库 HEAD</label>
+          <input type="text" id="nwf-head" readonly value="—" style="font-family:'Cascadia Code',Consolas,monospace;font-size:12px;">
+        </div>
+        <div class="field">
+          <label for="nwf-backend">目标 Backend <span class="hint">（按硬件厂商筛选机器）</span></label>
+          <select id="nwf-backend" disabled>
+            <option value="">— 先选择项目 —</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="nwf-machine">执行机器 <span class="hint">（可选，不指定则自动分配）</span></label>
+          <select id="nwf-machine" disabled>
+            <option value="">— 先选择 Backend —</option>
+          </select>
+        </div>
+        <div class="field field-full">
+          <label>运行模式</label>
+          <label class="toggle-row">
+            <input type="checkbox" id="nwf-dryrun">
+            <span>模拟运行（dry-run）——不写文件、不创建 worktree，仅校验配置</span>
+          </label>
+        </div>
+        <div class="nwf-actions">
+          <button class="btn primary nwf-submit" id="nwf-submit" disabled>启动 Workflow 运行</button>
+          <span style="font-size:11px;color:var(--muted)">启动前请确认代码树干净、目标 commit 存在</span>
+        </div>
+        <div id="nwf-result" class="nwf-result" hidden></div>
+      </div>
+    </div>
+  </div>
 
 </div><!-- /.shell -->
 <script>
@@ -553,8 +649,194 @@
     await fetchWorkflow();
   }
 
+  /* ── New-Workflow panel ──────────────────────────────────────────────────── */
+  let nwfProjects = [];
+  let nwfSelectedId = '';
+  let nwfDevices = [];
+
+  function nwfWfType(proj) {
+    const id = ((proj.id||'') + ' ' + (proj.label||'')).toLowerCase();
+    if (/sglang/.test(id)) return 'SGLang-Plugin-FL 升级';
+    if (/vllm/.test(id))   return 'vLLM-Plugin-FL 升级';
+    return '其他 Workflow';
+  }
+
+  function nwfRenderRow() {
+    const row = $('nwf-proj-row'); if (!row) return;
+    if (!nwfProjects.length) {
+      row.innerHTML = '<span style="font-size:12px;color:var(--muted)">暂无可用项目，请在 projects.json 中配置 workflow_config。</span>';
+      return;
+    }
+    row.innerHTML = '';
+    nwfProjects.forEach(proj => {
+      const hasEngine = !!(proj.engine) && !proj.error;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nwf-proj-btn' + (nwfSelectedId === proj.id ? ' selected' : '') + (hasEngine ? '' : ' disabled');
+      const statusCls = hasEngine ? 'ok' : 'err';
+      const statusTxt = proj.error ? '配置错误' : hasEngine ? '已配置' : '未配置';
+      btn.innerHTML =
+        `<span class="nwf-proj-btn-name">${esc(proj.label || proj.id)}</span>` +
+        `<span class="nwf-proj-btn-status ${statusCls}">${esc(statusTxt)}</span>`;
+      if (hasEngine) btn.addEventListener('click', () => nwfSelectProject(proj.id));
+      row.append(btn);
+    });
+  }
+
+  async function nwfSelectProject(id) {
+    nwfSelectedId = id;
+    const proj = nwfProjects.find(p => p.id === id); if (!proj) return;
+    // highlight selected button
+    document.querySelectorAll('.nwf-proj-btn').forEach((b, i) => {
+      b.classList.toggle('selected', !!(nwfProjects[i] && nwfProjects[i].id === id));
+    });
+    // fill static fields
+    const st = proj.status || {};
+    const setVal = (elId, val) => { const e = $(elId); if (e) e.value = val || '—'; };
+    setVal('nwf-wf-type',  nwfWfType(proj));
+    setVal('nwf-upstream', st.upstream_version ? 'v' + st.upstream_version : '—');
+    setVal('nwf-head',     st.head ? st.head.slice(0, 12) : '—');
+    const title = $('nwf-form-title');
+    if (title) title.textContent = '配置 Workflow 运行 — ' + (proj.label || proj.id);
+    const res = $('nwf-result'); if (res) res.hidden = true;
+    // load branches into select
+    const branchSel = $('nwf-branch');
+    branchSel.disabled = true;
+    branchSel.innerHTML = '<option value="">正在加载分支…</option>';
+    try {
+      const data = await req('/api/branches?project=' + encodeURIComponent(id));
+      const current = st.branch || data.branch || '';
+      const branches = data.branches || (current ? [current] : []);
+      branchSel.innerHTML = '';
+      branches.forEach(b => {
+        const o = document.createElement('option');
+        o.value = b; o.textContent = b;
+        if (b === current) o.selected = true;
+        branchSel.append(o);
+      });
+      branchSel.disabled = false;
+    } catch (_) {
+      branchSel.innerHTML = '<option value="">（分支列表加载失败）</option>';
+    }
+    const sub = $('nwf-submit'); if (sub) sub.disabled = false;
+  }
+
+  /* ── verdict label helper ──────────────────────────────────────────── */
+  function nwfVerdictLabel(v, stale) {
+    if (stale) return { txt: '状态未知', cls: 'warn' };
+    return ({ free: { txt: '空闲', cls: 'ok' },
+              partial: { txt: '部分空闲', cls: 'warn' },
+              busy: { txt: '占用中', cls: 'err' } })[v] || { txt: '未知', cls: 'warn' };
+  }
+
+  async function nwfLoadDevices() {
+    if (nwfDevices.length) { nwfRenderBackends(); return; }
+    const bs = $('nwf-backend');
+    if (bs) { bs.disabled = true; bs.innerHTML = '<option value="">正在加载设备…</option>'; }
+    try {
+      const data = await req('/api/devices');
+      nwfDevices = data.hosts || [];
+      nwfRenderBackends();
+    } catch (_) {
+      if (bs) bs.innerHTML = '<option value="">（设备列表加载失败）</option>';
+    }
+  }
+
+  function nwfRenderBackends() {
+    const bs = $('nwf-backend'); if (!bs) return;
+    const ms = $('nwf-machine'); if (!ms) return;
+    const seen = new Set(); const backends = [];
+    nwfDevices.forEach(h => { if (h.backend && !seen.has(h.backend)) { seen.add(h.backend); backends.push(h.backend); } });
+    backends.sort();
+    bs.innerHTML = '<option value="">— 选择 Backend（可选）—</option>';
+    backends.forEach(b => {
+      const total = nwfDevices.filter(h => h.backend === b).length;
+      const free  = nwfDevices.filter(h => h.backend === b && h.verdict === 'free' && !h.stale).length;
+      const o = document.createElement('option');
+      o.value = b; o.textContent = b + '  (' + free + '/' + total + ' 空闲)';
+      bs.append(o);
+    });
+    bs.disabled = false;
+    ms.innerHTML = '<option value="">— 先选择 Backend —</option>';
+    ms.disabled = true;
+  }
+
+  function nwfOnBackendChange() {
+    const bs = $('nwf-backend'); const ms = $('nwf-machine');
+    if (!bs || !ms) return;
+    const chosen = bs.value;
+    ms.innerHTML = '';
+    if (!chosen) {
+      ms.innerHTML = '<option value="">— 先选择 Backend —</option>';
+      ms.disabled = true; return;
+    }
+    const auto = document.createElement('option');
+    auto.value = ''; auto.textContent = '自动分配';
+    ms.append(auto);
+    nwfDevices.filter(h => h.backend === chosen).forEach(h => {
+      const vl = nwfVerdictLabel(h.verdict, h.stale);
+      const acc = h.accel || {};
+      const cardPart = acc.card_name ? ' · ' + acc.card_name : '';
+      const freePart = (acc.total != null && acc.total > 0) ? ' (' + acc.free + '/' + acc.total + ' 卡空闲)' : '';
+      const o = document.createElement('option');
+      o.value = h.id;
+      o.textContent = h.label + '  [' + vl.txt + ']' + cardPart + freePart;
+      ms.append(o);
+    });
+    ms.disabled = false;
+  }
+
+  async function nwfLoadProjects() {
+    try {
+      const data = await req('/api/projects-status');
+      nwfProjects = (data.projects || []).filter(p => !!p.engine);
+      nwfRenderRow();
+    } catch (e) {
+      notice('nwf-notice', '项目列表加载失败：' + e.message, true);
+    }
+  }
+
+  async function nwfSubmit() {
+    if (!nwfSelectedId) return;
+    const dryRun = !!$('nwf-dryrun').checked;
+    const profileId = ($('nwf-machine') || {}).value || '';
+    const btn = $('nwf-submit');
+    const res = $('nwf-result');
+    btn.disabled = true; btn.textContent = '启动中…'; res.hidden = true;
+    try {
+      const r = await fetch('/api/start?project=' + encodeURIComponent(nwfSelectedId), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.assign({ dry_run: dryRun }, profileId ? { profile_id: profileId } : {})),
+        credentials: 'same-origin', cache: 'no-store',
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      res.className = 'nwf-result';
+      res.textContent = (dryRun ? '✓ 模拟运行已接受。' : '✓ Workflow 运行已启动。') + ' 1.5 秒后切换到「Workflow 运行」查看进度。';
+      res.hidden = false;
+      setTimeout(() => switchTab('tab-workflow'), 1500);
+    } catch (e) {
+      res.className = 'nwf-result err';
+      res.textContent = '启动失败：' + e.message;
+      res.hidden = false;
+    } finally {
+      btn.disabled = false; btn.textContent = '启动 Workflow 运行';
+    }
+  }
+
+  const nwfSubmitBtn = $('nwf-submit');
+  if (nwfSubmitBtn) nwfSubmitBtn.addEventListener('click', nwfSubmit);
+
+  const nwfBackendSel = $('nwf-backend');
+  if (nwfBackendSel) nwfBackendSel.addEventListener('change', nwfOnBackendChange);
+
   initialize();
   setInterval(() => { fetchWorkflow(); }, 3000);
+  // lazy-load project list when new-workflow tab is first opened
+  tabBtns.forEach(b => b.addEventListener('click', () => {
+    if (b.id === 'tab-new-workflow' && !nwfProjects.length) { nwfLoadProjects(); nwfLoadDevices(); }
+  }));
 })();
 </script>
 </body>
