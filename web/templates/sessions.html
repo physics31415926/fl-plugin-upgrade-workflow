@@ -241,8 +241,9 @@
           </select>
         </div>
         <div class="field">
-          <label for="nwf-upstream">目标上游版本</label>
-          <input type="text" id="nwf-upstream" readonly value="—">
+          <label for="nwf-upstream">目标上游版本 <span class="hint">（可手动输入或从下拉选取）</span></label>
+          <input type="text" id="nwf-upstream" list="nwf-upstream-list" placeholder="如 v0.8.5" autocomplete="off" disabled>
+          <datalist id="nwf-upstream-list"></datalist>
         </div>
         <div class="field">
           <label for="nwf-head">插件仓库 HEAD</label>
@@ -694,8 +695,41 @@
     const st = proj.status || {};
     const setVal = (elId, val) => { const e = $(elId); if (e) e.value = val || '—'; };
     setVal('nwf-wf-type',  nwfWfType(proj));
-    setVal('nwf-upstream', st.upstream_version ? 'v' + st.upstream_version : '—');
     setVal('nwf-head',     st.head ? st.head.slice(0, 12) : '—');
+    // upstream version combobox: presets + current value first, live tags async
+    const upstreamInput = $('nwf-upstream');
+    const upstreamList = $('nwf-upstream-list');
+    if (upstreamInput && upstreamList) {
+      const isSglang = /sglang/.test(((proj.id||'') + ' ' + (proj.label||'')).toLowerCase());
+      const presets = isSglang
+        ? ['v0.4.9', 'v0.4.8', 'v0.4.7', 'v0.4.6', 'v0.4.5', 'v0.4.4', 'v0.4.3', 'v0.4.2', 'v0.4.1', 'v0.4.0']
+        : ['v0.8.5', 'v0.8.4', 'v0.8.3', 'v0.7.3', 'v0.7.2', 'v0.6.6.post1', 'v0.6.5', 'v0.5.5', 'v0.5.4.post1', 'v0.5.1', 'v0.4.2'];
+      const current = st.upstream_version ? (/^v/i.test(st.upstream_version) ? st.upstream_version : 'v' + st.upstream_version) : '';
+      const items = [];
+      if (current) items.push(current);
+      presets.forEach(p => { if (!items.includes(p)) items.push(p); });
+      upstreamList.innerHTML = '';
+      items.forEach(t => {
+        const o = document.createElement('option');
+        o.value = t;
+        upstreamList.append(o);
+      });
+      upstreamInput.value = current || presets[0];
+      upstreamInput.disabled = false;
+      // asynchronously merge real upstream git tags when the engine exposes them
+      req('/api/upstream-tags?project=' + encodeURIComponent(id)).then(data => {
+        const tags = (data && data.tags) || [];
+        if (!tags.length) return;
+        const known = new Set(items);
+        tags.forEach(t => {
+          if (known.has(t)) return;
+          known.add(t);
+          const o = document.createElement('option');
+          o.value = t;
+          upstreamList.append(o);
+        });
+      }).catch(() => {});
+    }
     const title = $('nwf-form-title');
     if (title) title.textContent = '配置 Workflow 运行 — ' + (proj.label || proj.id);
     const res = $('nwf-result'); if (res) res.hidden = true;

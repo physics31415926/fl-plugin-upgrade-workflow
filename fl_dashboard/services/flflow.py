@@ -1062,6 +1062,18 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 except Exception:
                     self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Branch list is temporarily unavailable"})
                 return
+            if target.path == "/api/upstream-tags":
+                if engine is None:
+                    self._json(200, {"tags": [], "source": "none"})
+                    return
+                try:
+                    result = git(engine.cfg["upstream_repo"], "tag", "--list", "--sort=-v:refname")
+                    raw_tags = [t.strip() for t in result.stdout.splitlines() if t.strip()]
+                    version_tags = [t for t in raw_tags if re.match(r'^v?\d+\.\d+', t)]
+                    self._json(200, {"tags": version_tags[:300], "source": "git"})
+                except Exception as exc:
+                    self._json(200, {"tags": [], "source": "error", "error": str(exc)})
+                return
             if target.path == "/api/branch-status":
                 if monitor is None:
                     self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Branch monitor is not configured"})
