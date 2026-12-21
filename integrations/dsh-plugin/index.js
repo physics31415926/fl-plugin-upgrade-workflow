@@ -55,6 +55,7 @@ const READ_PATHS = new Set([
   '/api/codex-health',
   '/api/agent-providers',
   '/api/dev-branch',
+  '/api/upstream-tags',
 ])
 
 /**
@@ -3590,6 +3591,96 @@ export function apply(ctx, rawConfig) {
                 error: redactText(failure.message, 300) ?? 'the dashboard could not be reached',
               })
             }
+            return
+          }
+          /*
+           * Launch a full workflow run: create the task WITH start:true,
+           * register its worktree as a Harness workspace, and return the ids
+           * the client needs to open a conversation. Workspace adoption
+           * degrades to a warning so a started run is never rolled back.
+           */
+          if (action === 'launch-task') {
+            const raw = await readBody(req)
+            let parsed = {}
+            if (raw.trim()) {
+              try { parsed = JSON.parse(raw) } catch {
+                sendJson(res, 400, { error: 'body must be JSON' }); return
+              }
+            }
+            const projectId = scalar(parsed?.project)
+            const profileId = scalar(parsed?.profile)
+            const branch    = scalar(parsed?.branch)
+            const provider  = scalar(parsed?.provider) || 'flagscale'
+            const goal      = typeof parsed?.goal === 'string' ? parsed.goal.trim() : ''
+            if (!projectId || !profileId) { sendJson(res, 400, { error: 'project and profile are required' }); return }
+            if (!branch) { sendJson(res, 400, { error: 'branch is required' }); return }
+            if (branch.length > 200 || /\s/.test(branch) || branch.startsWith('-')) {
+              sendJson(res, 400, { error: 'branch is not a valid git ref' }); return
+            }
+            if (goal.length > 6000) { sendJson(res, 400, { error: 'goal is too long (6000 characters maximum)' }); return }
+            if (!['codex', 'claude', 'flagscale'].includes(provider)) {
+              sendJson(res, 400, { error: 'provider must be codex, claude or flagscale' }); return
+            }
+            if (!current && !(await syncAdoption())) { sendJson(res, 503, { error: 'dashboard is not running' }); return }
+            // Check provider availability without blocking on a probe failure.
+            try {
+              const probe = await callUpstream(config.port, 'GET', `/api/agent-providers?project=${encodeURIComponent(projectId)}`)
+              if (probe.status < 400) {
+                const row = JSON.parse(probe.text)?.providers?.[provider]
+                if (row && row.available !== true) {
+                  sendJson(res, 409, { error: `the ${provider} provider is not available on this deployment` }); return
+                }
+              }
+            } catch { /* defer to upstream's own check */ }
+            const query = `?project=${encodeURIComponent(projectId)}`
+            let created
+            try {
+              const reply = await callUpstream(
+                config.port, 'POST', `/api/codex-sessions${query}`,
+                JSON.stringify({ profile_id: profileId, branch, provider, goal, start: true }),
+                SLOW_UPSTREAM_TIMEOUT_MS,
+              )
+              if (reply.status >= 400) {
+                let message = 'the dashboard refused to start this task'
+                try { message = redactText(JSON.parse(reply.text)?.error, 400) ?? message } catch { /* non-JSON */ }
+                sendJson(res, 400, { ok: false, error: message }); return
+              }
+              created = JSON.parse(reply.text)
+            } catch (failure) {
+              sendJson(res, 502, { ok: false, error: redactText(failure.message, 300) ?? 'the dashboard could not be reached' }); return
+            }
+            const taskId = scalar(created?.id)
+            if (!taskId) { sendJson(res, 502, { ok: false, error: 'the dashboard did not return a task id' }); return }
+            await rememberCreated(projectId, taskId)
+            // Resolve the worktree path from the create reply, or by re-reading the task list.
+            let worktree = typeof created?.worktree === 'string' ? created.worktree : ''
+            let taskRow = null
+            if (!worktree) {
+              try {
+                const tasks = await listTasks(projectId)
+                taskRow = tasks.find(row => row?.id === taskId) || null
+                worktree = taskRow && typeof taskRow.worktree === 'string' ? taskRow.worktree : ''
+              } catch { /* adoption degrades to warning */ }
+            }
+            let workspaceId = null
+            let workspaceTitle = null
+            let warning = null
+            const registry = ctx.get('workspaceRegistry')
+            if (worktree && registry) {
+              try {
+                const label = taskRow ? taskLabel(taskRow) : taskLabel({ id: taskId, branch })
+                const workspace = await registry.create(worktree, label)
+                workspaceId = workspace.id
+                workspaceTitle = workspace.title
+              } catch (failure) {
+                warning = redactText(failure.message, 300) ?? 'the worktree could not be registered'
+              }
+            } else if (worktree && !registry) {
+              warning = 'this Harness build has no workspace registry'
+            } else {
+              warning = 'the task has no local worktree yet'
+            }
+            sendJson(res, 200, { ok: true, task: taskId, workspace: workspaceId, title: workspaceTitle, warning })
             return
           }
           /*

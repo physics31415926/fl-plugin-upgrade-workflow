@@ -280,6 +280,26 @@ window.__ModuleLoader__.load({
         createMonitorOnly: 'This backend is monitor-only on this branch: an adaptation PR already exists, so new tasks are refused.',
         createPairTaken: 'This backend already has a task on this branch. Only one is allowed at a time; delete the existing one first.',
         createBackendGuess: 'This machine\u2019s backend was inferred from its name rather than detected, so it may be wrong.',
+        launchOpen: 'New workflow run',
+        launchTitle: 'Start adaptation workflow',
+        launchIntro: 'Creates the task, registers its worktree as a workspace, starts the agent, and opens the conversation here.',
+        launchBackend: 'Backend',
+        launchPickBackend: 'all backends',
+        launchMachine: 'Machine',
+        launchNoBackend: 'backend unknown',
+        launchUpstream: 'Upstream version',
+        launchUpstreamHint: 'e.g. v0.8.5',
+        launchGoal: 'Goal (optional)',
+        launchGoalHint: 'What this run should achieve. Left empty, a default adaptation goal is sent.',
+        launchSubmit: 'Start workflow run',
+        launchStarting: 'Starting',
+        launchDone: 'started \u2014 conversation opened',
+        launchPartial: 'started \u2014 conversation not opened',
+        launchStageTask: 'task',
+        launchStageWorkspace: 'workspace',
+        launchStageChat: 'conversation',
+        launchNoAgent: 'The flagscale agent is not available right now, so a run cannot be started.',
+        launchPrompt: 'Adaptation run on branch {branch}. Goal: {goal}',
         credTitle: 'Credentials',
         credIntro: 'The configure step writes repository paths and branches only, so credentials are collected here. Each value goes straight to an encrypted store \u2014 the dashboard\u2019s own for its providers, the Harness credential service for the GitHub token \u2014 and is never kept by this plugin, echoed back, or saved in the browser.',
         credPlaceholder: 'paste the value',
@@ -590,6 +610,26 @@ window.__ModuleLoader__.load({
         createMonitorOnly: '这个后端在该分支上是只监控状态：已经有适配 PR，因此不再接受新任务。',
         createPairTaken: '这个后端在该分支上已经有任务了。同一时间只允许一个，请先删除已有的那个。',
         createBackendGuess: '这台机器的后端是按名称推断的，不是实际探测结果，可能不准。',
+        launchOpen: '新建 Workflow 运行',
+        launchTitle: '启动适配 Workflow',
+        launchIntro: '创建任务、把它的 worktree 注册为工作区、启动智能体，并在这里打开对应对话。',
+        launchBackend: '后端',
+        launchPickBackend: '全部后端',
+        launchMachine: '机器',
+        launchNoBackend: '后端未知',
+        launchUpstream: '上游版本',
+        launchUpstreamHint: '如 v0.8.5',
+        launchGoal: '目标（可选）',
+        launchGoalHint: '这次运行要达成什么。留空则发送默认适配目标。',
+        launchSubmit: '启动 Workflow 运行',
+        launchStarting: '启动中',
+        launchDone: '已启动 \u2014\u2014 对话已打开',
+        launchPartial: '已启动 \u2014\u2014 对话未打开',
+        launchStageTask: '任务',
+        launchStageWorkspace: '工作区',
+        launchStageChat: '对话',
+        launchNoAgent: 'flagscale 智能体当前不可用，无法启动运行。',
+        launchPrompt: '在 {branch} 分支上执行适配。目标：{goal}',
         credTitle: '凭据',
         credIntro: '配置那一步只写仓库路径和分支，所以凭据在这里单独收集。填入的值都会直接进入加密存储 —— 看板自己的提供方存在看板那边，GitHub token 存在 Harness 凭据服务里 —— 插件不保留、不回显，也不写入浏览器。',
         credPlaceholder: '粘贴内容',
@@ -971,6 +1011,14 @@ window.__ModuleLoader__.load({
  * the text's own line rather than floating against the cell's box.
  */
 .flup-tags { display: flex; align-items: baseline; gap: var(--flup-s1); flex-wrap: wrap; }
+.flup-pipe { display: flex; align-items: flex-start; }
+.flup-node { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 58px; }
+.flup-node-dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; display: flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 700; }
+.flup-node-lbl { font-size: 10px; color: var(--dsw-alias-label-secondary); white-space: nowrap; text-align: center; }
+.flup-node-conn { width: 14px; height: 2px; background: var(--dsw-alias-border-l1); flex-shrink: 0; margin-top: 8px; }
+.flup-node-conn.done { background: currentColor; }
+.flup-node.pending { opacity: .45; }
+.flup-node.pending .flup-node-dot { border-style: dashed; }
 
 /*
  * Motion is used for three things only: to show that something is genuinely
@@ -2989,6 +3037,7 @@ window.__ModuleLoader__.load({
           tab === 'tasks'
             ? h(React.Fragment, null,
               h(RepoCard, { t, project }),
+            h(LaunchWorkflowCard, { t, project, onCreated: load, upstreamDefault: status && status.upstream_version }),
             h(CreateTask, { t, project, onCreated: load }),
               h(TaskTable, {
                 tasks,
@@ -3348,6 +3397,276 @@ window.__ModuleLoader__.load({
      * button is reachable, so an impossible combination is explained here
      * rather than returned as a 400.
      */
+    /*
+     * The pipeline bar shared by the launch card: one node per stage, joined
+     * by connectors that turn solid once the stage before them completed.
+     */
+    function PipelineBar({ stages }) {
+      return h('div', { className: 'flup-pipe' }, (stages || []).map((stage, index) => h(React.Fragment, { key: stage.label },
+        h('span', {
+          className: `flup-node ${stage.state === 'pending' ? 'pending' : ''} ${stage.state === 'done' ? 'flup-ok' : stage.state === 'fail' ? 'flup-err' : 'flup-muted'}`,
+        },
+          h('span', { className: 'flup-node-dot' }, stage.state === 'done' ? '✓' : stage.state === 'fail' ? '✕' : ''),
+          h('span', { className: 'flup-node-lbl' }, stage.label),
+        ),
+        index < (stages || []).length - 1
+          ? h('span', { className: `flup-node-conn ${stage.state === 'done' ? 'done flup-ok' : ''}` })
+          : null,
+      )))
+    }
+
+    /**
+     * Launch a whole workflow run from the panel, mirroring the dashboard's
+     * new-workflow form: backend, machine, branch, upstream version and goal;
+     * then create the task WITH start, adopt its worktree as a workspace, and
+     * open a conversation seeded with the run's goal.
+     */
+    function LaunchWorkflowCard({ t, project, onCreated, upstreamDefault }) {
+      const ctx = React.useContext(PluginContext)
+      const scope = `launch:${project.id}`
+      const [open, setOpen] = useCached(scope, 'open', false)
+      const [options, setOptions] = useCached(scope, 'options', null)
+      const [tags, setTags] = useCached(scope, 'tags', null)
+      const [form, setForm] = useCached(scope, 'form', { backend: '', profile: '', branch: '', upstream: '', goal: '' })
+      const [busy, setBusy] = React.useState(false)
+      const [error, setError] = React.useState(null)
+      const [stages, setStages] = React.useState(null)
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        let alive = true
+        callJson(`${BASE}task-options?project=${encodeURIComponent(project.id)}`)
+          .then(body => {
+            if (!alive) return
+            setOptions(body)
+            setForm(current => ({
+              ...current,
+              branch: current.branch || body.defaultBranch || '',
+              upstream: current.upstream || (upstreamDefault ? String(upstreamDefault) : ''),
+            }))
+          })
+          .catch(failure => { if (alive) setError(String(failure.message)) })
+        callJson(readPath('/api/upstream-tags', { project: project.id }))
+          .then(body => {
+            if (!alive) return
+            const list = Array.isArray(body && body.tags) ? body.tags : (Array.isArray(body) ? body : [])
+            setTags(list)
+          })
+          .catch(() => { if (alive) setTags([]) })
+        return () => { alive = false }
+      }, [open, project.id])
+
+      const edit = (field, value) => setForm(current => ({ ...current, [field]: value }))
+
+      const machines = ((options && options.machines) || []).filter(row => row.usable)
+      const backendNames = [...machines.reduce((seen, row) => {
+        if (row.backend) seen.add(row.backend)
+        return seen
+      }, new Set())].sort((a, b) => String(a).localeCompare(String(b)))
+      const backendMachines = form.backend ? machines.filter(row => row.backend === form.backend) : machines
+      const machine = backendMachines.find(row => row.id === form.profile) || null
+      const agentReady = Boolean(options && ((options.providers || {}).flagscale || {}).available)
+      const policy = machine && machine.backend && options
+        ? (options.policies || {})[machine.backend]
+        : null
+      const policyBlocks = Boolean(policy && policy.mode === 'monitor' && policy.branch === form.branch)
+      const pairTaken = Boolean(machine && machine.backend && (options.takenPairs || [])
+        .some(pair => pair.backend === machine.backend && pair.branch === form.branch))
+      const needsWorkspace = Boolean(machine && !machine.hasWorkspace)
+      const blocked = !form.profile || !form.branch.trim() || policyBlocks || pairTaken || needsWorkspace || !agentReady
+      const branchNames = (options && Array.isArray(options.branches) && options.branches.length)
+        ? options.branches
+        : [form.branch].filter(Boolean)
+      const shownBranches = (form.branch && !branchNames.includes(form.branch))
+        ? [form.branch].concat(branchNames)
+        : branchNames
+
+      const submit = async () => {
+        setBusy(true)
+        setError(null)
+        setStages([
+          { label: t.launchStageTask, state: 'active' },
+          { label: t.launchStageWorkspace, state: 'pending' },
+          { label: t.launchStageChat, state: 'pending' },
+        ])
+        const goal = form.goal.trim() || [
+          '任务类型：后端适配',
+          `目标分支：${form.branch.trim()}`,
+          form.upstream.trim() ? `目标上游版本：${form.upstream.trim()}` : '',
+          form.backend ? `目标 Backend：${form.backend}` : '',
+          '请选择对应的适配/升级 skill，读取 AGENTS.md，确认版本和 backend，然后执行。',
+        ].filter(Boolean).join('\n')
+        try {
+          const result = await callJson(`${BASE}launch-task`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              project: project.id,
+              profile: form.profile,
+              branch: form.branch.trim(),
+              provider: 'flagscale',
+              goal,
+            }),
+          })
+          if (!result || !result.ok) {
+            setStages(current => (current || []).map(stage => stage.state !== 'done' ? { ...stage, state: 'fail' } : stage))
+            setError(String((result && result.error) || t.createFailed))
+            return
+          }
+          setStages(current => (current || []).map((stage, index) =>
+            index === 0 ? { ...stage, state: 'done' }
+              : index === 1 ? { ...stage, state: result.workspace ? 'done' : 'fail' }
+                : stage))
+          if (onCreated) onCreated()
+          const uiWorkspace = ctx && ctx.get('uiWorkspace')
+          if (result.workspace && uiWorkspace) {
+            try {
+              if (typeof uiWorkspace.connectWorkspace === 'function') {
+                const sessionId = await uiWorkspace.connectWorkspace(result.workspace)
+                await renameSession(ctx, sessionId, form.branch.trim())
+              }
+              const prompt = t.launchPrompt
+                .replace('{branch}', form.branch.trim())
+                .replace('{goal}', form.goal.trim() || t.launchGoalHint)
+              await uiWorkspace.startSession(result.workspace, { prompt })
+              setStages(current => (current || []).map((stage, index) => index === 2 ? { ...stage, state: 'done' } : stage))
+            } catch (failure) {
+              setStages(current => (current || []).map((stage, index) => index === 2 ? { ...stage, state: 'fail' } : stage))
+              setError(String(failure.message))
+            }
+          } else {
+            setStages(current => (current || []).map((stage, index) => index === 2 ? { ...stage, state: 'fail' } : stage))
+          }
+        } catch (failure) {
+          setStages(current => (current || []).map(stage => stage.state !== 'done' ? { ...stage, state: 'fail' } : stage))
+          setError(String(failure.message))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      if (!open) {
+        return h('div', { className: 'flup-pb3' },
+          h('button', {
+            className: 'flup-btn flup-btn-primary',
+            type: 'button',
+            onClick: () => setOpen(true),
+          }, `+ ${t.launchOpen}`),
+        )
+      }
+
+      return h('div', { className: 'flup-card flup-card-accent' },
+        h('div', { className: 'flup-line' },
+          h('h3', { className: 'flup-card-title flup-flat' }, t.launchTitle),
+          h('span', { className: 'flup-spacer' }),
+          h('button', {
+            className: 'flup-btn flup-btn-sm',
+            type: 'button',
+            onClick: () => setOpen(false),
+          }, t.createClose),
+        ),
+        h('p', { className: 'flup-meta flup-mt2' }, t.launchIntro),
+
+        !options && !error ? h(Skeleton, { rows: 3, label: t.loading }) : null,
+
+        options && !agentReady ? h('p', { className: 'flup-warn flup-mt2' }, `⚠ ${t.launchNoAgent}`) : null,
+
+        options
+          ? h('div', { className: 'flup-form flup-mt3' },
+            h('div', { className: 'flup-field' },
+              h('span', { className: 'flup-label' }, t.launchBackend),
+              h('select', {
+                className: 'flup-select',
+                value: form.backend,
+                onChange: event => edit('backend', event.target.value),
+              },
+                h('option', { value: '' }, `— ${t.launchPickBackend} —`),
+                backendNames.map(name => h('option', { key: name, value: name }, name)),
+              ),
+            ),
+            h('div', { className: 'flup-field' },
+              h('span', { className: 'flup-label' }, t.launchMachine),
+              h('select', {
+                className: 'flup-select',
+                value: form.profile,
+                onChange: event => edit('profile', event.target.value),
+              },
+                h('option', { value: '' }, `— ${t.createPickMachine} —`),
+                backendMachines.map(row => h('option', {
+                  key: row.id,
+                  value: row.id,
+                }, `${row.label}${row.backend ? ` · ${row.backend}` : ` · ${t.launchNoBackend}`}`)),
+              ),
+            ),
+            h('div', { className: 'flup-field' },
+              h('span', { className: 'flup-label' }, t.createBranch),
+              h('select', {
+                className: 'flup-select',
+                value: form.branch,
+                onChange: event => edit('branch', event.target.value),
+              },
+                shownBranches.map(name => h('option', { key: name, value: name }, name)),
+              ),
+            ),
+            h('div', { className: 'flup-field' },
+              h('span', { className: 'flup-label' }, t.launchUpstream),
+              h('input', {
+                className: 'flup-input',
+                type: 'text',
+                list: `flup-tags-${project.id}`,
+                value: form.upstream,
+                placeholder: t.launchUpstreamHint,
+                onChange: event => edit('upstream', event.target.value),
+              }),
+              h('datalist', { id: `flup-tags-${project.id}` },
+                (tags || []).map(tag => h('option', { key: tag, value: tag }))),
+            ),
+            h('div', { className: 'flup-field' },
+              h('span', { className: 'flup-label' }, t.launchGoal),
+              h('textarea', {
+                className: 'flup-input flup-textarea',
+                rows: 3,
+                value: form.goal,
+                placeholder: t.launchGoalHint,
+                onChange: event => edit('goal', event.target.value),
+              }),
+            ),
+            needsWorkspace
+              ? h('p', { className: 'flup-warn' }, `⚠ ${t.createNeedsWorkspace}`)
+              : null,
+            policyBlocks
+              ? h('p', { className: 'flup-warn' }, `⚠ ${t.createMonitorOnly}`)
+              : null,
+            pairTaken
+              ? h('p', { className: 'flup-warn' }, `⚠ ${t.createPairTaken}`)
+              : null,
+            machine && !machine.backendVerified
+              ? h('p', { className: 'flup-meta' }, t.createBackendGuess)
+              : null,
+
+            stages ? h('div', { className: 'flup-mt3' }, h(PipelineBar, { stages })) : null,
+
+            h('p', { className: 'flup-meta' }, t.createCost),
+            h('div', { className: 'flup-line' },
+              h('button', {
+                className: 'flup-btn flup-btn-primary',
+                type: 'button',
+                disabled: busy || blocked,
+                onClick: submit,
+              }, busy ? `${t.launchStarting}…` : t.launchSubmit),
+              stages && stages.every(stage => stage.state === 'done')
+                ? h('span', { className: 'flup-ok' }, `✓ ${t.launchDone}`)
+                : stages && stages[2] && stages[2].state === 'fail'
+                  ? h('span', { className: 'flup-warn' }, t.launchPartial)
+                  : null,
+            ),
+            error ? h('p', { className: 'flup-err' }, `${t.error}: ${error}`) : null,
+          )
+          : null,
+        error && !options ? h('p', { className: 'flup-err' }, `${t.error}: ${error}`) : null,
+      )
+    }
+
     function CreateTask({ t, project, onCreated }) {
       /*
        * Cached per project, including the draft.
@@ -4561,7 +4880,7 @@ window.__ModuleLoader__.load({
      * functions of their props and hold no credential, so exposing them costs
      * nothing; it is what lets the blocking rules be tested without a browser.
      */
-    globalThis.__probe = { TaskDetail, ProjectView, CreateTask, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
+    globalThis.__probe = { TaskDetail, ProjectView, CreateTask, LaunchWorkflowCard, PipelineBar, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
 
     return {
       inject: ['slots'],
