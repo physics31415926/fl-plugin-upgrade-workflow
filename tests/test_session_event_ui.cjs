@@ -1,4 +1,4 @@
-﻿// Run: node --test tests/test_session_event_ui.cjs
+// Run: node --test tests/test_session_event_ui.cjs
 // Exercise the actual renderer with anonymized app-server event shapes.
 // No browser, network, server, vendor code or runtime evidence is loaded.
 const assert = require('node:assert/strict');
@@ -130,7 +130,7 @@ test('homepage requests compact cards and pauses automatic polling while hidden'
   assert.doesNotMatch(script, /session\.(?:events|prompt)\b/);
 
   const start = script.indexOf('    setInterval(() => { if (!document.hidden) loadBranch');
-  const end = script.indexOf('\n  }\n  initialize();', start);
+  const end = script.indexOf('\n  }\n\n  /* ── Home device grid', start);
   assert(start >= 0 && end > start, 'homepage polling source exists');
   const timers = new Map(), listeners = new Map(), calls = [];
   let hidden = true;

@@ -215,7 +215,13 @@
     @media(max-width:1060px){.topbar{align-items:flex-start}.toplinks{max-width:64%}.hero-content{flex-wrap:wrap}.hero-actions{justify-content:flex-start}.hero-actions select{max-width:380px}.shell{padding:0 20px 32px}}
     @media(max-width:640px){.shell{padding:0 14px 28px}.topbar{min-height:64px;gap:10px;margin-bottom:16px}.brand{font-size:13px}.toplinks{max-width:none;width:100%;justify-content:flex-start;gap:6px}.toplinks>a{min-height:42px;padding:8px 10px}.toplinks .secondary{display:none}#project-picker{margin-left:auto}#project-select{max-width:175px;min-height:42px}.hero{padding:18px}.hero h1{font-size:25px}.hero-content{display:block}.hero-actions{margin-top:16px;display:flex;flex-wrap:wrap}.hero-actions>div{flex:1;min-width:170px}.hero-actions select{width:100%;min-width:0}.hero-actions .button{align-self:flex-end}.hero-meta{gap:8px 14px}.summary{gap:8px}.stat{min-height:91px;padding:12px}.stat-value{font-size:22px}.stat-note{font-size:11px}select,.button{min-height:44px}.backend-row{padding:12px 14px}.backend-row .backend-toggle,.backend-expand,.acceptance-open{min-height:44px}.acceptance-open{flex-direction:column;align-items:flex-start;gap:4px}.section-heading{gap:12px}.section-heading .button{width:100%}.acceptance-dialog{width:96vw;padding:16px}.acceptance-dialog h2{font-size:17px}}
   .pr-description{margin-top:24px;border-top:1px solid #dce3ed;padding-top:12px}.pr-description h4{margin:20px 0 10px}.acceptance-dialog .pr-description td:last-child{white-space:pre-wrap}
-</style>
+
+    /* ── Unified site nav ───────────────────────────────────────────────── */
+    .sitenav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-bottom:20px;}
+    .sitenav a{color:var(--muted,#64748b);font-size:13px;padding:6px 11px;border-radius:7px;display:inline-flex;align-items:center;white-space:nowrap;min-height:34px;text-decoration:none;}
+    .sitenav a:hover{color:var(--ink,#18243a);background:var(--a-soft,#e8eeff);text-decoration:none;}
+    .sitenav a.current{color:var(--accent,#315bdb);background:var(--a-soft,#e8eeff);font-weight:650;}
+  </style>
 </head>
 <body>
 <div class="shell">
@@ -228,7 +234,23 @@
       <a class="demo" id="header-new-task" href="/tasks">＋ 新建任务</a>
     </nav>
   </header>
+  <nav class="sitenav" aria-label="全站导航"><a href="/" class="current" aria-current="page">分支进展</a><a href="/sessions">工作台</a><a href="/tasks">任务</a><a href="/devices">设备</a><a href="/runs">运行看板</a></nav>
   <main>
+    <!-- ── Device status (home page hero) ─────────────────────────────────── -->
+    <section id="device-hero" style="margin-bottom:24px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+        <div>
+          <h2 style="margin:0;font-size:18px;font-weight:700;">设备状态</h2>
+          <p style="margin:4px 0 0;font-size:13px;color:var(--muted);">当前可用的验证设备；点击"刷新"同步最新信息。</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="home-refresh-devices" class="button" type="button">刷新设备</button>
+          <a href="/devices" style="font-size:13px;color:var(--accent);">完整设备页 →</a>
+        </div>
+      </div>
+      <div id="home-device-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;"></div>
+    </section>
+    <hr style="border:none;border-top:1px solid var(--line,#e1e8f0);margin:0 0 24px;">
     <section class="hero" aria-labelledby="page-title">
       <div class="hero-content">
         <div>
@@ -1275,6 +1297,7 @@
     byId("header-new-task").hidden = !sessionsEnabled;
     byId("task-list").hidden = !sessionsEnabled;
     if(readOnly)byId("tasks-title").nextElementSibling.textContent="原生子会话的状态与更新时间；任务控制由维护者在本机管理。";
+    loadHomeDevices();
     await loadBranch(initialBranch);
     setInterval(() => { if (!document.hidden) loadBranch(byId("branch-select").value || initialBranch); }, 15000);
     if (sessionsEnabled||nativeTasksEnabled) setInterval(() => { if (!document.hidden) loadTasks(); }, 3000);
@@ -1284,6 +1307,37 @@
       if (sessionsEnabled||nativeTasksEnabled) loadTasks();
     });
   }
+
+  /* ── Home device grid ──────────────────────────────────────────────────── */
+  async function loadHomeDevices() {
+    try {
+      const r = await fetch(appUrl("api/devices"), { cache: "no-store", credentials: "same-origin" });
+      if (!r.ok) return;
+      const data = await r.json();
+      const devs = data.devices || data.profiles || [];
+      const grid = byId("home-device-grid");
+      if (!grid) return;
+      const BLABEL = { cuda:'CUDA', ascend:'Ascend', metax:'MetaX', musa:'MUSA', hpu:'HPU', cpu:'CPU', rocm:'ROCm', cambricon:'Cambricon' };
+      if (!devs.length) {
+        grid.innerHTML = '<div style="border:1px dashed #e1e8f0;border-radius:10px;padding:28px 24px;text-align:center;color:var(--muted);grid-column:1/-1;"><strong style="display:block;color:var(--ink);font-size:14px;margin-bottom:4px;">暂无设备记录</strong>前往设备页同步 SSH 配置或刷新采集。</div>';
+        return;
+      }
+      grid.innerHTML = devs.map(d => {
+        const avail = d.available === false ? 'failed' : d.available === true ? 'passed' : 'idle';
+        const availText = d.available === false ? '不可用' : d.available === true ? '可用' : '未知';
+        const tags = [d.backend && (BLABEL[d.backend]||d.backend), d.role].filter(Boolean);
+        return `<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;box-shadow:0 2px 10px rgba(25,45,76,.07);">
+          <div style="font-size:13px;font-weight:650;margin-bottom:5px;overflow-wrap:anywhere;">${d.label||d.ssh_alias||d.id||'未知'}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11px;color:var(--muted);margin-bottom:8px;">
+            ${tags.map(t=>`<span>${t}</span>`).join('')}${d.host?`<span>${d.host}</span>`:''}
+          </div>
+          <span class="stamp ${avail}" style="font-size:10px;padding:2px 7px;border-radius:99px;">${availText}</span>
+        </div>`;
+      }).join('');
+    } catch (_) {}
+  }
+  const homeRefreshBtn = byId("home-refresh-devices");
+  if (homeRefreshBtn) homeRefreshBtn.addEventListener("click", loadHomeDevices);
   initialize();
 })();
 </script>

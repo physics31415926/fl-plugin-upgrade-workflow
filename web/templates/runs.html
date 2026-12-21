@@ -49,6 +49,12 @@
     .text-button { border: 0; background: transparent; padding: 0; color: light-dark(#1856d3, #9abaff); text-decoration: underline; cursor: pointer; font: inherit; }
     footer { color: light-dark(#64748b, #a0aec2); font-size: 12px; margin-top: 16px; }
     @media (max-width: 640px) { main { padding: 18px 14px 40px; } header { flex-direction: column; align-items: start; } }
+  
+    /* ── Unified site nav ───────────────────────────────────────────────── */
+    .sitenav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-bottom:20px;}
+    .sitenav a{color:var(--muted,#64748b);font-size:13px;padding:6px 11px;border-radius:7px;display:inline-flex;align-items:center;white-space:nowrap;min-height:34px;text-decoration:none;}
+    .sitenav a:hover{color:var(--ink,#18243a);background:var(--a-soft,#e8eeff);text-decoration:none;}
+    .sitenav a.current{color:var(--accent,#315bdb);background:var(--a-soft,#e8eeff);font-weight:650;}
   </style>
 </head>
 <body>
@@ -60,6 +66,7 @@
       <p class="subtle">按项目分组 · 运行状态 · 当前阶段 · 步骤时间线 · 关联设备与日志</p>
     </div>
   </header>
+  <nav class="sitenav" aria-label="全站导航"><a href="/">分支进展</a><a href="/sessions">工作台</a><a href="/tasks">任务</a><a href="/devices">设备</a><a href="/runs" class="current" aria-current="page">运行看板</a></nav>
   <div id="notice" class="notice" role="alert" hidden></div>
   <div class="summary">
     <div><span class="label">项目数</span><span class="value" id="count-projects">—</span></div>

@@ -5,162 +5,131 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FL 插件适配工作台</title>
   <style>
-    /* ── Design tokens ─────────────────────────────────────────────────── */
     :root {
       color-scheme: light;
       font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-      --bg:     #f4f7fb;
-      --panel:  #ffffff;
-      --ink:    #18243a;
-      --muted:  #64748b;
-      --line:   #e1e8f0;
-      --soft:   #f8fafd;
-      --accent: #315bdb;
-      --a-soft: #e8eeff;
-      --ok:     #077c50;
-      --ok-bg:  #e2f5ec;
-      --warn:   #906010;
-      --warn-bg:#fff1d5;
-      --err:    #ab3447;
-      --err-bg: #fce9eb;
-      --shadow: 0 2px 10px rgba(25,45,76,.07);
-      --r:  10px;
-      --rs: 7px;
+      --bg:#f4f7fb; --panel:#ffffff; --ink:#18243a; --muted:#64748b;
+      --line:#e1e8f0; --soft:#f8fafd; --accent:#315bdb; --a-soft:#e8eeff;
+      --ok:#077c50; --ok-bg:#e2f5ec; --warn:#906010; --warn-bg:#fff1d5;
+      --err:#ab3447; --err-bg:#fce9eb; --shadow:0 2px 10px rgba(25,45,76,.07);
+      --r:10px; --rs:7px;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        color-scheme: dark;
-        --bg:     #101827;
-        --panel:  #1b2637;
-        --ink:    #edf2f9;
-        --muted:  #a0aec2;
-        --line:   #334257;
-        --soft:   #172232;
-        --accent: #9bb8ff;
-        --a-soft: #1d395f;
-        --ok:     #3ecf8e;
-        --ok-bg:  #0a2e1e;
-        --warn:   #f7cd83;
-        --warn-bg:#493921;
-        --err:    #ffadb6;
-        --err-bg: #4a2934;
-        --shadow: none;
-      }
-    }
-    *, *::before, *::after { box-sizing: border-box; }
-    body { margin: 0; color: var(--ink); background: var(--bg); }
-    button, input, select, textarea { font: inherit; }
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    :focus-visible { outline: 3px solid #95b5ff; outline-offset: 2px; }
+    @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101827;--panel:#1b2637;--ink:#edf2f9;--muted:#a0aec2;--line:#334257;--soft:#172232;--accent:#9bb8ff;--a-soft:#1d395f;--ok:#3ecf8e;--ok-bg:#0a2e1e;--warn:#f7cd83;--warn-bg:#493921;--err:#ffadb6;--err-bg:#4a2934;--shadow:none;}}
+    *,*::before,*::after{box-sizing:border-box;}
+    body{margin:0;color:var(--ink);background:var(--bg);}
+    button,input,select,textarea{font:inherit;}
+    a{color:var(--accent);text-decoration:none;}
+    a:hover{text-decoration:underline;}
+    :focus-visible{outline:3px solid #95b5ff;outline-offset:2px;}
 
-    /* ── Shell ─────────────────────────────────────────────────────────── */
-    .shell { max-width: 1480px; margin: auto; padding: 0 28px 56px; }
+    /* ── Shell & nav ───────────────────────────────────────────────────── */
+    .shell{max-width:1480px;margin:auto;padding:0 28px 56px;}
+    .topbar{min-height:66px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line);margin-bottom:24px;}
+    .brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;letter-spacing:-.02em;}
+    .mark{display:grid;place-items:center;width:34px;height:34px;color:white;border-radius:var(--r);background:linear-gradient(145deg,#204cbd,#6c8ef3);box-shadow:0 4px 12px #305bd330;flex-shrink:0;}
+    .sitenav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
+    .sitenav a{color:var(--muted);font-size:13px;padding:6px 11px;border-radius:var(--rs);display:inline-flex;align-items:center;white-space:nowrap;min-height:34px;}
+    .sitenav a:hover{color:var(--ink);background:var(--a-soft);text-decoration:none;}
+    .sitenav a.current{color:var(--accent);background:var(--a-soft);font-weight:650;}
+    .topright{display:flex;align-items:center;gap:10px;font-size:13px;}
+    .topright select{border:1px solid var(--line);border-radius:var(--rs);padding:5px 8px;background:var(--panel);color:var(--ink);min-height:34px;}
+    .refresh-ts{font-size:11px;color:var(--muted);}
 
-    /* ── Topbar ─────────────────────────────────────────────────────────── */
-    .topbar { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 12px 0; }
-    .brand { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; letter-spacing: -.02em; }
-    .mark { display: grid; place-items: center; width: 34px; height: 34px; color: white; border-radius: var(--r); background: linear-gradient(145deg, #204cbd, #6c8ef3); box-shadow: 0 4px 12px #305bd330; flex-shrink: 0; }
-    .topright { display: flex; align-items: center; gap: 14px; font-size: 13px; flex-wrap: wrap; }
-    .topright a { color: var(--muted); display: inline-flex; align-items: center; min-height: 36px; }
-    .topright a:hover { color: var(--ink); text-decoration: none; }
-    .topright select { border: 1px solid var(--line); border-radius: var(--rs); padding: 5px 8px; background: var(--panel); color: var(--ink); min-height: 34px; }
-    .refresh-ts { font-size: 11px; color: var(--muted); }
+    /* ── Tabs ──────────────────────────────────────────────────────────── */
+    .tabs-nav{display:flex;gap:2px;border-bottom:2px solid var(--line);margin-bottom:24px;flex-wrap:wrap;}
+    .tab-btn{background:none;border:none;border-bottom:2px solid transparent;margin-bottom:-2px;padding:10px 18px;color:var(--muted);font-size:14px;font-weight:650;cursor:pointer;border-radius:var(--rs) var(--rs) 0 0;white-space:nowrap;transition:color .12s;}
+    .tab-btn:hover{color:var(--ink);background:var(--a-soft);}
+    .tab-btn[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent);}
+    .tab-panel[hidden]{display:none;}
 
-    /* ── Tabs ───────────────────────────────────────────────────────────── */
-    .tabs-nav { display: flex; gap: 2px; border-bottom: 2px solid var(--line); margin-bottom: 24px; flex-wrap: wrap; }
-    .tab-btn { background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -2px; padding: 10px 18px; color: var(--muted); font-size: 14px; font-weight: 650; cursor: pointer; border-radius: var(--rs) var(--rs) 0 0; white-space: nowrap; transition: color .12s; }
-    .tab-btn:hover { color: var(--ink); background: var(--a-soft); }
-    .tab-btn[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
-    .tab-panel[hidden] { display: none; }
+    /* ── Buttons ───────────────────────────────────────────────────────── */
+    .btn{min-height:36px;padding:7px 13px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel);color:var(--ink);cursor:pointer;font-size:12px;font-weight:650;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;text-decoration:none;}
+    .btn:hover:not(:disabled){background:var(--a-soft);border-color:#9eb6e8;}
+    .btn.primary{color:white;background:var(--accent);border-color:var(--accent);}
+    .btn.primary:hover:not(:disabled){background:#234bc4;}
+    .btn.small{min-height:30px;padding:4px 9px;font-size:11px;}
+    .btn:disabled{opacity:.5;cursor:not-allowed;}
 
-    /* ── Buttons ────────────────────────────────────────────────────────── */
-    .btn { min-height: 36px; padding: 7px 13px; border: 1px solid var(--line); border-radius: var(--rs); background: var(--panel); color: var(--ink); cursor: pointer; font-size: 12px; font-weight: 650; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; text-decoration: none; }
-    .btn:hover:not(:disabled) { background: var(--a-soft); border-color: #9eb6e8; }
-    .btn.primary { color: white; background: var(--accent); border-color: var(--accent); }
-    .btn.primary:hover:not(:disabled) { background: #234bc4; border-color: #234bc4; }
-    .btn.small { min-height: 30px; padding: 4px 9px; font-size: 11px; }
-    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    /* ── Cards ─────────────────────────────────────────────────────────── */
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;}
+    .card-head{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;}
+    .card-head h2{margin:0;font-size:15px;}
 
-    /* ── Cards ──────────────────────────────────────────────────────────── */
-    .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; }
-    .card-head { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .card-head h2 { margin: 0; font-size: 15px; }
-    .card-body { padding: 16px 20px; }
+    /* ── Stats ─────────────────────────────────────────────────────────── */
+    .stats-row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px;}
+    .stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 18px;min-width:100px;flex:1;box-shadow:var(--shadow);}
+    .stat-val{font-size:24px;font-weight:700;line-height:1;}
+    .stat-lbl{font-size:11px;color:var(--muted);margin-top:4px;}
 
-    /* ── Summary stats ──────────────────────────────────────────────────── */
-    .stats-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
-    .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 18px; min-width: 100px; flex: 1; box-shadow: var(--shadow); }
-    .stat-val { font-size: 24px; font-weight: 700; line-height: 1; }
-    .stat-lbl { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    /* ── Pills ─────────────────────────────────────────────────────────── */
+    .pill{display:inline-flex;padding:3px 8px;border-radius:99px;font-size:10px;font-weight:700;white-space:nowrap;color:var(--muted);background:var(--line);}
+    .pill.running{color:#275eac;background:var(--a-soft);}
+    .pill.passed{color:var(--ok);background:var(--ok-bg);}
+    .pill.failed{color:var(--err);background:var(--err-bg);}
+    .pill.waiting{color:var(--warn);background:var(--warn-bg);}
 
-    /* ── Pills ──────────────────────────────────────────────────────────── */
-    .pill { display: inline-flex; padding: 3px 8px; border-radius: 99px; font-size: 10px; font-weight: 700; white-space: nowrap; color: var(--muted); background: var(--line); }
-    .pill.running  { color: #275eac; background: var(--a-soft); }
-    .pill.passed   { color: var(--ok);   background: var(--ok-bg); }
-    .pill.failed   { color: var(--err);  background: var(--err-bg); }
-    .pill.waiting  { color: var(--warn); background: var(--warn-bg); }
+    /* ── Table ─────────────────────────────────────────────────────────── */
+    .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+    table{width:100%;border-collapse:collapse;font-size:13px;}
+    th{text-align:left;padding:8px 12px;color:var(--muted);font-size:11px;font-weight:650;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--soft);}
+    td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;}
+    tr:last-child td{border-bottom:0;}
+    tr.selected>td{background:color-mix(in srgb,var(--a-soft) 70%,transparent);}
+    tbody tr:hover>td{background:color-mix(in srgb,var(--a-soft) 40%,transparent);cursor:pointer;}
+    .mono{font-family:"Cascadia Code",Consolas,monospace;font-size:11px;}
+    /* group header rows */
+    .group-row td{padding:6px 12px;font-size:11px;font-weight:700;color:var(--muted);background:var(--soft);border-bottom:1px solid var(--line);cursor:default;}
+    .group-row:hover>td{background:var(--soft)!important;cursor:default;}
 
-    /* ── Table ──────────────────────────────────────────────────────────── */
-    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th { text-align: left; padding: 8px 12px; color: var(--muted); font-size: 11px; font-weight: 650; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--soft); }
-    td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-    tr:last-child td { border-bottom: 0; }
-    tr.selected > td { background: color-mix(in srgb, var(--a-soft) 70%, transparent); }
-    tbody tr:hover > td { background: color-mix(in srgb, var(--a-soft) 40%, transparent); cursor: pointer; }
-    .mono { font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; }
+    /* ── Step chips ────────────────────────────────────────────────────── */
+    .chips{display:flex;gap:3px;flex-wrap:nowrap;align-items:center;}
+    .chip{padding:2px 6px;border-radius:5px;font-size:10px;font-weight:650;white-space:nowrap;color:var(--muted);background:var(--line);}
+    .chip.done{color:var(--ok);background:var(--ok-bg);}
+    .chip.active{color:#275eac;background:var(--a-soft);}
+    .chip.fail{color:var(--err);background:var(--err-bg);}
+    .chip.skip{opacity:.4;}
 
-    /* ── Step chips ─────────────────────────────────────────────────────── */
-    .chips { display: flex; gap: 3px; flex-wrap: nowrap; align-items: center; }
-    .chip { padding: 2px 6px; border-radius: 5px; font-size: 10px; font-weight: 650; white-space: nowrap; color: var(--muted); background: var(--line); }
-    .chip.done   { color: var(--ok);   background: var(--ok-bg); }
-    .chip.active { color: #275eac;     background: var(--a-soft); }
-    .chip.fail   { color: var(--err);  background: var(--err-bg); }
-    .chip.skip   { opacity: .4; }
+    /* ── Drawer ────────────────────────────────────────────────────────── */
+    .drawer{background:var(--soft);border:1px solid var(--line);border-radius:var(--r);margin-top:10px;padding:18px 20px;}
+    .meta-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 20px;font-size:12px;margin-bottom:16px;}
+    .meta-grid dt{color:var(--muted);margin-bottom:2px;}
+    .meta-grid dd{margin:0;overflow-wrap:anywhere;}
+    .plat-table{width:100%;font-size:12px;border-collapse:collapse;}
+    .plat-table th,.plat-table td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);}
+    .plat-table th{font-size:10px;color:var(--muted);font-weight:650;background:var(--panel);}
+    .log-box{background:#0d1117;color:#e6edf3;border-radius:var(--rs);padding:12px 14px;font:12px/1.6 "Cascadia Code",Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow-y:auto;margin-top:12px;}
 
-    /* ── Detail drawer ──────────────────────────────────────────────────── */
-    .drawer { background: var(--soft); border: 1px solid var(--line); border-radius: var(--r); margin-top: 10px; padding: 18px 20px; }
-    .meta-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 20px; font-size: 12px; margin-bottom: 16px; }
-    .meta-grid dt { color: var(--muted); margin-bottom: 2px; }
-    .meta-grid dd { margin: 0; overflow-wrap: anywhere; }
-    .plat-table { width: 100%; font-size: 12px; border-collapse: collapse; }
-    .plat-table th, .plat-table td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line); }
-    .plat-table th { font-size: 10px; color: var(--muted); font-weight: 650; background: var(--panel); }
-    .log-box { background: #0d1117; color: #e6edf3; border-radius: var(--rs); padding: 12px 14px; font: 12px/1.6 "Cascadia Code", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; margin-top: 12px; }
+    /* ── Notice ────────────────────────────────────────────────────────── */
+    .notice{font-size:12px;padding:10px 14px;border-radius:var(--rs);border:1px solid var(--line);background:var(--panel);margin-bottom:14px;}
+    .notice.error{color:var(--err);background:var(--err-bg);border-color:color-mix(in srgb,var(--err) 30%,transparent);}
+    .notice[hidden]{display:none;}
 
-    /* ── Notice ─────────────────────────────────────────────────────────── */
-    .notice { font-size: 12px; padding: 10px 14px; border-radius: var(--rs); border: 1px solid var(--line); background: var(--panel); margin-bottom: 14px; }
-    .notice.error { color: var(--err); background: var(--err-bg); border-color: color-mix(in srgb, var(--err) 30%, transparent); }
-    .notice[hidden] { display: none; }
+    /* ── Session cards ─────────────────────────────────────────────────── */
+    .session-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:9px;}
+    .session-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:13px 15px;cursor:pointer;box-shadow:var(--shadow);}
+    .session-card:hover{border-color:#9eb6e8;}
+    .session-card.selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--a-soft);}
+    .sc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:5px;}
+    .sc-top strong{font-size:13px;overflow-wrap:anywhere;}
+    .sc-sub{font-size:11px;color:var(--muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 
-    /* ── Session cards (Tasks tab) ──────────────────────────────────────── */
-    .session-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 9px; }
-    .session-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 13px 15px; cursor: pointer; box-shadow: var(--shadow); }
-    .session-card:hover { border-color: #9eb6e8; }
-    .session-card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--a-soft); }
-    .sc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 5px; }
-    .sc-top strong { font-size: 13px; overflow-wrap: anywhere; }
-    .sc-sub { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    /* ── Device cards ──────────────────────────────────────────────────── */
+    .device-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;}
+    .device-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow);}
+    .device-name{font-size:13px;font-weight:650;margin-bottom:5px;overflow-wrap:anywhere;}
+    .device-row{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11px;color:var(--muted);margin-top:5px;}
 
-    /* ── Device cards ───────────────────────────────────────────────────── */
-    .device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
-    .device-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; box-shadow: var(--shadow); }
-    .device-name { font-size: 13px; font-weight: 650; margin-bottom: 5px; overflow-wrap: anywhere; }
-    .device-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 11px; color: var(--muted); margin-top: 5px; }
+    /* ── Empty ─────────────────────────────────────────────────────────── */
+    .empty{border:1px dashed var(--line);border-radius:var(--r);padding:36px 24px;text-align:center;color:var(--muted);background:var(--panel);}
+    .empty strong{display:block;color:var(--ink);font-size:15px;margin-bottom:6px;}
 
-    /* ── Empty state ────────────────────────────────────────────────────── */
-    .empty { border: 1px dashed var(--line); border-radius: var(--r); padding: 36px 24px; text-align: center; color: var(--muted); background: var(--panel); }
-    .empty strong { display: block; color: var(--ink); font-size: 15px; margin-bottom: 6px; }
-
-    /* ── Responsive ─────────────────────────────────────────────────────── */
-    @media (max-width: 700px) {
-      .shell { padding: 0 14px 36px; }
-      .stat { min-width: 80px; padding: 10px 12px; }
-      .stat-val { font-size: 20px; }
-      .tab-btn { padding: 8px 11px; font-size: 12px; }
-      th { font-size: 10px; padding: 6px 8px; }
-      td { padding: 8px; }
+    @media(max-width:700px){
+      .shell{padding:0 14px 36px;}
+      .stat{min-width:80px;padding:10px 12px;}
+      .stat-val{font-size:20px;}
+      .tab-btn{padding:8px 11px;font-size:12px;}
+      th,td{padding:8px;}
+      .sitenav a{padding:5px 8px;font-size:12px;}
     }
   </style>
 </head>
@@ -172,39 +141,43 @@
       <span class="mark" aria-hidden="true">FL</span>
       <span><span id="project-brand">FL 插件适配</span><span style="font-weight:400;color:var(--muted)"> / 工作台</span></span>
     </div>
-    <nav class="topright" aria-label="全局导航">
-      <a id="overview-link" href="/" hidden>总览</a>
-      <label id="project-picker" hidden>仓库
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+      <label id="project-picker" hidden style="font-size:13px;color:var(--muted);">仓库
         <select id="project-select" aria-label="选择仓库"></select>
       </label>
-      <a id="monitor-link" href="/">分支进展</a>
-      <a href="/tasks">任务工作台</a>
-      <a href="/devices">设备资源</a>
       <span id="refresh-ts" class="refresh-ts"></span>
-    </nav>
+    </div>
   </header>
 
+  <!-- ── Unified site navigation ────────────────────────────────────────── -->
+  <nav class="sitenav" aria-label="全站导航" style="margin-bottom:20px;">
+    <a id="overview-link" href="/">分支进展</a>
+    <a href="/sessions" class="current">工作台</a>
+    <a href="/tasks">任务</a>
+    <a href="/devices">设备</a>
+    <a href="/runs">运行看板</a>
+  </nav>
+
   <div class="tabs-nav" role="tablist" aria-label="工作区">
-    <button class="tab-btn" role="tab" aria-selected="true"  aria-controls="panel-vllm"    id="tab-vllm">vLLM 升级</button>
-    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-sglang"  id="tab-sglang">SGLang 升级</button>
-    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-tasks"   id="tab-tasks">升级任务</button>
-    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-devices" id="tab-devices">设备资源</button>
+    <button class="tab-btn" role="tab" aria-selected="true"  aria-controls="panel-workflow" id="tab-workflow">Workflow 运行</button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-tasks"    id="tab-tasks">升级任务</button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-devices"  id="tab-devices">设备资源</button>
   </div>
 
-  <!-- ── PANEL 1: vLLM Workflow ─────────────────────────────────────────── -->
-  <div id="panel-vllm" role="tabpanel" aria-labelledby="tab-vllm" class="tab-panel">
-    <div id="vllm-notice" class="notice error" role="alert" hidden></div>
+  <!-- ── PANEL 1: Workflow runs (grouped by type) ───────────────────────── -->
+  <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" class="tab-panel">
+    <div id="wf-notice" class="notice error" role="alert" hidden></div>
     <div class="stats-row">
-      <div class="stat"><div class="stat-val" id="vllm-projects">—</div><div class="stat-lbl">运行总数</div></div>
-      <div class="stat"><div class="stat-val" id="vllm-running" style="color:var(--accent)">—</div><div class="stat-lbl">运行中</div></div>
-      <div class="stat"><div class="stat-val" id="vllm-passed"  style="color:var(--ok)">—</div><div class="stat-lbl">已通过</div></div>
-      <div class="stat"><div class="stat-val" id="vllm-failed"  style="color:var(--err)">—</div><div class="stat-lbl">失败/待处理</div></div>
-      <div class="stat"><div class="stat-val" id="vllm-integ"   style="color:var(--warn)">—</div><div class="stat-lbl">待汇合验收</div></div>
+      <div class="stat"><div class="stat-val" id="wf-projects">—</div><div class="stat-lbl">运行总数</div></div>
+      <div class="stat"><div class="stat-val" id="wf-running" style="color:var(--accent)">—</div><div class="stat-lbl">运行中</div></div>
+      <div class="stat"><div class="stat-val" id="wf-passed"  style="color:var(--ok)">—</div><div class="stat-lbl">已通过</div></div>
+      <div class="stat"><div class="stat-val" id="wf-failed"  style="color:var(--err)">—</div><div class="stat-lbl">失败/待处理</div></div>
+      <div class="stat"><div class="stat-val" id="wf-integ"   style="color:var(--warn)">—</div><div class="stat-lbl">待汇合验收</div></div>
     </div>
     <div class="card">
       <div class="card-head">
-        <h2>vLLM-Plugin-FL 升级运行</h2>
-        <span id="vllm-ts" class="refresh-ts"></span>
+        <h2>Workflow 升级运行</h2>
+        <span id="wf-ts" class="refresh-ts"></span>
       </div>
       <div class="table-wrap">
         <table>
@@ -213,43 +186,14 @@
             <th>目标版本</th><th>插件基线</th><th>运行编号</th>
             <th>步骤概览</th><th>Backends</th><th></th>
           </tr></thead>
-          <tbody id="vllm-tbody"></tbody>
+          <tbody id="wf-tbody"></tbody>
         </table>
       </div>
     </div>
-    <div id="vllm-drawer" class="drawer" hidden></div>
+    <div id="wf-drawer" class="drawer" hidden></div>
   </div>
 
-  <!-- ── PANEL 2: SGLang Workflow ───────────────────────────────────────── -->
-  <div id="panel-sglang" role="tabpanel" aria-labelledby="tab-sglang" class="tab-panel" hidden>
-    <div id="sglang-notice" class="notice error" role="alert" hidden></div>
-    <div class="stats-row">
-      <div class="stat"><div class="stat-val" id="sglang-projects">—</div><div class="stat-lbl">运行总数</div></div>
-      <div class="stat"><div class="stat-val" id="sglang-running" style="color:var(--accent)">—</div><div class="stat-lbl">运行中</div></div>
-      <div class="stat"><div class="stat-val" id="sglang-passed"  style="color:var(--ok)">—</div><div class="stat-lbl">已通过</div></div>
-      <div class="stat"><div class="stat-val" id="sglang-failed"  style="color:var(--err)">—</div><div class="stat-lbl">失败/待处理</div></div>
-      <div class="stat"><div class="stat-val" id="sglang-integ"   style="color:var(--warn)">—</div><div class="stat-lbl">待汇合验收</div></div>
-    </div>
-    <div class="card">
-      <div class="card-head">
-        <h2>SGLang-Plugin-FL 升级运行</h2>
-        <span id="sglang-ts" class="refresh-ts"></span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr>
-            <th>项目</th><th>状态</th><th>当前阶段</th>
-            <th>目标版本</th><th>插件基线</th><th>运行编号</th>
-            <th>步骤概览</th><th>Backends</th><th></th>
-          </tr></thead>
-          <tbody id="sglang-tbody"></tbody>
-        </table>
-      </div>
-    </div>
-    <div id="sglang-drawer" class="drawer" hidden></div>
-  </div>
-
-  <!-- ── PANEL 3: Upgrade tasks ─────────────────────────────────────────── -->
+  <!-- ── PANEL 2: Upgrade tasks ─────────────────────────────────────────── -->
   <div id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" class="tab-panel" hidden>
     <div id="tasks-notice" class="notice error" role="alert" hidden></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
@@ -278,7 +222,7 @@
     <div id="session-detail" class="drawer" style="margin-top:14px" hidden></div>
   </div>
 
-  <!-- ── PANEL 4: Devices ───────────────────────────────────────────────── -->
+  <!-- ── PANEL 3: Devices ───────────────────────────────────────────────── -->
   <div id="panel-devices" role="tabpanel" aria-labelledby="tab-devices" class="tab-panel" hidden>
     <div id="devices-notice" class="notice error" role="alert" hidden></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
@@ -288,12 +232,10 @@
         <a href="/devices" class="btn">完整设备页</a>
       </div>
     </div>
-    <div id="devices-notice2" class="notice error" role="alert" hidden></div>
     <div id="device-list" class="device-grid"></div>
   </div>
 
 </div><!-- /.shell -->
-
 <script>
 (function () {
   'use strict';
@@ -301,7 +243,7 @@
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
     const e = document.createElement(tag);
-    if (cls)  e.className   = cls;
+    if (cls)  e.className = cls;
     if (text !== undefined) e.textContent = text;
     return e;
   }
@@ -339,8 +281,7 @@
   }
   tabBtns.forEach(b => b.addEventListener('click', () => switchTab(b.id)));
   const initHash = location.hash.slice(1);
-  if (tabBtns.some(b => b.id === initHash)) switchTab(initHash);
-  else switchTab('tab-vllm');
+  switchTab(tabBtns.some(b => b.id === initHash) ? initHash : 'tab-workflow');
 
   /* ── Status helpers ────────────────────────────────────────────────────── */
   const S_NAME = {
@@ -392,8 +333,8 @@
     const plat = run.platforms || {};
     const names = Object.keys(plat);
     const cudaKey = names.find(n => (plat[n].kind || '').startsWith('cuda') || n === 'cuda');
-    const st = run.status || 'idle';
-    const cs = cudaKey ? (plat[cudaKey].status || 'idle') : 'idle';
+    const st  = run.status || 'idle';
+    const cs  = cudaKey ? (plat[cudaKey].status || 'idle') : 'idle';
     const others = names.filter(n => n !== cudaKey);
     const phase = run.phase || inferPhase(run);
 
@@ -410,174 +351,187 @@
     const pastCudaTest  = pastCudaAdapt && phase !== 'cuda_test';
 
     return [
-      { label: '预检',      cls: fail(st)&&phase==='preflight' ? 'fail' : pastPreflight ? 'done' : active(st)&&phase==='preflight' ? 'active' : 'skip' },
-      { label: 'CUDA适配',  cls: fail(cs)&&phase==='cuda_adapt' ? 'fail' : done(cs)||pastCudaAdapt ? 'done' : active(cs)&&phase==='cuda_adapt' ? 'active' : 'skip' },
-      { label: 'CUDA验收',  cls: fail(cs)&&phase==='cuda_test' ? 'fail' : pastCudaTest&&done(cs) ? 'done' : active(cs)&&phase==='cuda_test' ? 'active' : 'skip' },
-      { label: 'Backend',   cls: otherFail ? 'fail' : otherAll ? 'done' : otherRun||phase==='backend' ? 'active' : 'skip' },
-      { label: '最终门禁',  cls: fail(st)&&phase==='gate' ? 'fail' : done(st) ? 'done' : st==='ready_for_integration'||phase==='gate' ? 'active' : 'skip' },
+      { label:'预检',     cls: fail(st)&&phase==='preflight' ? 'fail' : pastPreflight ? 'done' : active(st)&&phase==='preflight' ? 'active' : 'skip' },
+      { label:'CUDA适配', cls: fail(cs)&&phase==='cuda_adapt' ? 'fail' : done(cs)||pastCudaAdapt ? 'done' : active(cs)&&phase==='cuda_adapt' ? 'active' : 'skip' },
+      { label:'CUDA验收', cls: fail(cs)&&phase==='cuda_test' ? 'fail' : pastCudaTest&&done(cs) ? 'done' : active(cs)&&phase==='cuda_test' ? 'active' : 'skip' },
+      { label:'Backend',  cls: otherFail ? 'fail' : otherAll ? 'done' : otherRun||phase==='backend' ? 'active' : 'skip' },
+      { label:'最终门禁', cls: fail(st)&&phase==='gate' ? 'fail' : done(st) ? 'done' : st==='ready_for_integration'||phase==='gate' ? 'active' : 'skip' },
     ];
   }
 
-  /* ── Workflow board factory ────────────────────────────────────────────── */
-  // filterFn(run) → true = belongs to this board
-  function makeBoard(prefix, filterFn) {
-    let runs = [];
-    let selected = null;
-
-    function renderRow(run, idx) {
-      const tr = document.createElement('tr');
-      if (selected === idx) tr.className = 'selected';
-      tr.addEventListener('click', () => toggleDetail(idx));
-
-      const chips = stepChips(run);
-      const chipsEl = el('div', 'chips');
-      chips.forEach(c => chipsEl.append(el('span', 'chip ' + c.cls, c.label)));
-
-      const platforms = Object.keys(run.platforms || {})
-        .filter(n => !(run.platforms[n].kind || '').startsWith('cuda'))
-        .join(', ') || '—';
-
-      const cells = [
-        () => { const td = el('td'); td.style.fontWeight = '650'; td.textContent = run.label || run.project_id || '—'; return td; },
-        () => { const td = el('td'); td.append(sPill(run.status)); return td; },
-        () => { const td = el('td'); td.textContent = PHASE_LABEL[run.phase || inferPhase(run)] || run.phase || '—'; return td; },
-        () => { const td = el('td', 'mono'); td.textContent = run.target_vllm_ref || (run.target_vllm_commit||'').slice(0,10) || (run.configured===false?'未配置':'—'); return td; },
-        () => { const td = el('td', 'mono'); td.textContent = (run.plugin_base_sha||'').slice(0,10) || '—'; return td; },
-        () => { const td = el('td'); td.textContent = run.run_id ? '#' + run.run_id : '—'; return td; },
-        () => { const td = el('td'); td.append(chipsEl); return td; },
-        () => { const td = el('td'); td.style.fontSize = '11px'; td.style.color = 'var(--muted)'; td.textContent = platforms; return td; },
-        () => {
-          const td = el('td');
-          const btn = el('button', 'btn small', '详情');
-          btn.addEventListener('click', e => { e.stopPropagation(); toggleDetail(idx); });
-          td.append(btn); return td;
-        },
-      ];
-      cells.forEach(fn => tr.append(fn()));
-      return tr;
-    }
-
-    function renderDetail(run) {
-      const platRows = Object.entries(run.platforms || {}).map(([name, p]) => {
-        const atts = p.attempts || (p.attempt ? [p.attempt] : [{}]);
-        const last = atts[atts.length - 1] || {};
-        const counts = { exec: last.tests_executed||0, pass: last.tests_passed||0, fail: last.tests_failed||0 };
-        const hasLog = !!(last.log_file || last.log);
-        const logBtn = hasLog
-          ? `<button class="btn small" data-p="${esc(name)}" data-a="${last.number||1}">日志</button>` : '';
-        return `<tr>
-          <td>${esc(name)}</td>
-          <td style="color:var(--muted);font-size:11px">${esc(p.kind||'')}</td>
-          <td>${sPill(p.status).outerHTML}</td>
-          <td style="color:var(--muted)">第 ${atts.length} 次</td>
-          <td>${counts.exec} 执行 / <span style="color:var(--ok)">${counts.pass} 通过</span> / <span style="color:var(--err)">${counts.fail} 失败</span></td>
-          <td class="mono" style="max-width:220px;overflow-wrap:anywhere;color:var(--muted)">${esc((last.error||'').slice(0,100))}</td>
-          <td>${logBtn}</td>
-        </tr>`;
-      }).join('');
-
-      const drawer = $(prefix + '-drawer');
-      drawer.innerHTML = `
-        <dl class="meta-grid">
-          <div><dt>项目</dt><dd>${esc(run.label||run.project_id||'—')}</dd></div>
-          <div><dt>运行编号</dt><dd>${run.run_id ? '#'+run.run_id : '—'}</dd></div>
-          <div><dt>状态</dt><dd>${sPill(run.status).outerHTML}</dd></div>
-          <div><dt>当前阶段</dt><dd>${esc(PHASE_LABEL[run.phase||inferPhase(run)]||run.phase||'—')}</dd></div>
-          <div><dt>目标 vLLM</dt><dd class="mono">${esc(run.target_vllm_ref||run.target_vllm_commit||'—')}</dd></div>
-          <div><dt>插件基线</dt><dd class="mono">${esc(run.plugin_base_sha||'—')}</dd></div>
-          <div><dt>开始时间</dt><dd>${run.started_at ? new Date(run.started_at).toLocaleString('zh-CN') : '—'}</dd></div>
-          <div><dt>结束时间</dt><dd>${run.finished_at ? new Date(run.finished_at).toLocaleString('zh-CN') : '—'}</dd></div>
-        </dl>
-        <div class="table-wrap"><table class="plat-table">
-          <thead><tr><th>平台</th><th>类型</th><th>状态</th><th>尝试</th><th>验收证据</th><th>错误</th><th></th></tr></thead>
-          <tbody>${platRows||'<tr><td colspan="7" style="text-align:center;color:var(--muted)">无平台数据</td></tr>'}</tbody>
-        </table></div>
-        <div id="${prefix}-log"></div>`;
-
-      drawer.querySelectorAll('button[data-p]').forEach(btn => {
-        btn.addEventListener('click', () => loadLog(run, btn.dataset.p, btn.dataset.a));
-      });
-    }
-
-    async function loadLog(run, platform, attempt) {
-      const box = $(prefix + '-log'); if (!box) return;
-      box.innerHTML = '<div class="log-box">正在加载日志…</div>';
-      const extra = run.project_id ? '&project='+encodeURIComponent(run.project_id)
-                   : projectId     ? '&project='+encodeURIComponent(projectId) : '';
-      try {
-        const data = await req('/api/logs?platform='+encodeURIComponent(platform)
-          +'&attempt='+encodeURIComponent(attempt)+'&tail=150'+extra);
-        const text = (data.lines || data.log || '（无日志内容）');
-        box.innerHTML = `<div class="log-box">${esc(typeof text==='string'?text:text.join('\n'))}</div>`;
-      } catch (e) {
-        box.innerHTML = `<div class="log-box" style="color:#f85149">${esc(e.message)}</div>`;
-      }
-    }
-
-    function toggleDetail(idx) {
-      const drawer = $(prefix + '-drawer');
-      if (selected === idx) { selected = null; drawer.hidden = true; }
-      else { selected = idx; renderDetail(runs[idx]); drawer.hidden = false; }
-      renderTable();
-    }
-
-    function renderTable() {
-      const tbody = $(prefix + '-tbody');
-      if (!runs.length) {
-        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--muted)">暂无运行数据</td></tr>`;
-        return;
-      }
-      tbody.replaceChildren(...runs.map((r, i) => renderRow(r, i)));
-    }
-
-    async function fetch_() {
-      try {
-        const data = await req(projectUrl('/api/workflow-runs'));
-        const all = data.runs || [];
-        runs = all.filter(filterFn);
-        let running=0, passed=0, failed=0, integ=0;
-        for (const r of runs) {
-          const s = r.status;
-          if (['running','preparing','pausing','pending','queued'].includes(s)) running++;
-          else if (['passed','completed'].includes(s)) passed++;
-          else if (['failed','blocked','cancelled','error'].includes(s)) failed++;
-          if (s === 'ready_for_integration') integ++;
-        }
-        $(prefix+'-projects').textContent = runs.length;
-        $(prefix+'-running').textContent  = running;
-        $(prefix+'-passed').textContent   = passed;
-        $(prefix+'-failed').textContent   = failed;
-        $(prefix+'-integ').textContent    = integ;
-        $(prefix+'-ts').textContent = '已更新 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
-        notice(prefix+'-notice', '');
-        renderTable();
-        if (selected != null && runs[selected]) renderDetail(runs[selected]);
-      } catch (e) {
-        notice(prefix+'-notice', '数据获取失败：' + e.message, true);
-      }
-    }
-
-    return { fetch: fetch_ };
+  /* ── Classify run into a workflow type label ───────────────────────────── */
+  function wfType(run) {
+    const id = ((run.project_id || '') + ' ' + (run.label || '')).toLowerCase();
+    if (/sglang/.test(id)) return 'SGLang-Plugin-FL 升级';
+    if (/vllm/.test(id))   return 'vLLM-Plugin-FL 升级';
+    return '其他 Workflow';
   }
 
-  // vLLM board: runs whose project_id/label does NOT contain "sglang"
-  const vllmBoard   = makeBoard('vllm',   r => !/sglang/i.test((r.project_id||'')+(r.label||'')));
-  // SGLang board: runs whose project_id/label contains "sglang"
-  const sglangBoard = makeBoard('sglang', r =>  /sglang/i.test((r.project_id||'')+(r.label||'')));
+  /* ── Workflow panel ────────────────────────────────────────────────────── */
+  let wfRuns = [];
+  let wfSelected = null;
+
+  function renderWfRow(run, idx) {
+    const tr = document.createElement('tr');
+    if (wfSelected === idx) tr.className = 'selected';
+    tr.addEventListener('click', () => toggleWfDetail(idx));
+
+    const chips = stepChips(run);
+    const chipsEl = el('div', 'chips');
+    chips.forEach(c => chipsEl.append(el('span', 'chip ' + c.cls, c.label)));
+
+    const platforms = Object.keys(run.platforms || {})
+      .filter(n => !(run.platforms[n].kind || '').startsWith('cuda'))
+      .join(', ') || '—';
+
+    const cells = [
+      () => { const td = el('td'); td.style.fontWeight = '650'; td.textContent = run.label || run.project_id || '—'; return td; },
+      () => { const td = el('td'); td.append(sPill(run.status)); return td; },
+      () => { const td = el('td'); td.textContent = PHASE_LABEL[run.phase || inferPhase(run)] || run.phase || '—'; return td; },
+      () => { const td = el('td', 'mono'); td.textContent = run.target_vllm_ref || (run.target_vllm_commit||'').slice(0,10) || (run.configured===false?'未配置':'—'); return td; },
+      () => { const td = el('td', 'mono'); td.textContent = (run.plugin_base_sha||'').slice(0,10) || '—'; return td; },
+      () => { const td = el('td'); td.textContent = run.run_id ? '#' + run.run_id : '—'; return td; },
+      () => { const td = el('td'); td.append(chipsEl); return td; },
+      () => { const td = el('td'); td.style.fontSize = '11px'; td.style.color = 'var(--muted)'; td.textContent = platforms; return td; },
+      () => {
+        const td = el('td');
+        const btn = el('button', 'btn small', '详情');
+        btn.addEventListener('click', e => { e.stopPropagation(); toggleWfDetail(idx); });
+        td.append(btn); return td;
+      },
+    ];
+    cells.forEach(fn => tr.append(fn()));
+    return tr;
+  }
+
+  function renderWfDetail(run) {
+    const platRows = Object.entries(run.platforms || {}).map(([name, p]) => {
+      const atts = p.attempts || (p.attempt ? [p.attempt] : [{}]);
+      const last = atts[atts.length - 1] || {};
+      const counts = { exec: last.tests_executed||0, pass: last.tests_passed||0, fail: last.tests_failed||0 };
+      const hasLog = !!(last.log_file || last.log);
+      const logBtn = hasLog ? `<button class="btn small" data-p="${esc(name)}" data-a="${last.number||1}">日志</button>` : '';
+      return `<tr>
+        <td>${esc(name)}</td>
+        <td style="color:var(--muted);font-size:11px">${esc(p.kind||'')}</td>
+        <td>${sPill(p.status).outerHTML}</td>
+        <td style="color:var(--muted)">第 ${atts.length} 次</td>
+        <td>${counts.exec} 执行 / <span style="color:var(--ok)">${counts.pass} 通过</span> / <span style="color:var(--err)">${counts.fail} 失败</span></td>
+        <td class="mono" style="max-width:220px;overflow-wrap:anywhere;color:var(--muted)">${esc((last.error||'').slice(0,100))}</td>
+        <td>${logBtn}</td>
+      </tr>`;
+    }).join('');
+
+    $('wf-drawer').innerHTML = `
+      <dl class="meta-grid">
+        <div><dt>项目</dt><dd>${esc(run.label||run.project_id||'—')}</dd></div>
+        <div><dt>运行编号</dt><dd>${run.run_id ? '#'+run.run_id : '—'}</dd></div>
+        <div><dt>状态</dt><dd>${sPill(run.status).outerHTML}</dd></div>
+        <div><dt>当前阶段</dt><dd>${esc(PHASE_LABEL[run.phase||inferPhase(run)]||run.phase||'—')}</dd></div>
+        <div><dt>目标 vLLM</dt><dd class="mono">${esc(run.target_vllm_ref||run.target_vllm_commit||'—')}</dd></div>
+        <div><dt>插件基线</dt><dd class="mono">${esc(run.plugin_base_sha||'—')}</dd></div>
+        <div><dt>开始时间</dt><dd>${run.started_at ? new Date(run.started_at).toLocaleString('zh-CN') : '—'}</dd></div>
+        <div><dt>结束时间</dt><dd>${run.finished_at ? new Date(run.finished_at).toLocaleString('zh-CN') : '—'}</dd></div>
+      </dl>
+      <div class="table-wrap"><table class="plat-table">
+        <thead><tr><th>平台</th><th>类型</th><th>状态</th><th>尝试</th><th>验收证据</th><th>错误</th><th></th></tr></thead>
+        <tbody>${platRows||'<tr><td colspan="7" style="text-align:center;color:var(--muted)">无平台数据</td></tr>'}</tbody>
+      </table></div>
+      <div id="wf-log"></div>`;
+
+    $('wf-drawer').querySelectorAll('button[data-p]').forEach(btn => {
+      btn.addEventListener('click', () => loadWfLog(run, btn.dataset.p, btn.dataset.a));
+    });
+  }
+
+  async function loadWfLog(run, platform, attempt) {
+    const box = $('wf-log'); if (!box) return;
+    box.innerHTML = '<div class="log-box">正在加载日志…</div>';
+    const extra = run.project_id ? '&project='+encodeURIComponent(run.project_id)
+                 : projectId     ? '&project='+encodeURIComponent(projectId) : '';
+    try {
+      const data = await req('/api/logs?platform='+encodeURIComponent(platform)
+        +'&attempt='+encodeURIComponent(attempt)+'&tail=150'+extra);
+      const text = data.lines || data.log || '（无日志内容）';
+      box.innerHTML = `<div class="log-box">${esc(typeof text==='string'?text:text.join('\n'))}</div>`;
+    } catch (e) {
+      box.innerHTML = `<div class="log-box" style="color:#f85149">${esc(e.message)}</div>`;
+    }
+  }
+
+  function toggleWfDetail(idx) {
+    if (wfSelected === idx) { wfSelected = null; $('wf-drawer').hidden = true; }
+    else { wfSelected = idx; renderWfDetail(wfRuns[idx]); $('wf-drawer').hidden = false; }
+    renderWfTable();
+  }
+
+  function renderWfTable() {
+    const tbody = $('wf-tbody');
+    if (!wfRuns.length) {
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--muted)">暂无 Workflow 运行数据</td></tr>';
+      return;
+    }
+
+    // Group by workflow type
+    const groups = {};
+    const ORDER = ['vLLM-Plugin-FL 升级', 'SGLang-Plugin-FL 升级', '其他 Workflow'];
+    wfRuns.forEach((r, i) => {
+      const t = wfType(r);
+      if (!groups[t]) groups[t] = [];
+      groups[t].push({ run: r, idx: i });
+    });
+
+    const rows = [];
+    for (const label of ORDER) {
+      if (!groups[label]) continue;
+      const hdr = document.createElement('tr');
+      hdr.className = 'group-row';
+      const td = document.createElement('td');
+      td.colSpan = 9;
+      td.textContent = label + '  (' + groups[label].length + ')';
+      hdr.append(td);
+      rows.push(hdr);
+      groups[label].forEach(({ run, idx }) => rows.push(renderWfRow(run, idx)));
+    }
+    tbody.replaceChildren(...rows);
+  }
+
+  async function fetchWorkflow() {
+    try {
+      const data = await req(projectUrl('/api/workflow-runs'));
+      wfRuns = data.runs || [];
+      let running=0, passed=0, failed=0, integ=0;
+      for (const r of wfRuns) {
+        const s = r.status;
+        if (['running','preparing','pausing','pending','queued'].includes(s)) running++;
+        else if (['passed','completed'].includes(s)) passed++;
+        else if (['failed','blocked','cancelled','error'].includes(s)) failed++;
+        if (s === 'ready_for_integration') integ++;
+      }
+      $('wf-projects').textContent = wfRuns.length;
+      $('wf-running').textContent  = running;
+      $('wf-passed').textContent   = passed;
+      $('wf-failed').textContent   = failed;
+      $('wf-integ').textContent    = integ;
+      $('wf-ts').textContent = '已更新 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
+      notice('wf-notice', '');
+      renderWfTable();
+      if (wfSelected != null && wfRuns[wfSelected]) renderWfDetail(wfRuns[wfSelected]);
+    } catch (e) {
+      notice('wf-notice', 'Workflow 数据获取失败：' + e.message, true);
+    }
+  }
 
   /* ── Tasks panel ───────────────────────────────────────────────────────── */
   let allSessions  = [];
   let selectedTask = null;
 
   function taskPill(s) {
-    const labels = {
-      prepared:'已准备', running:'运行中', starting:'启动中',
+    const labels = { prepared:'已准备', running:'运行中', starting:'启动中',
       waiting_input:'等待输入', waiting_approval:'等待授权',
-      completed:'已完成', failed:'失败', interrupted:'已中断', disconnected:'断线',
-    };
+      completed:'已完成', failed:'失败', interrupted:'已中断', disconnected:'断线' };
     const p = el('span', 'pill ' + (S_PILL[s]||'idle'));
-    p.textContent = labels[s] || s || '未知';
-    return p;
+    p.textContent = labels[s] || s || '未知'; return p;
   }
 
   function renderTaskCard(session) {
@@ -590,11 +544,7 @@
     sub.textContent = [session.branch, session.ssh_alias,
       PROVIDER_NAME[session.provider]||session.provider].filter(Boolean).join(' · ');
     card.append(top, sub);
-    card.addEventListener('click', () => {
-      selectedTask = session.id;
-      renderTaskList();
-      renderTaskDetail(session);
-    });
+    card.addEventListener('click', () => { selectedTask = session.id; renderTaskList(); renderTaskDetail(session); });
     return card;
   }
 
@@ -608,7 +558,7 @@
       if (sf && s.status !== sf) return false;
       if (af && s.provider !== af) return false;
       if (q) {
-        const hay = [(s.name||''), (s.branch||''), (s.ssh_alias||''), (s.backend||'')].join(' ').toLowerCase();
+        const hay = [(s.name||''),(s.branch||''),(s.ssh_alias||''),(s.backend||'')].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -623,16 +573,13 @@
   }
 
   function renderTaskDetail(session) {
-    const d = $('session-detail');
-    d.hidden = false;
+    const d = $('session-detail'); d.hidden = false;
     const provider = PROVIDER_NAME[session.provider] || session.provider || '—';
     const plan = Array.isArray(session.plan) ? session.plan : [];
     const planHtml = plan.length
       ? '<ol style="margin:10px 0 0;padding-left:20px;font-size:12px">'
-        + plan.map(s => `<li>${esc(s.step||String(s))}</li>`).join('')+'</ol>'
-      : '';
+        + plan.map(s => `<li>${esc(s.step||String(s))}</li>`).join('')+'</ol>' : '';
     const prog = session.progress_summary || '';
-
     d.innerHTML = `
       <dl class="meta-grid">
         <div><dt>状态</dt><dd>${taskPill(session.status).outerHTML}</dd></div>
@@ -655,9 +602,7 @@
       allSessions = data.sessions || [];
       renderTaskList();
       notice('tasks-notice', '');
-    } catch (e) {
-      notice('tasks-notice', '任务数据获取失败：' + e.message, true);
-    }
+    } catch (e) { notice('tasks-notice', '任务数据获取失败：' + e.message, true); }
   }
 
   $('task-search').addEventListener('input',  renderTaskList);
@@ -685,18 +630,15 @@
           .filter(Boolean).forEach(t => { const s = el('span'); s.textContent = t; row.append(s); });
         const avail = el('span', 'pill ' + (d.available===false?'failed':d.available===true?'passed':'idle'));
         avail.textContent = d.available===false?'不可用':d.available===true?'可用':'未知';
-        card.append(name, row, avail);
-        return card;
+        card.append(name, row, avail); return card;
       }));
       notice('devices-notice', '');
-    } catch (e) {
-      notice('devices-notice', '设备数据获取失败：' + e.message, true);
-    }
+    } catch (e) { notice('devices-notice', '设备数据获取失败：' + e.message, true); }
   }
 
   $('refresh-devices').addEventListener('click', fetchDevices);
 
-  /* ── Capabilities & bootstrap ──────────────────────────────────────────── */
+  /* ── Bootstrap ─────────────────────────────────────────────────────────── */
   async function initialize() {
     try {
       const cap = await req('/api/capabilities');
@@ -715,29 +657,18 @@
           location.assign(url.href);
         });
       }
-      $('overview-link').hidden = !cap.multi_project;
-      // Keep monitor-link in sync with current project
-      $('monitor-link').href = projectUrl('/');
+      // overview-link carries project context
+      $('overview-link').href = projectUrl('/');
       const label = cap.project_label || cap.label;
-      if (label) {
-        $('project-brand').textContent = label;
-        document.title = 'FL 插件适配工作台 · ' + label;
-      }
+      if (label) { $('project-brand').textContent = label; document.title = 'FL 插件适配工作台 · ' + label; }
     } catch (_) {}
 
-    await Promise.all([vllmBoard.fetch(), sglangBoard.fetch(), fetchTasks(), fetchDevices()]);
+    await Promise.all([fetchWorkflow(), fetchTasks(), fetchDevices()]);
     $('refresh-ts').textContent = '已就绪 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
   }
 
   initialize();
-
-  // Refresh all panels every 3 s
-  setInterval(() => {
-    vllmBoard.fetch();
-    sglangBoard.fetch();
-    fetchTasks();
-    fetchDevices();
-  }, 3000);
+  setInterval(() => { fetchWorkflow(); fetchTasks(); fetchDevices(); }, 3000);
 })();
 </script>
 </body>

@@ -41,11 +41,18 @@
     @media(min-width:1250px){.workspace{grid-template-columns:330px minmax(0,1fr)}.detail-head{flex-direction:row}.detail-head>div:first-child{flex:1;min-width:0}.detail-actions{width:auto;flex-shrink:1}.task-context{grid-template-columns:1fr 1.5fr 1fr}.task-context>div:last-child{grid-column:auto}}
     @media(max-width:850px){.workspace{grid-template-columns:1fr;gap:12px}.session-list{grid-column:1;grid-row:3;max-height:340px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}#session-detail,#deleted-task-detail,#no-selection{grid-column:1;grid-row:4}.task-filter{flex:1;min-width:120px}.task-search{flex-basis:50%}.task-views{width:100%}.task-views button{flex:1}.section-title .task-list-options{font-size:10px}.workspace>.footnote{grid-row:5}.detail-actions .button{flex:0 1 auto}.create-panel{width:100%}#delete-session{margin-left:auto}}
     @media(max-width:480px){.session-list{grid-template-columns:1fr;max-height:300px}.task-search{flex-basis:100%}.task-views button{padding:8px}.hero .health{margin-top:12px}.section-title{gap:8px}.section-title .task-list-options{width:100%;margin-left:0}}
+  
+    /* ── Unified site nav ───────────────────────────────────────────────── */
+    .sitenav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-bottom:20px;}
+    .sitenav a{color:var(--muted,#64748b);font-size:13px;padding:6px 11px;border-radius:7px;display:inline-flex;align-items:center;white-space:nowrap;min-height:34px;text-decoration:none;}
+    .sitenav a:hover{color:var(--ink,#18243a);background:var(--a-soft,#e8eeff);text-decoration:none;}
+    .sitenav a.current{color:var(--accent,#315bdb);background:var(--a-soft,#e8eeff);font-weight:650;}
   </style>
 </head>
 <body>
 <div class="shell">
   <header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span><span><span id="project-brand">vLLM-Plugin-FL</span> <span class="brand-extra" style="font-weight:400;color:var(--muted)">/ 升级任务</span></span></div><nav class="toplinks" aria-label="页面导航"><a id="overview-link" href="/" hidden>总览</a><label id="project-picker" hidden>仓库 <select id="project-select" aria-label="选择仓库"></select></label><a id="monitor-link" href="/">分支进展</a><a class="current" href="#session-list" aria-current="page">任务</a><a class="secondary" href="/sessions">工作台</a><a id="devices-link" href="/devices" hidden>设备资源</a><a id="access-shares-link" href="/access-shares" hidden>访问分享</a><span id="shared-access-mode" class="pill passed" hidden>分享管理权限</span><button id="share-logout" class="button small" type="button" hidden>退出管理</button><a class="secondary" href="/workflow">演示流程</a><a class="secondary" href="/runs">运行看板</a></nav></header>
+  <nav class="sitenav" aria-label="全站导航"><a href="/">分支进展</a><a href="/sessions">工作台</a><a href="/tasks" class="current" aria-current="page">任务</a><a href="/devices">设备</a><a href="/runs">运行看板</a></nav>
   <main>
     <section class="hero"><div><div class="eyebrow">Backend upgrade sessions</div><h1>任务工作台</h1><p>查看任务进展、处理待办，或选择设备和 Agent 开始新任务。</p></div></section>
     <div id="global-notice" class="notice" role="status" aria-live="polite"></div>
