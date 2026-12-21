@@ -19,7 +19,7 @@
     a { color: var(--blue); text-decoration: none; }
     a:hover { text-decoration: underline; }
     .shell { max-width: 1480px; margin: auto; padding: 0 28px 52px; }
-    .topbar { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding: 12px 0; }
+    .topbar { min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; padding:10px 0; border-bottom:1px solid var(--border,var(--line,#e0e7ef));}
     .brand { display: flex; align-items: center; gap: 11px; font-size: 15px; font-weight: 700; letter-spacing: -.02em; }
     .mark { display: grid; place-items: center; width: 34px; height: 34px; color: white; border-radius: 10px; background: linear-gradient(145deg, #204cbd, #6c8ef3); box-shadow: 0 5px 13px #305bd339; }
     .toplinks { display: flex; align-items: center; gap: 17px; color: var(--muted); font-size: 13px; }
@@ -192,7 +192,7 @@
 .backend-row{padding:17px}.backend-row .backend-toggle{padding:0}.backend-expand{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:21px;padding:0}.backend-expand[aria-expanded="true"]{transform:rotate(90deg)}
 
     /* A compact toolbar leaves more room for tasks and adaptation results. */
-    .shell{max-width:1480px;padding:0 28px 40px}.topbar{min-height:72px;border-bottom:1px solid var(--line);margin-bottom:22px;padding:12px 0}
+    .shell{max-width:1480px;padding:0 28px 40px}.topbar{min-height:72px;border-bottom:1px solid var(--line);margin-bottom:22px;padding:10px 0border-bottom:1px solid var(--border,var(--line,#e0e7ef));}
     .brand{font-size:15px}.toplinks{gap:8px;flex-wrap:wrap;justify-content:flex-end}.toplinks>a{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 12px;border-radius:8px;white-space:nowrap}
     .toplinks>a:hover{background:var(--soft);text-decoration:none}.toplinks .demo{color:white;background:#315bdb;border-color:#315bdb;font-weight:650}.toplinks .demo:hover{color:white;background:#234bc4}
     #project-picker{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}#project-select{min-width:0;max-width:225px;min-height:40px;padding:7px 9px;font-size:13px}
