@@ -1,4 +1,4 @@
-// Run: node --test tests/test_session_event_ui.cjs
+﻿// Run: node --test tests/test_session_event_ui.cjs
 // Exercise the actual renderer with anonymized app-server event shapes.
 // No browser, network, server, vendor code or runtime evidence is loaded.
 const assert = require('node:assert/strict');
@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const test = require('node:test');
 
 const repository = path.resolve(__dirname, '..');
-const html = fs.readFileSync(path.join(repository, 'web/templates/sessions.html'), 'utf8');
+const html = fs.readFileSync(path.join(repository, 'web/templates/tasks.html'), 'utf8');
 const source = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)][0][1];
 const sourceBetween = (start, end) => {
   const first = source.indexOf(start), last = source.indexOf(end, first);
@@ -47,7 +47,7 @@ function renderer() {
     sourceBetween('  function el(', '  function notice('),
     sourceBetween('  function taskPolicy(', '  function prioritizedSessions('),
     sourceBetween('  function eventOrigin(', '  async function respond(')
-  ].join('\n'), context, {filename: 'sessions.html event renderer'});
+  ].join('\n'), context, {filename: 'tasks.html event renderer'});
   return {context, box: nodes.get('events'), count: nodes.get('event-count'), nodes};
 }
 
@@ -117,7 +117,7 @@ test('history corruption and ended pagination are visible without offering task 
 });
 
 test('both inline page scripts compile without executing their startup code', () => {
-  for (const name of ['web/templates/index.html', 'web/templates/sessions.html']) {
+  for (const name of ['web/templates/index.html', 'web/templates/tasks.html']) {
     const text = fs.readFileSync(path.join(repository, name), 'utf8');
     for (const match of text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)) new vm.Script(match[1], {filename: name});
   }

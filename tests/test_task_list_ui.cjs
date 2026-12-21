@@ -1,12 +1,12 @@
-const assert=require('node:assert/strict');
+﻿const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const test=require('node:test');
 const root=path.resolve(__dirname,'..');
-const html=fs.readFileSync(path.join(root,'web/templates/sessions.html'),'utf8');
+const html=fs.readFileSync(path.join(root,'web/templates/tasks.html'),'utf8');
 function script(name){return [...fs.readFileSync(path.join(root,name),'utf8').matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(match=>match[1]).join('\n');}
-const source=script('web/templates/sessions.html');
+const source=script('web/templates/tasks.html');
 function between(text,start,end){const a=text.indexOf(start),b=text.indexOf(end,a);assert(a>=0&&b>a,`source exists: ${start}`);return text.slice(a,b);}
 class Element {
   constructor(tag){this.tag=tag;this.children=[];this.parent=null;this.listeners={};this.hidden=false;this.checked=false;this._text='';this.value='';}

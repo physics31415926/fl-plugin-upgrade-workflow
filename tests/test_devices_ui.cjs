@@ -1,4 +1,4 @@
-const assert=require('node:assert/strict');
+﻿const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
@@ -66,7 +66,7 @@ test('expired grant disables manual collection and clears private resource data'
 test('ordinary read-only capability never starts a resource scan',async()=>{const ui=harness(()=>({devices:false,read_only:true}));await ui.api.selectProject('vllm');assert.equal(ui.calls.length,1);assert.equal(ui.api.state.allowed,false);assert.equal(ui.node('refresh-devices').disabled,true);});
 
 function profileHarness({requested='wanted',profiles=[{id:'wanted',role:'compute'}],readOnly=false}={}){
- const content=file('sessions.html'),start=content.indexOf('  function applyRequestedProfile(){'),end=content.indexOf("  $('profile').addEventListener",start);assert.ok(start>=0&&end>start);
+ const content=file('tasks.html'),start=content.indexOf('  function applyRequestedProfile(){'),end=content.indexOf("  $('profile').addEventListener",start);assert.ok(start>=0&&end>start);
  const nodes=new Map(),notices=[];let applied=0;const context={state:{profiles,readOnly},requestedProfile:requested,profileLinkHandled:false,$:id=>{if(!nodes.has(id))nodes.set(id,{value:'',open:false});return nodes.get(id);},isCompute:profile=>(profile.role||'compute')==='compute',notice:(_id,message)=>notices.push(message),applyProfileSelection:()=>applied++};vm.createContext(context);vm.runInContext(content.slice(content.indexOf('  function pickerProfiles('),content.indexOf('  function profileBackendLabel('))+content.slice(start,end),context);return{context,nodes,notices,applied:()=>applied};
 }
 test('device deep link selects a known compute profile once without changing branch',()=>{const ui=profileHarness();ui.context.$('branch').value='chosen';ui.context.applyRequestedProfile();assert.equal(ui.nodes.get('profile').value,'wanted');assert.equal(ui.nodes.get('new-task').open,true);assert.equal(ui.nodes.get('branch').value,'chosen');ui.nodes.get('profile').value='manual';ui.context.applyRequestedProfile();assert.equal(ui.nodes.get('profile').value,'manual');assert.equal(ui.applied(),1);});

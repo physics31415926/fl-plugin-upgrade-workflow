@@ -1,4 +1,4 @@
-const assert = require('node:assert/strict');
+﻿const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 function source(name) { return [...fs.readFileSync(path.join(root,name),'utf8').matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(match=>match[1]).join('\n'); }
 function between(text,start,end) { const first=text.indexOf(start),last=text.indexOf(end,first);assert(first>=0&&last>first);return text.slice(first,last); }
 
-test('all dashboard scripts parse', () => { for(const name of ['web/templates/index.html','web/templates/sessions.html','web/templates/overview.html','web/templates/workflow.html']) new vm.Script(source(name),{filename:name}); });
+test('all dashboard scripts parse', () => { for(const name of ['web/templates/index.html','web/templates/tasks.html','web/templates/overview.html','web/templates/workflow.html']) new vm.Script(source(name),{filename:name}); });
 test('detail APIs and evidence retain SGLang identity with existing query fields', () => {
   const text=source('web/templates/index.html');const context={URL,URLSearchParams,window:{location:{href:'http://127.0.0.1:8766/monitor?project=sglang',search:'?project=sglang'}}};vm.createContext(context);
   vm.runInContext(between(text,'  let projectId =','  const labels =')+'\nglobalThis.route=appUrl;',context);
@@ -16,7 +16,7 @@ test('detail APIs and evidence retain SGLang identity with existing query fields
   const task=new URL(context.route('sessions?session=example&branch=dev%2F0.5.18'));assert.equal(task.searchParams.get('session'),'example');assert.equal(task.searchParams.get('project'),'sglang');
 });
 test('session follow-ups and navigation retain project without overwriting branch', () => {
-  const text=source('web/templates/sessions.html');const context={URL,URLSearchParams,location:{href:'http://127.0.0.1:8766/sessions?project=sglang',search:'?project=sglang'}};vm.createContext(context);
+  const text=source('web/templates/tasks.html');const context={URL,URLSearchParams,location:{href:'http://127.0.0.1:8766/sessions?project=sglang',search:'?project=sglang'}};vm.createContext(context);
   vm.runInContext(between(text,"  let projectId =",'  const labels =')+'\nglobalThis.route=projectUrl;globalThis.monitor=monitorUrl;',context);
   assert.equal(new URL(context.route('/api/codex-sessions/id/message')).searchParams.get('project'),'sglang');
   const target=new URL(context.monitor('dev/0.5.18','session-example'));assert.equal(target.pathname,'/monitor');assert.equal(target.searchParams.get('branch'),'dev/0.5.18');assert.equal(target.searchParams.get('session'),'session-example');assert.equal(target.searchParams.get('project'),'sglang');

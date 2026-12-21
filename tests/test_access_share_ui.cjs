@@ -1,4 +1,4 @@
-const assert=require('node:assert/strict');
+﻿const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
@@ -98,13 +98,13 @@ test('network failure gives a retry path without keeping token in history or tex
 });
 
 test('workbench exposes link management only to the local capability and supports explicit logout',()=>{
-  const source=script('sessions.html');assert.match(source,/\$\('access-shares-link'\)\.hidden=capabilities\.access_shares!==true/);assert.match(source,/\$\('shared-access-mode'\)\.hidden=capabilities\.shared_access!==true/);assert.match(source,/\$\('share-logout'\)\.addEventListener\('click',logoutShare\)/);
+  const source=script('tasks.html');assert.match(source,/\$\('access-shares-link'\)\.hidden=capabilities\.access_shares!==true/);assert.match(source,/\$\('shared-access-mode'\)\.hidden=capabilities\.shared_access!==true/);assert.match(source,/\$\('share-logout'\)\.addEventListener\('click',logoutShare\)/);
   const overview=script('overview.html');assert.match(overview,/\$\('access-shares-link'\)\.hidden=capabilities\.access_shares!==true/);
 });
 
 
 test('share logout uses a global same-origin endpoint regardless of selected project',async()=>{
-  const source=script('sessions.html'),start=source.indexOf('  async function logoutShare('),end=source.indexOf('  initialize();',start);assert(start>=0&&end>start);
+  const source=script('tasks.html'),start=source.indexOf('  async function logoutShare('),end=source.indexOf('  initialize();',start);assert(start>=0&&end>start);
   for(const projectId of ['vllm','sglang']){
     const button=new Node('button'),calls=[],redirects=[],context={projectId,$:()=>button,post:()=>{throw Error('project request must not be used');},projectUrl:()=>{throw Error('project URL must not be used');},notice:()=>{},location:{href:publicUrl+'/sessions?project='+projectId,replace:url=>redirects.push(url)},fetch:async(url,options)=>{calls.push({url,options});return{ok:true};}};
     vm.createContext(context);vm.runInContext(source.slice(start,end),context);await button.listeners.click();
@@ -113,6 +113,6 @@ test('share logout uses a global same-origin endpoint regardless of selected pro
 });
 
 test('failed logout keeps the page open and enables retry',async()=>{
-  const source=script('sessions.html'),start=source.indexOf('  async function logoutShare('),end=source.indexOf('  initialize();',start);
+  const source=script('tasks.html'),start=source.indexOf('  async function logoutShare('),end=source.indexOf('  initialize();',start);
   const button=new Node('button'),notices=[],context={$:()=>button,location:{replace:()=>{throw Error('must not navigate on failure');}},notice:(_id,message,error)=>notices.push({message,error}),fetch:async()=>({ok:false})};vm.createContext(context);vm.runInContext(source.slice(start,end),context);await button.listeners.click();assert.equal(button.disabled,false);assert.equal(notices.length,1);assert.match(notices[0].message,/退出管理未完成/);assert.equal(notices[0].error,true);
 });

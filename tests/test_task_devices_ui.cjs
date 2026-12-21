@@ -1,5 +1,5 @@
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),test=require('node:test');
-const html=fs.readFileSync(path.join(__dirname,'..','web/templates/sessions.html'),'utf8'),source=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)][0][1];
+﻿const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),test=require('node:test');
+const html=fs.readFileSync(path.join(__dirname,'..','web/templates/tasks.html'),'utf8'),source=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)][0][1];
 function between(start,end){const a=source.indexOf(start),b=source.indexOf(end,a);assert(a>=0&&b>a,`source exists: ${start}`);return source.slice(a,b);}
 class Element{
   constructor(tag='div'){this.tag=tag;this.children=[];this._text='';this._value='';this.checked=false;this.disabled=false;this.hidden=false;this.listeners={};this.rebuilds=0;}
