@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -19,7 +19,7 @@
     const token=new URLSearchParams(fragment.slice(1)).get('token');
     const fail=()=>{document.getElementById('title').textContent='分享链接不可用';document.getElementById('message').textContent='链接可能已到期、被撤销或不完整。请联系分享者重新创建链接。';};
     if(!/^[A-Za-z0-9_-]{43}$/.test(token||'')){fail();return;}
-    try{const response=await fetch(new URL('./api/share-login',location.href),{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(!response.ok){fail();return;}location.replace(new URL('./sessions',location.href).href);}
+    try{const response=await fetch(new URL('./api/share-login',location.href),{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(!response.ok){fail();return;}location.replace(new URL('./tasks',location.href).href);}
     catch(_){document.getElementById('title').textContent='暂时无法连接';document.getElementById('message').textContent='请确认能够访问局域网服务，然后重新打开分享者提供的完整链接。';}
   })();
   </script>

@@ -1017,7 +1017,7 @@ Grep</textarea><small class="hint">SSH 命令可显式配置 Bash(ssh *)。未�
         const data = await request('/api/projects');
         for (const item of data.projects || []) { const option = el('option','',item.label); option.value = item.id; $('project-select').append(option); }
         $('project-select').value = capabilities.project_id; $('project-picker').hidden = false;
-        $('project-select').addEventListener('change', () => { const url=new URL('/sessions',location.href);url.searchParams.set('project',$('project-select').value);location.assign(url.href); });
+        $('project-select').addEventListener('change', () => { const url=new URL('/tasks',location.href);url.searchParams.set('project',$('project-select').value);location.assign(url.href); });
       }
     } catch (error) { notice('global-notice',error.message,true); }
     configureTaskMode();if(!state.readOnly)loadBranchOptions();await refresh();if(!state.readOnly)$('new-task').open=!!requestedProfile||location.hash==='#new-task'||!(state.sessions.length||state.deletedSessions.length);

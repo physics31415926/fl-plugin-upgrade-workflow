@@ -16,7 +16,7 @@ test('detail APIs and evidence retain SGLang identity with existing query fields
   const task=new URL(context.route('sessions?session=example&branch=dev%2F0.5.18'));assert.equal(task.searchParams.get('session'),'example');assert.equal(task.searchParams.get('project'),'sglang');
 });
 test('session follow-ups and navigation retain project without overwriting branch', () => {
-  const text=source('web/templates/tasks.html');const context={URL,URLSearchParams,location:{href:'http://127.0.0.1:8766/sessions?project=sglang',search:'?project=sglang'}};vm.createContext(context);
+  const text=source('web/templates/tasks.html');const context={URL,URLSearchParams,location:{href:'http://127.0.0.1:8766/tasks?project=sglang',search:'?project=sglang'}};vm.createContext(context);
   vm.runInContext(between(text,"  let projectId =",'  const labels =')+'\nglobalThis.route=projectUrl;globalThis.monitor=monitorUrl;',context);
   assert.equal(new URL(context.route('/api/codex-sessions/id/message')).searchParams.get('project'),'sglang');
   const target=new URL(context.monitor('dev/0.5.18','session-example'));assert.equal(target.pathname,'/monitor');assert.equal(target.searchParams.get('branch'),'dev/0.5.18');assert.equal(target.searchParams.get('session'),'session-example');assert.equal(target.searchParams.get('project'),'sglang');

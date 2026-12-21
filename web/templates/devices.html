@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
@@ -13,7 +13,7 @@
 </head>
 <body>
 <div class="shell">
-<header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span>设备资源</div><nav class="nav" aria-label="页面导航"><a href="/">总览</a><a id="sessions-link" href="/sessions">任务工作台</a><a href="/runs">运行看板</a><a href="/devices" aria-current="page">设备资源</a><span id="shared-mode" class="pill" hidden>分享管理权限</span></nav></header>
+<header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span>设备资源</div><nav class="nav" aria-label="页面导航"><a href="/">总览</a><a id="sessions-link" href="/tasks">任务工作台</a><a href="/runs">运行看板</a><a href="/devices" aria-current="page">设备资源</a><span id="shared-mode" class="pill" hidden>分享管理权限</span></nav></header>
 <main>
 <section class="hero"><div><div class="eyebrow">Fleet availability · jms-top</div><h1>先看资源，再开始任务</h1><p>查看各设备的可用卡、显存和负载，从 JumpServer 同步授权机器，或使用工作台已有的 SSH 连接。</p></div><div id="collection-actions" class="actions"><button id="refresh-devices" class="button primary" type="button" disabled>立即刷新资源</button></div></section>
 <div id="error" class="notice" role="status" aria-live="polite" hidden></div>
@@ -66,7 +66,7 @@ function checkedText(host,full=false){const stamp=Date.parse(host.checked_at||''
 function cardState(card,old=false){if(old)return 'stale';if(card.residual===true)return 'residual';return card.busy===false?'free':card.busy===true?'busy':'unknown';}
 function cardSymbol(card,old=false){return {free:'F',busy:'B',residual:'~'}[cardState(card,old)]||'?';}
 function route(path,project=state.project){const url=new URL(path,location.href);if(project)url.searchParams.set('project',project);return url.href;}
-function taskUrl(host){const url=new URL('/sessions',location.href);if(state.project)url.searchParams.set('project',state.project);url.searchParams.set('profile',String(host.id));url.hash='new-task';return url.href;}
+function taskUrl(host){const url=new URL('/tasks',location.href);if(state.project)url.searchParams.set('project',state.project);url.searchParams.set('profile',String(host.id));url.hash='new-task';return url.href;}
 function notify(message){$('error').textContent=message||'';$('error').hidden=!message;}
 function refreshInterval(){return Math.max(300,Number(state.data?.refresh_interval)||300);}
 function refreshWait(){return Math.max(0,Math.ceil((state.refreshCooldownUntil-Date.now())/1000));}
@@ -145,7 +145,7 @@ async function tick(foreground=false){
  if(jumpserver.resourceQueued)await refreshSyncedResources();
 }
 async function selectProject(project){
- const generation=++state.generation;state.project=project;state.revision++;state.allowed=false;state.canRefresh=false;state.refreshCooldownUntil=0;state.readable=false;state.jumpserverSettings=false;state.authExpired=false;state.loading=false;state.requesting=false;state.switching=true;state.data=null;state.selected=null;jumpserver.revision++;jumpserver.loading=null;jumpserver.data=null;jumpserver.filled=false;jumpserver.dirty=false;jumpserver.error='';jumpserver.notice='';jumpserver.uncertain=false;jumpserver.inventoryRecovery=null;jumpserver.awaitedUpdate=null;jumpserver.resourceQueued=false;jumpserver.waitingResources=false;$('jumpserver-password').value='';$('sessions-link').href=route('/sessions');notify('');render();
+ const generation=++state.generation;state.project=project;state.revision++;state.allowed=false;state.canRefresh=false;state.refreshCooldownUntil=0;state.readable=false;state.jumpserverSettings=false;state.authExpired=false;state.loading=false;state.requesting=false;state.switching=true;state.data=null;state.selected=null;jumpserver.revision++;jumpserver.loading=null;jumpserver.data=null;jumpserver.filled=false;jumpserver.dirty=false;jumpserver.error='';jumpserver.notice='';jumpserver.uncertain=false;jumpserver.inventoryRecovery=null;jumpserver.awaitedUpdate=null;jumpserver.resourceQueued=false;jumpserver.waitingResources=false;$('jumpserver-password').value='';$('sessions-link').href=route('/tasks');notify('');render();
  try{const capabilities=await request('/api/capabilities',undefined,project);if(generation!==state.generation)return;state.readable=capabilities.devices===true;state.allowed=state.readable&&capabilities.read_only!==true;state.canRefresh=state.readable&&(Object.prototype.hasOwnProperty.call(capabilities,'device_refresh')?capabilities.device_refresh===true:state.allowed);state.machineSource=capabilities.machine_source==='jumpserver'?'jumpserver':'ssh_config';state.jumpserverSettings=capabilities.jumpserver_settings===true;$('shared-mode').textContent=state.allowed?'分享管理权限':state.canRefresh?'资源可刷新 · 任务只读':'只读访问';$('shared-mode').hidden=state.allowed&&capabilities.shared_access!==true;$('sessions-link').hidden=capabilities.sessions!==true;if(!state.readable){notify('设备资源服务尚未配置，请联系管理员。');return;}const data=await request('/api/devices',undefined,project);if(generation!==state.generation)return;accept(data);await readJumpserver(true);}
  catch(error){if(generation===state.generation)failure(error);}
  finally{if(generation===state.generation){state.switching=false;render();}}

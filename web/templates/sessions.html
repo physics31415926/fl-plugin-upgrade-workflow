@@ -68,7 +68,7 @@
     .refresh-ts { font-size: 11px; color: var(--muted); }
 
     /* ── Tabs ───────────────────────────────────────────────────────────── */
-    .tabs-nav { display: flex; gap: 2px; border-bottom: 2px solid var(--line); margin-bottom: 24px; }
+    .tabs-nav { display: flex; gap: 2px; border-bottom: 2px solid var(--line); margin-bottom: 24px; flex-wrap: wrap; }
     .tab-btn { background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -2px; padding: 10px 18px; color: var(--muted); font-size: 14px; font-weight: 650; cursor: pointer; border-radius: var(--rs) var(--rs) 0 0; white-space: nowrap; transition: color .12s; }
     .tab-btn:hover { color: var(--ink); background: var(--a-soft); }
     .tab-btn[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
@@ -100,7 +100,6 @@
     .pill.passed   { color: var(--ok);   background: var(--ok-bg); }
     .pill.failed   { color: var(--err);  background: var(--err-bg); }
     .pill.waiting  { color: var(--warn); background: var(--warn-bg); }
-    .pill.shared   { color: #275eac; background: var(--a-soft); }
 
     /* ── Table ──────────────────────────────────────────────────────────── */
     .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -167,6 +166,7 @@
 </head>
 <body>
 <div class="shell">
+
   <header class="topbar">
     <div class="brand">
       <span class="mark" aria-hidden="true">FL</span>
@@ -177,31 +177,34 @@
       <label id="project-picker" hidden>仓库
         <select id="project-select" aria-label="选择仓库"></select>
       </label>
-      <a href="/">分支进展</a>
+      <a id="monitor-link" href="/">分支进展</a>
+      <a href="/tasks">任务工作台</a>
+      <a href="/devices">设备资源</a>
       <span id="refresh-ts" class="refresh-ts"></span>
     </nav>
   </header>
 
   <div class="tabs-nav" role="tablist" aria-label="工作区">
-    <button class="tab-btn" role="tab" aria-selected="true"  aria-controls="panel-workflow" id="tab-workflow">Workflow 运行</button>
-    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-tasks"    id="tab-tasks">升级任务</button>
-    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-devices"  id="tab-devices">设备资源</button>
+    <button class="tab-btn" role="tab" aria-selected="true"  aria-controls="panel-vllm"    id="tab-vllm">vLLM 升级</button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-sglang"  id="tab-sglang">SGLang 升级</button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-tasks"   id="tab-tasks">升级任务</button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-devices" id="tab-devices">设备资源</button>
   </div>
 
-  <!-- ── PANEL 1: Workflow runs ─────────────────────────────────────────── -->
-  <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" class="tab-panel">
-    <div id="wf-notice" class="notice error" role="alert" hidden></div>
+  <!-- ── PANEL 1: vLLM Workflow ─────────────────────────────────────────── -->
+  <div id="panel-vllm" role="tabpanel" aria-labelledby="tab-vllm" class="tab-panel">
+    <div id="vllm-notice" class="notice error" role="alert" hidden></div>
     <div class="stats-row">
-      <div class="stat"><div class="stat-val" id="wf-projects">—</div><div class="stat-lbl">项目</div></div>
-      <div class="stat"><div class="stat-val" id="wf-running" style="color:var(--accent)">—</div><div class="stat-lbl">运行中</div></div>
-      <div class="stat"><div class="stat-val" id="wf-passed"  style="color:var(--ok)">—</div><div class="stat-lbl">已通过</div></div>
-      <div class="stat"><div class="stat-val" id="wf-failed"  style="color:var(--err)">—</div><div class="stat-lbl">失败/待处理</div></div>
-      <div class="stat"><div class="stat-val" id="wf-integ"   style="color:var(--warn)">—</div><div class="stat-lbl">待汇合验收</div></div>
+      <div class="stat"><div class="stat-val" id="vllm-projects">—</div><div class="stat-lbl">运行总数</div></div>
+      <div class="stat"><div class="stat-val" id="vllm-running" style="color:var(--accent)">—</div><div class="stat-lbl">运行中</div></div>
+      <div class="stat"><div class="stat-val" id="vllm-passed"  style="color:var(--ok)">—</div><div class="stat-lbl">已通过</div></div>
+      <div class="stat"><div class="stat-val" id="vllm-failed"  style="color:var(--err)">—</div><div class="stat-lbl">失败/待处理</div></div>
+      <div class="stat"><div class="stat-val" id="vllm-integ"   style="color:var(--warn)">—</div><div class="stat-lbl">待汇合验收</div></div>
     </div>
     <div class="card">
       <div class="card-head">
-        <h2>运行列表</h2>
-        <span id="wf-ts" class="refresh-ts"></span>
+        <h2>vLLM-Plugin-FL 升级运行</h2>
+        <span id="vllm-ts" class="refresh-ts"></span>
       </div>
       <div class="table-wrap">
         <table>
@@ -210,14 +213,43 @@
             <th>目标版本</th><th>插件基线</th><th>运行编号</th>
             <th>步骤概览</th><th>Backends</th><th></th>
           </tr></thead>
-          <tbody id="wf-tbody"></tbody>
+          <tbody id="vllm-tbody"></tbody>
         </table>
       </div>
     </div>
-    <div id="wf-drawer" class="drawer" hidden></div>
+    <div id="vllm-drawer" class="drawer" hidden></div>
   </div>
 
-  <!-- ── PANEL 2: Upgrade tasks ─────────────────────────────────────────── -->
+  <!-- ── PANEL 2: SGLang Workflow ───────────────────────────────────────── -->
+  <div id="panel-sglang" role="tabpanel" aria-labelledby="tab-sglang" class="tab-panel" hidden>
+    <div id="sglang-notice" class="notice error" role="alert" hidden></div>
+    <div class="stats-row">
+      <div class="stat"><div class="stat-val" id="sglang-projects">—</div><div class="stat-lbl">运行总数</div></div>
+      <div class="stat"><div class="stat-val" id="sglang-running" style="color:var(--accent)">—</div><div class="stat-lbl">运行中</div></div>
+      <div class="stat"><div class="stat-val" id="sglang-passed"  style="color:var(--ok)">—</div><div class="stat-lbl">已通过</div></div>
+      <div class="stat"><div class="stat-val" id="sglang-failed"  style="color:var(--err)">—</div><div class="stat-lbl">失败/待处理</div></div>
+      <div class="stat"><div class="stat-val" id="sglang-integ"   style="color:var(--warn)">—</div><div class="stat-lbl">待汇合验收</div></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>SGLang-Plugin-FL 升级运行</h2>
+        <span id="sglang-ts" class="refresh-ts"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>项目</th><th>状态</th><th>当前阶段</th>
+            <th>目标版本</th><th>插件基线</th><th>运行编号</th>
+            <th>步骤概览</th><th>Backends</th><th></th>
+          </tr></thead>
+          <tbody id="sglang-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="sglang-drawer" class="drawer" hidden></div>
+  </div>
+
+  <!-- ── PANEL 3: Upgrade tasks ─────────────────────────────────────────── -->
   <div id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" class="tab-panel" hidden>
     <div id="tasks-notice" class="notice error" role="alert" hidden></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
@@ -246,7 +278,7 @@
     <div id="session-detail" class="drawer" style="margin-top:14px" hidden></div>
   </div>
 
-  <!-- ── PANEL 3: Devices ───────────────────────────────────────────────── -->
+  <!-- ── PANEL 4: Devices ───────────────────────────────────────────────── -->
   <div id="panel-devices" role="tabpanel" aria-labelledby="tab-devices" class="tab-panel" hidden>
     <div id="devices-notice" class="notice error" role="alert" hidden></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
@@ -256,24 +288,25 @@
         <a href="/devices" class="btn">完整设备页</a>
       </div>
     </div>
+    <div id="devices-notice2" class="notice error" role="alert" hidden></div>
     <div id="device-list" class="device-grid"></div>
   </div>
+
 </div><!-- /.shell -->
 
 <script>
 (function () {
   'use strict';
 
-  /* ── Utilities ─────────────────────────────────────────────────────────── */
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
     const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
+    if (cls)  e.className   = cls;
+    if (text !== undefined) e.textContent = text;
     return e;
   }
   function esc(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
   function notice(id, msg, isErr) {
     const n = $(id); if (!n) return;
@@ -307,6 +340,7 @@
   tabBtns.forEach(b => b.addEventListener('click', () => switchTab(b.id)));
   const initHash = location.hash.slice(1);
   if (tabBtns.some(b => b.id === initHash)) switchTab(initHash);
+  else switchTab('tab-vllm');
 
   /* ── Status helpers ────────────────────────────────────────────────────── */
   const S_NAME = {
@@ -363,8 +397,8 @@
     const others = names.filter(n => n !== cudaKey);
     const phase = run.phase || inferPhase(run);
 
-    const done  = s => ['passed','completed'].includes(s);
-    const fail  = s => ['failed','blocked','cancelled','error'].includes(s);
+    const done   = s => ['passed','completed'].includes(s);
+    const fail   = s => ['failed','blocked','cancelled','error'].includes(s);
     const active = s => ['running','preparing','pausing'].includes(s);
 
     const otherAll   = others.length > 0 && others.every(n => done(plat[n].status));
@@ -384,153 +418,152 @@
     ];
   }
 
-  /* ── Workflow panel ────────────────────────────────────────────────────── */
-  let wfRuns = [];
-  let wfSelected = null;
+  /* ── Workflow board factory ────────────────────────────────────────────── */
+  // filterFn(run) → true = belongs to this board
+  function makeBoard(prefix, filterFn) {
+    let runs = [];
+    let selected = null;
 
-  function renderWfRow(run, idx) {
-    const tr = document.createElement('tr');
-    if (wfSelected === idx) tr.className = 'selected';
-    tr.addEventListener('click', () => toggleWfDetail(idx));
+    function renderRow(run, idx) {
+      const tr = document.createElement('tr');
+      if (selected === idx) tr.className = 'selected';
+      tr.addEventListener('click', () => toggleDetail(idx));
 
-    const chips = stepChips(run);
-    const chipsEl = el('div', 'chips');
-    chips.forEach(c => chipsEl.append(el('span', 'chip ' + c.cls, c.label)));
+      const chips = stepChips(run);
+      const chipsEl = el('div', 'chips');
+      chips.forEach(c => chipsEl.append(el('span', 'chip ' + c.cls, c.label)));
 
-    const platforms = Object.keys(run.platforms || {})
-      .filter(n => !(run.platforms[n].kind || '').startsWith('cuda'))
-      .join(', ') || '—';
+      const platforms = Object.keys(run.platforms || {})
+        .filter(n => !(run.platforms[n].kind || '').startsWith('cuda'))
+        .join(', ') || '—';
 
-    const cells = [
-      () => { const td = el('td'); td.style.fontWeight = '650'; td.textContent = run.label || run.project_id || '—'; return td; },
-      () => { const td = el('td'); td.append(sPill(run.status)); return td; },
-      () => { const td = el('td'); td.textContent = PHASE_LABEL[run.phase || inferPhase(run)] || run.phase || '—'; return td; },
-      () => { const td = el('td', 'mono'); td.textContent = run.target_vllm_ref || run.target_vllm_commit?.slice(0,10) || (run.configured===false?'未配置':'—'); return td; },
-      () => { const td = el('td', 'mono'); td.textContent = run.plugin_base_sha?.slice(0,10) || '—'; return td; },
-      () => { const td = el('td'); td.textContent = run.run_id ? '#' + run.run_id : '—'; return td; },
-      () => { const td = el('td'); td.append(chipsEl); return td; },
-      () => { const td = el('td'); td.style.fontSize = '11px'; td.style.color = 'var(--muted)'; td.textContent = platforms; return td; },
-      () => {
-        const td = el('td');
-        const btn = el('button', 'btn small', '详情');
-        btn.addEventListener('click', e => { e.stopPropagation(); toggleWfDetail(idx); });
-        td.append(btn);
-        return td;
-      },
-    ];
-    cells.forEach(fn => tr.append(fn()));
-    return tr;
-  }
-
-  function toggleWfDetail(idx) {
-    if (wfSelected === idx) { wfSelected = null; $('wf-drawer').hidden = true; }
-    else { wfSelected = idx; renderWfDetail(wfRuns[idx]); $('wf-drawer').hidden = false; }
-    renderWfTable();
-  }
-
-  function renderWfDetail(run) {
-    if (!run) return;
-    const plat = run.platforms || {};
-
-    const platRows = Object.entries(plat).map(([name, p]) => {
-      const atts = p.attempts || [];
-      const last = atts[atts.length - 1] || {};
-      const ev = last.tests || {};
-      const counts = Object.values(ev).reduce((a, t) => {
-        if (t && t.evidence) {
-          a.exec += t.evidence.executed || 0;
-          a.pass += t.evidence.passed   || 0;
-          a.fail += t.evidence.failed   || 0;
-          a.skip += t.evidence.skipped  || 0;
-        }
-        return a;
-      }, { exec: 0, pass: 0, fail: 0, skip: 0 });
-
-      const hasLog = last.log_file;
-      const logBtn = hasLog
-        ? `<button class="btn small" data-p="${esc(name)}" data-a="${last.number||1}">日志</button>` : '';
-      return `<tr>
-        <td>${esc(name)}</td>
-        <td style="color:var(--muted);font-size:11px">${esc(p.kind||'')}</td>
-        <td>${sPill(p.status).outerHTML}</td>
-        <td style="color:var(--muted)">第 ${atts.length} 次</td>
-        <td>${counts.exec} 执行 / <span style="color:var(--ok)">${counts.pass} 通过</span> / <span style="color:var(--err)">${counts.fail} 失败</span></td>
-        <td class="mono" style="max-width:220px;overflow-wrap:anywhere;color:var(--muted)">${esc((last.error||'').slice(0,100))}</td>
-        <td>${logBtn}</td>
-      </tr>`;
-    }).join('');
-
-    $('wf-drawer').innerHTML = `
-      <dl class="meta-grid">
-        <div><dt>项目</dt><dd>${esc(run.label||run.project_id||'—')}</dd></div>
-        <div><dt>运行编号</dt><dd>${run.run_id ? '#'+run.run_id : '—'}</dd></div>
-        <div><dt>状态</dt><dd>${sPill(run.status).outerHTML}</dd></div>
-        <div><dt>当前阶段</dt><dd>${esc(PHASE_LABEL[run.phase||inferPhase(run)]||run.phase||'—')}</dd></div>
-        <div><dt>目标 vLLM</dt><dd class="mono">${esc(run.target_vllm_ref||run.target_vllm_commit||'—')}</dd></div>
-        <div><dt>插件基线</dt><dd class="mono">${esc(run.plugin_base_sha||'—')}</dd></div>
-        <div><dt>开始时间</dt><dd>${run.started_at ? new Date(run.started_at).toLocaleString('zh-CN') : '—'}</dd></div>
-        <div><dt>结束时间</dt><dd>${run.finished_at ? new Date(run.finished_at).toLocaleString('zh-CN') : '—'}</dd></div>
-      </dl>
-      <div class="table-wrap"><table class="plat-table">
-        <thead><tr><th>平台</th><th>类型</th><th>状态</th><th>尝试</th><th>验收证据</th><th>错误</th><th></th></tr></thead>
-        <tbody>${platRows||'<tr><td colspan="7" style="text-align:center;color:var(--muted)">无平台数据</td></tr>'}</tbody>
-      </table></div>
-      <div id="wf-log"></div>`;
-
-    $('wf-drawer').querySelectorAll('button[data-p]').forEach(btn => {
-      btn.addEventListener('click', () => loadWfLog(run, btn.dataset.p, btn.dataset.a));
-    });
-  }
-
-  async function loadWfLog(run, platform, attempt) {
-    const box = $('wf-log'); if (!box) return;
-    box.innerHTML = '<div class="log-box">正在加载日志…</div>';
-    const extra = run.project_id ? '&project='+encodeURIComponent(run.project_id)
-                 : projectId     ? '&project='+encodeURIComponent(projectId) : '';
-    try {
-      const data = await req('/api/logs?platform='+encodeURIComponent(platform)
-        +'&attempt='+encodeURIComponent(attempt)+'&tail=150'+extra);
-      const text = (data.lines || data.log || '（无日志内容）');
-      box.innerHTML = `<div class="log-box">${esc(typeof text==='string'?text:text.join('\n'))}</div>`;
-    } catch (e) {
-      box.innerHTML = `<div class="log-box" style="color:#f85149">${esc(e.message)}</div>`;
+      const cells = [
+        () => { const td = el('td'); td.style.fontWeight = '650'; td.textContent = run.label || run.project_id || '—'; return td; },
+        () => { const td = el('td'); td.append(sPill(run.status)); return td; },
+        () => { const td = el('td'); td.textContent = PHASE_LABEL[run.phase || inferPhase(run)] || run.phase || '—'; return td; },
+        () => { const td = el('td', 'mono'); td.textContent = run.target_vllm_ref || (run.target_vllm_commit||'').slice(0,10) || (run.configured===false?'未配置':'—'); return td; },
+        () => { const td = el('td', 'mono'); td.textContent = (run.plugin_base_sha||'').slice(0,10) || '—'; return td; },
+        () => { const td = el('td'); td.textContent = run.run_id ? '#' + run.run_id : '—'; return td; },
+        () => { const td = el('td'); td.append(chipsEl); return td; },
+        () => { const td = el('td'); td.style.fontSize = '11px'; td.style.color = 'var(--muted)'; td.textContent = platforms; return td; },
+        () => {
+          const td = el('td');
+          const btn = el('button', 'btn small', '详情');
+          btn.addEventListener('click', e => { e.stopPropagation(); toggleDetail(idx); });
+          td.append(btn); return td;
+        },
+      ];
+      cells.forEach(fn => tr.append(fn()));
+      return tr;
     }
-  }
 
-  function renderWfTable() {
-    const tbody = $('wf-tbody');
-    if (!wfRuns.length) {
-      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--muted)">暂无 Workflow 运行数据</td></tr>';
-      return;
+    function renderDetail(run) {
+      const platRows = Object.entries(run.platforms || {}).map(([name, p]) => {
+        const atts = p.attempts || (p.attempt ? [p.attempt] : [{}]);
+        const last = atts[atts.length - 1] || {};
+        const counts = { exec: last.tests_executed||0, pass: last.tests_passed||0, fail: last.tests_failed||0 };
+        const hasLog = !!(last.log_file || last.log);
+        const logBtn = hasLog
+          ? `<button class="btn small" data-p="${esc(name)}" data-a="${last.number||1}">日志</button>` : '';
+        return `<tr>
+          <td>${esc(name)}</td>
+          <td style="color:var(--muted);font-size:11px">${esc(p.kind||'')}</td>
+          <td>${sPill(p.status).outerHTML}</td>
+          <td style="color:var(--muted)">第 ${atts.length} 次</td>
+          <td>${counts.exec} 执行 / <span style="color:var(--ok)">${counts.pass} 通过</span> / <span style="color:var(--err)">${counts.fail} 失败</span></td>
+          <td class="mono" style="max-width:220px;overflow-wrap:anywhere;color:var(--muted)">${esc((last.error||'').slice(0,100))}</td>
+          <td>${logBtn}</td>
+        </tr>`;
+      }).join('');
+
+      const drawer = $(prefix + '-drawer');
+      drawer.innerHTML = `
+        <dl class="meta-grid">
+          <div><dt>项目</dt><dd>${esc(run.label||run.project_id||'—')}</dd></div>
+          <div><dt>运行编号</dt><dd>${run.run_id ? '#'+run.run_id : '—'}</dd></div>
+          <div><dt>状态</dt><dd>${sPill(run.status).outerHTML}</dd></div>
+          <div><dt>当前阶段</dt><dd>${esc(PHASE_LABEL[run.phase||inferPhase(run)]||run.phase||'—')}</dd></div>
+          <div><dt>目标 vLLM</dt><dd class="mono">${esc(run.target_vllm_ref||run.target_vllm_commit||'—')}</dd></div>
+          <div><dt>插件基线</dt><dd class="mono">${esc(run.plugin_base_sha||'—')}</dd></div>
+          <div><dt>开始时间</dt><dd>${run.started_at ? new Date(run.started_at).toLocaleString('zh-CN') : '—'}</dd></div>
+          <div><dt>结束时间</dt><dd>${run.finished_at ? new Date(run.finished_at).toLocaleString('zh-CN') : '—'}</dd></div>
+        </dl>
+        <div class="table-wrap"><table class="plat-table">
+          <thead><tr><th>平台</th><th>类型</th><th>状态</th><th>尝试</th><th>验收证据</th><th>错误</th><th></th></tr></thead>
+          <tbody>${platRows||'<tr><td colspan="7" style="text-align:center;color:var(--muted)">无平台数据</td></tr>'}</tbody>
+        </table></div>
+        <div id="${prefix}-log"></div>`;
+
+      drawer.querySelectorAll('button[data-p]').forEach(btn => {
+        btn.addEventListener('click', () => loadLog(run, btn.dataset.p, btn.dataset.a));
+      });
     }
-    tbody.replaceChildren(...wfRuns.map((r, i) => renderWfRow(r, i)));
-  }
 
-  async function fetchWorkflow() {
-    try {
-      const data = await req(projectUrl('/api/workflow-runs'));
-      wfRuns = data.runs || [];
-      let running=0, passed=0, failed=0, integ=0;
-      for (const r of wfRuns) {
-        const s = r.status;
-        if (['running','preparing','pausing','pending','queued'].includes(s)) running++;
-        else if (['passed','completed'].includes(s)) passed++;
-        else if (['failed','blocked','cancelled','error'].includes(s)) failed++;
-        if (s === 'ready_for_integration') integ++;
+    async function loadLog(run, platform, attempt) {
+      const box = $(prefix + '-log'); if (!box) return;
+      box.innerHTML = '<div class="log-box">正在加载日志…</div>';
+      const extra = run.project_id ? '&project='+encodeURIComponent(run.project_id)
+                   : projectId     ? '&project='+encodeURIComponent(projectId) : '';
+      try {
+        const data = await req('/api/logs?platform='+encodeURIComponent(platform)
+          +'&attempt='+encodeURIComponent(attempt)+'&tail=150'+extra);
+        const text = (data.lines || data.log || '（无日志内容）');
+        box.innerHTML = `<div class="log-box">${esc(typeof text==='string'?text:text.join('\n'))}</div>`;
+      } catch (e) {
+        box.innerHTML = `<div class="log-box" style="color:#f85149">${esc(e.message)}</div>`;
       }
-      $('wf-projects').textContent = wfRuns.length;
-      $('wf-running').textContent  = running;
-      $('wf-passed').textContent   = passed;
-      $('wf-failed').textContent   = failed;
-      $('wf-integ').textContent    = integ;
-      $('wf-ts').textContent = '已更新 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
-      notice('wf-notice', '');
-      renderWfTable();
-      if (wfSelected != null && wfRuns[wfSelected]) renderWfDetail(wfRuns[wfSelected]);
-    } catch (e) {
-      notice('wf-notice', 'Workflow 数据获取失败：' + e.message, true);
     }
+
+    function toggleDetail(idx) {
+      const drawer = $(prefix + '-drawer');
+      if (selected === idx) { selected = null; drawer.hidden = true; }
+      else { selected = idx; renderDetail(runs[idx]); drawer.hidden = false; }
+      renderTable();
+    }
+
+    function renderTable() {
+      const tbody = $(prefix + '-tbody');
+      if (!runs.length) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--muted)">暂无运行数据</td></tr>`;
+        return;
+      }
+      tbody.replaceChildren(...runs.map((r, i) => renderRow(r, i)));
+    }
+
+    async function fetch_() {
+      try {
+        const data = await req(projectUrl('/api/workflow-runs'));
+        const all = data.runs || [];
+        runs = all.filter(filterFn);
+        let running=0, passed=0, failed=0, integ=0;
+        for (const r of runs) {
+          const s = r.status;
+          if (['running','preparing','pausing','pending','queued'].includes(s)) running++;
+          else if (['passed','completed'].includes(s)) passed++;
+          else if (['failed','blocked','cancelled','error'].includes(s)) failed++;
+          if (s === 'ready_for_integration') integ++;
+        }
+        $(prefix+'-projects').textContent = runs.length;
+        $(prefix+'-running').textContent  = running;
+        $(prefix+'-passed').textContent   = passed;
+        $(prefix+'-failed').textContent   = failed;
+        $(prefix+'-integ').textContent    = integ;
+        $(prefix+'-ts').textContent = '已更新 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
+        notice(prefix+'-notice', '');
+        renderTable();
+        if (selected != null && runs[selected]) renderDetail(runs[selected]);
+      } catch (e) {
+        notice(prefix+'-notice', '数据获取失败：' + e.message, true);
+      }
+    }
+
+    return { fetch: fetch_ };
   }
+
+  // vLLM board: runs whose project_id/label does NOT contain "sglang"
+  const vllmBoard   = makeBoard('vllm',   r => !/sglang/i.test((r.project_id||'')+(r.label||'')));
+  // SGLang board: runs whose project_id/label contains "sglang"
+  const sglangBoard = makeBoard('sglang', r =>  /sglang/i.test((r.project_id||'')+(r.label||'')));
 
   /* ── Tasks panel ───────────────────────────────────────────────────────── */
   let allSessions  = [];
@@ -584,8 +617,7 @@
     if (!filtered.length) {
       const e = el('div', 'empty');
       e.innerHTML = '<strong>暂无任务</strong>当前筛选无结果，或尚未创建任务。';
-      list.append(e);
-      return;
+      list.append(e); return;
     }
     list.replaceChildren(...filtered.map(renderTaskCard));
   }
@@ -642,8 +674,7 @@
         list.innerHTML = '';
         const e = el('div', 'empty');
         e.innerHTML = '<strong>暂无设备</strong>前往设备资源页同步 SSH 配置或刷新采集。';
-        list.append(e);
-        return;
+        list.append(e); return;
       }
       list.replaceChildren(...devs.map(d => {
         const card = el('div', 'device-card');
@@ -685,6 +716,8 @@
         });
       }
       $('overview-link').hidden = !cap.multi_project;
+      // Keep monitor-link in sync with current project
+      $('monitor-link').href = projectUrl('/');
       const label = cap.project_label || cap.label;
       if (label) {
         $('project-brand').textContent = label;
@@ -692,7 +725,7 @@
       }
     } catch (_) {}
 
-    await Promise.all([fetchWorkflow(), fetchTasks(), fetchDevices()]);
+    await Promise.all([vllmBoard.fetch(), sglangBoard.fetch(), fetchTasks(), fetchDevices()]);
     $('refresh-ts').textContent = '已就绪 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
   }
 
@@ -700,7 +733,8 @@
 
   // Refresh all panels every 3 s
   setInterval(() => {
-    fetchWorkflow();
+    vllmBoard.fetch();
+    sglangBoard.fetch();
     fetchTasks();
     fetchDevices();
   }, 3000);

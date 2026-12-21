@@ -82,7 +82,7 @@ function recipient(fragment,{ok=true,networkError=false}={}){
 }
 
 test('recipient removes bearer token from history before exchanging it for a session',async()=>{
-  const ui=recipient('#token='+token);await ui.done;assert.deepEqual(ui.events.map(item=>item.kind),['clear','fetch','redirect']);assert.equal(ui.events[0].url,'/access');assert.equal(ui.events[1].url,publicUrl+'/api/share-login');assert.equal(ui.events[1].options.redirect,'error');assert.equal(ui.events[1].options.credentials,'same-origin');assert.equal(ui.events[1].options.referrerPolicy,'no-referrer');assert.deepEqual(JSON.parse(ui.events[1].options.body),{token});assert.equal(ui.events[2].url,publicUrl+'/sessions');
+  const ui=recipient('#token='+token);await ui.done;assert.deepEqual(ui.events.map(item=>item.kind),['clear','fetch','redirect']);assert.equal(ui.events[0].url,'/access');assert.equal(ui.events[1].url,publicUrl+'/api/share-login');assert.equal(ui.events[1].options.redirect,'error');assert.equal(ui.events[1].options.credentials,'same-origin');assert.equal(ui.events[1].options.referrerPolicy,'no-referrer');assert.deepEqual(JSON.parse(ui.events[1].options.body),{token});assert.equal(ui.events[2].url,publicUrl+'/tasks');
 });
 
 test('recipient rejects missing or malformed tokens without a request',async()=>{
@@ -106,7 +106,7 @@ test('workbench exposes link management only to the local capability and support
 test('share logout uses a global same-origin endpoint regardless of selected project',async()=>{
   const source=script('tasks.html'),start=source.indexOf('  async function logoutShare('),end=source.indexOf('  initialize();',start);assert(start>=0&&end>start);
   for(const projectId of ['vllm','sglang']){
-    const button=new Node('button'),calls=[],redirects=[],context={projectId,$:()=>button,post:()=>{throw Error('project request must not be used');},projectUrl:()=>{throw Error('project URL must not be used');},notice:()=>{},location:{href:publicUrl+'/sessions?project='+projectId,replace:url=>redirects.push(url)},fetch:async(url,options)=>{calls.push({url,options});return{ok:true};}};
+    const button=new Node('button'),calls=[],redirects=[],context={projectId,$:()=>button,post:()=>{throw Error('project request must not be used');},projectUrl:()=>{throw Error('project URL must not be used');},notice:()=>{},location:{href:publicUrl+'/tasks?project='+projectId,replace:url=>redirects.push(url)},fetch:async(url,options)=>{calls.push({url,options});return{ok:true};}};
     vm.createContext(context);vm.runInContext(source.slice(start,end),context);await button.listeners.click();
     assert.equal(calls.length,1);assert.equal(calls[0].url,'/api/share-logout');assert.equal(calls[0].options.credentials,'same-origin');assert.equal(calls[0].options.redirect,'error');assert.equal(calls[0].options.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(calls[0].options.body),{});assert.deepEqual(redirects,['/']);assert.equal(button.disabled,true);
   }

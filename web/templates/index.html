@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -225,7 +225,7 @@
       <a class="secondary" id="repository-link" hidden target="_blank" rel="noopener noreferrer">查看 HEAD</a>
       <a class="secondary" href="/workflow">演示流程</a>
       <a class="secondary" href="/runs">运行看板</a>
-      <a class="demo" id="header-new-task" href="/sessions">＋ 新建任务</a>
+      <a class="demo" id="header-new-task" href="/tasks">＋ 新建任务</a>
     </nav>
   </header>
   <main>
@@ -269,7 +269,7 @@
     </details>
     <div id="notice" class="notice" role="alert" hidden></div>
     <section id="tasks-panel" hidden aria-labelledby="tasks-title">
-      <div class="section-heading"><div><h2 id="tasks-title">适配任务</h2><p>显示 agent 的实际计划和最新进展；需要回答或授权时可在这里处理。</p></div><a id="new-task-link" class="button primary" href="/sessions">＋ 新建任务</a></div>
+      <div class="section-heading"><div><h2 id="tasks-title">适配任务</h2><p>显示 agent 的实际计划和最新进展；需要回答或授权时可在这里处理。</p></div><a id="new-task-link" class="button primary" href="/tasks">＋ 新建任务</a></div>
       <div id="tasks-notice" class="notice" role="alert" hidden></div>
       <details id="machines-panel" class="machines-panel" hidden><summary>验证机器 / 最近检查 <span id="machines-summary"></span></summary><p class="task-note">SSH 连通性与完整环境预检分别显示；连接成功后还需确认项目目录、模型和验收环境。检查时间仅代表该次记录。</p><div id="machine-status-list"></div></details>
       <div id="observed-task-list" class="task-list"></div>
@@ -551,7 +551,7 @@
   function renderHeader(data) {
     const name = data.branch || "0.4.0-dev";
     put("page-title", name);
-    for(const id of ["header-new-task","new-task-link"]){const newTask=byId(id);if(newTask)newTask.href=appUrl("sessions?branch="+encodeURIComponent(name))+"#new-task";}
+    for(const id of ["header-new-task","new-task-link"]){const newTask=byId(id);if(newTask)newTask.href=appUrl("tasks?branch="+encodeURIComponent(name))+"#new-task";}
     put("branch-ref", data.branch_ref);
     put("head", shortSha(data.head));
     byId("head").title = safe(data.head);
@@ -867,7 +867,7 @@
     }
     put("branch-ci-detail", "");put("refresh-stamp", "");
     for (const id of ["repository-link","adaptation-ci-link","branch-ci-link"]) {byId(id).hidden=true;byId(id).href="";}
-    for (const id of ["header-new-task","new-task-link"]) byId(id).href=appUrl("sessions?branch="+encodeURIComponent(branch))+"#new-task";
+    for (const id of ["header-new-task","new-task-link"]) byId(id).href=appUrl("tasks?branch="+encodeURIComponent(branch))+"#new-task";
     byId("backend-list").replaceChildren(el("div", "empty", "正在读取 " + branch + " 的适配进展…"));
     byId("observed-task-list").replaceChildren();byId("task-list").replaceChildren();taskCards.clear();
     showNotice("");
@@ -1149,7 +1149,7 @@
     if (card.controlKey !== controlKey) {
       card.controlKey = controlKey; card.actions.replaceChildren();
       const detail = el("a", "button", "任务详情 · 日志 ↗");
-      detail.href = appUrl("sessions?branch=" + encodeURIComponent(session.branch) + "&session=" + encodeURIComponent(session.id));
+      detail.href = appUrl("tasks?branch=" + encodeURIComponent(session.branch) + "&session=" + encodeURIComponent(session.id));
       card.actions.append(detail);
       if (activeTasks.has(session.status) || session.status === "prepared") {
         if (session.status !== "interrupting") card.actions.append(taskButton(session.status === "prepared" ? "取消待启动任务" : "中断执行",session,"interrupt"));
@@ -1220,7 +1220,7 @@
         updateTaskCard(card,session);
       }
       reconcileTaskNodes(box,sessions.map(session=>taskCards.get(session.id).root));
-      byId("new-task-link").href = appUrl("sessions?branch=" + encodeURIComponent(branch))+"#new-task";
+      byId("new-task-link").href = appUrl("tasks?branch=" + encodeURIComponent(branch))+"#new-task";
     } catch (error) { if (generation === branchGeneration) taskNotice("读取任务失败：" + error.message); }
     finally { tasksFetching = false;if (generation !== branchGeneration) loadTasks(); }
   }
@@ -1239,7 +1239,7 @@
         }
         byId("overview-link").hidden = !capabilities.multi_project;
         document.querySelector('.toplinks a[href="/workflow"]').hidden = capabilities.workflow === false;
-        document.querySelectorAll('.toplinks a[href="/workflow"], .toplinks a[href="/sessions"]').forEach(node => {
+        document.querySelectorAll('.toplinks a[href="/workflow"], .toplinks a[href="/tasks"]').forEach(node => {
           node.dataset.route = node.getAttribute("href");
           node.href = appUrl(node.dataset.route);
         });
@@ -1267,7 +1267,7 @@
     } catch (_) { /* Older local servers expose only the existing status API. */ }
     if (readOnly) {
       byId("access-mode").hidden = false;
-      document.querySelectorAll('.toplinks a[data-route="/workflow"], .toplinks a[data-route="/sessions"], .toplinks a[href="/workflow"], .toplinks a[href="/sessions"]').forEach(node => { node.hidden = true; });
+      document.querySelectorAll('.toplinks a[data-route="/workflow"], .toplinks a[data-route="/tasks"], .toplinks a[href="/workflow"], .toplinks a[href="/tasks"]').forEach(node => { node.hidden = true; });
       document.querySelector(".footnote").textContent = "团队看板每 15 秒读取采集结果；点击“刷新状态”可触发一次采集（连续点击在 30 秒内合并）。任务控制、机器配置及原始私有记录由维护者在本机管理。";
     }
     byId("tasks-panel").hidden = !sessionsEnabled&&!nativeTasksEnabled;
