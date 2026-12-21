@@ -1169,9 +1169,11 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 except (KeyError, IndexError, ValueError):
                     self._json(400, {"error": "Invalid platform, attempt, or tail"})
                 return
-            if target.path in ("/", "/index.html", "/monitor", "/monitor.html", "/workflow", "/workflow.html", "/sessions", "/sessions.html", "/tasks", "/tasks.html", "/devices", "/devices.html", "/runs", "/runs.html"):
+            if target.path in ("/", "/index.html", "/monitor", "/monitor.html", "/workflow", "/workflow.html", "/sessions", "/sessions.html", "/tasks", "/tasks.html", "/devices", "/devices.html", "/runs", "/runs.html", "/vllm", "/vllm.html", "/sglang", "/sglang.html"):
                 filename = ("devices.html" if target.path in ("/devices", "/devices.html") else
                             "runs.html" if target.path in ("/runs", "/runs.html") else
+                            "vllm.html" if target.path in ("/vllm", "/vllm.html") else
+                            "sglang.html" if target.path in ("/sglang", "/sglang.html") else
                             "sessions.html" if target.path in ("/sessions", "/sessions.html") else
                             "tasks.html" if target.path in ("/tasks", "/tasks.html") else
                             "workflow.html" if target.path in ("/workflow", "/workflow.html") else

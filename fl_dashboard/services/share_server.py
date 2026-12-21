@@ -371,6 +371,8 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
     page = Path(index_path or (TEMPLATES / "devices.html")).read_bytes()
     monitor_page = Path(index_path or (TEMPLATES / "index.html")).read_bytes()
     devices_page = (TEMPLATES / "devices.html").read_bytes()
+    vllm_page = (TEMPLATES / "vllm.html").read_bytes()
+    sglang_page = (TEMPLATES / "sglang.html").read_bytes()
     def public_projects():
         return {"projects": [_fields(project.metadata(read_only=True),
                                      {"id", "label", "engine", "default_branch", "github_repo", "sessions", "workflow"})
@@ -458,6 +460,10 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
                 return
             if path in ("/", "/index.html", "/devices", "/devices.html"):
                 self._send(200, page, content_type="text/html; charset=utf-8")
+            elif path in ("/vllm", "/vllm.html"):
+                self._send(200, vllm_page, content_type="text/html; charset=utf-8")
+            elif path in ("/sglang", "/sglang.html"):
+                self._send(200, sglang_page, content_type="text/html; charset=utf-8")
             elif path == "/assets/overview-export.js":
                 asset = ASSETS / "overview-export.js"
                 if not asset.is_file():

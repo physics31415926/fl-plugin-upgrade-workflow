@@ -150,12 +150,10 @@
   </header>
 
   <!-- ── Unified site navigation ────────────────────────────────────────── -->
-  <nav class="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions" class="current" aria-current="page">工作台</a><a href="/runs">运行看板</a></nav>
+  <nav class="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions" class="current" aria-current="page">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
 
   <div class="tabs-nav" role="tablist" aria-label="工作区">
     <button class="tab-btn" role="tab" aria-selected="true"  aria-controls="panel-workflow" id="tab-workflow">Workflow 运行</button>
-    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-tasks"    id="tab-tasks">升级任务</button>
-    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-devices"  id="tab-devices">设备资源</button>
   </div>
 
   <!-- ── PANEL 1: Workflow runs (grouped by type) ───────────────────────── -->
@@ -187,47 +185,6 @@
     <div id="wf-drawer" class="drawer" hidden></div>
   </div>
 
-  <!-- ── PANEL 2: Upgrade tasks ─────────────────────────────────────────── -->
-  <div id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" class="tab-panel" hidden>
-    <div id="tasks-notice" class="notice error" role="alert" hidden></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
-      <h2 style="margin:0;font-size:16px">升级任务</h2>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <input id="task-search" type="search" placeholder="搜索任务…"
-          style="border:1px solid var(--line);border-radius:var(--rs);padding:7px 10px;background:var(--panel);color:var(--ink);min-height:36px;min-width:170px;">
-        <select id="task-status" style="border:1px solid var(--line);border-radius:var(--rs);padding:7px 10px;background:var(--panel);color:var(--ink);min-height:36px;">
-          <option value="">全部状态</option>
-          <option value="running">运行中</option>
-          <option value="waiting_input">等待输入</option>
-          <option value="completed">已完成</option>
-          <option value="failed">失败</option>
-          <option value="interrupted">已中断</option>
-        </select>
-        <select id="task-agent" style="border:1px solid var(--line);border-radius:var(--rs);padding:7px 10px;background:var(--panel);color:var(--ink);min-height:36px;">
-          <option value="">全部 Agent</option>
-          <option value="codex">Codex</option>
-          <option value="claude">Claude Code</option>
-          <option value="flagscale">FlagScale Agent</option>
-        </select>
-        <a id="new-task-link" href="/tasks#new-task" class="btn primary">＋ 新建任务</a>
-      </div>
-    </div>
-    <div id="session-list" class="session-list"></div>
-    <div id="session-detail" class="drawer" style="margin-top:14px" hidden></div>
-  </div>
-
-  <!-- ── PANEL 3: Devices ───────────────────────────────────────────────── -->
-  <div id="panel-devices" role="tabpanel" aria-labelledby="tab-devices" class="tab-panel" hidden>
-    <div id="devices-notice" class="notice error" role="alert" hidden></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
-      <h2 style="margin:0;font-size:16px">设备资源</h2>
-      <div style="display:flex;gap:8px">
-        <button id="refresh-devices" class="btn">刷新采集</button>
-        <a href="/devices" class="btn">完整设备页</a>
-      </div>
-    </div>
-    <div id="device-list" class="device-grid"></div>
-  </div>
 
 </div><!-- /.shell -->
 <script>
@@ -590,48 +547,6 @@
       </div>`;
   }
 
-  async function fetchTasks() {
-    try {
-      const data = await req(projectUrl('/api/codex-sessions'));
-      allSessions = data.sessions || [];
-      renderTaskList();
-      notice('tasks-notice', '');
-    } catch (e) { notice('tasks-notice', '任务数据获取失败：' + e.message, true); }
-  }
-
-  $('task-search').addEventListener('input',  renderTaskList);
-  $('task-status').addEventListener('change', renderTaskList);
-  $('task-agent').addEventListener('change',  renderTaskList);
-
-  /* ── Devices panel ─────────────────────────────────────────────────────── */
-  async function fetchDevices() {
-    try {
-      const data = await req(projectUrl('/api/devices'));
-      const devs = data.devices || data.profiles || [];
-      const list = $('device-list');
-      if (!devs.length) {
-        list.innerHTML = '';
-        const e = el('div', 'empty');
-        e.innerHTML = '<strong>暂无设备</strong>前往设备资源页同步 SSH 配置或刷新采集。';
-        list.append(e); return;
-      }
-      list.replaceChildren(...devs.map(d => {
-        const card = el('div', 'device-card');
-        const name = el('div', 'device-name');
-        name.textContent = d.label || d.ssh_alias || d.id || '未知';
-        const row = el('div', 'device-row');
-        [d.backend && (BACKEND_LABEL[d.backend]||d.backend), d.role, d.host]
-          .filter(Boolean).forEach(t => { const s = el('span'); s.textContent = t; row.append(s); });
-        const avail = el('span', 'pill ' + (d.available===false?'failed':d.available===true?'passed':'idle'));
-        avail.textContent = d.available===false?'不可用':d.available===true?'可用':'未知';
-        card.append(name, row, avail); return card;
-      }));
-      notice('devices-notice', '');
-    } catch (e) { notice('devices-notice', '设备数据获取失败：' + e.message, true); }
-  }
-
-  $('refresh-devices').addEventListener('click', fetchDevices);
-
   /* ── Bootstrap ─────────────────────────────────────────────────────────── */
   async function initialize() {
     try {
@@ -657,12 +572,12 @@
       if (label) { $('project-brand').textContent = label; document.title = 'FL 插件适配工作台 · ' + label; }
     } catch (_) {}
 
-    await Promise.all([fetchWorkflow(), fetchTasks(), fetchDevices()]);
+    await fetchWorkflow();
     $('refresh-ts').textContent = '已就绪 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
   }
 
   initialize();
-  setInterval(() => { fetchWorkflow(); fetchTasks(); fetchDevices(); }, 3000);
+  setInterval(() => { fetchWorkflow(); }, 3000);
 })();
 </script>
 </body>
