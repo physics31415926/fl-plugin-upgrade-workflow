@@ -1134,13 +1134,13 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         if eng.cfg.get("demo_only"):
                             continue
                         try:
-                                state = eng.status()
-                            except Exception as exc:
-                                state = {"status": "error", "error": str(exc)}
-                            state["project_id"] = proj.id
-                            state["label"] = proj.label
-                            state["configured"] = True
-                            runs.append(state)
+                            state = eng.status()
+                        except Exception as exc:
+                            state = {"status": "error", "error": str(exc)}
+                        state["project_id"] = proj.id
+                        state["label"] = proj.label
+                        state["configured"] = True
+                        runs.append(state)
                     self._json(200, {"runs": runs})
                 except Exception as exc:
                     self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Could not read workflow runs: {exc}"})
