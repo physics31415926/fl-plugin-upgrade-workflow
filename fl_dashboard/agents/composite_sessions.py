@@ -194,6 +194,9 @@ class CompositeSessionManager:
                 raise SessionError("Update the original Codex task service before opening this task in the client")
             return {**method(session_id), "provider": provider}
 
+    def link_dsh_session(self, session_id, dsh_session_id):
+        return self._control("link_dsh_session", session_id, dsh_session_id)
+
     def event_history(self, session_id, cursor=None, limit=80):
         provider, manager = self._owner(session_id)
         return {**manager.event_history(session_id, cursor=cursor, limit=limit), "provider": provider}

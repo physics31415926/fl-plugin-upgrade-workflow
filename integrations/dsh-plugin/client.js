@@ -61,7 +61,24 @@ window.__ModuleLoader__.load({
         stopping: 'Stopping',
         cloning: 'Fetching the dashboard…',
         notConfigured: 'Not configured',
-        openDashboard: 'Open dashboard',
+        openDashboard: 'Open web version',
+        workflow: 'Workflow',
+        chooseProject: 'Select project',
+        projectReady: 'Configured',
+        runHead: ['Project','Status','Current stage','Target','Plugin base','Run ID','Steps','Backends',''],
+        runCollapse: 'Collapse',
+        runDetails: 'Details',
+        runMode: 'Run mode',
+        branchHint: '(select the target branch)',
+        versionHint: '(type or select)',
+        backendHint: '(filter machines by vendor)',
+        progressTitle: 'Branch adaptation progress',
+        progressHint: 'Review integration, CI and acceptance results for each backend.',
+        branchStats: ['Merged backends','Adaptation CI passed','Acceptance passed','Scenario coverage'],
+        deviceTitle: 'Device status',
+        deviceHint: 'Available validation devices. Refresh to collect the latest data.',
+        deviceFull: 'Full device list',
+        deviceCards: 'Device cards',
         adopted: 'External',
         adoptedHint: 'This dashboard was started outside the plugin, so it is read here but not managed.',
         collecting: 'Collecting',
@@ -283,6 +300,13 @@ window.__ModuleLoader__.load({
         wfRuns: 'Workflow runs',
         launchOpen: 'New workflow',
         launchTitle: 'Configure workflow',
+        wfAdapt: 'Single backend adaptation',
+        wfChooseBackend: 'Select one backend for this task.',
+        wfQueued: 'Request submitted. Check the run for the result.',
+        wfModels: 'Check the original session, then specify the approved models and test scope. No implicit device permission.',
+        wfConfirm: 'Confirm scope and continue',
+        wfMissing: 'Session unavailable or archived',
+        wfPR: 'PR description template',
         wfType: 'Workflow type',
         wfUpgrade: 'Upgrade',
         wfExecutor: 'Executor',
@@ -297,13 +321,17 @@ window.__ModuleLoader__.load({
         wfFlagCost: 'Starts FlagScale, creates a worktree and reserves the machine. No Harness prompt is sent.',
         launchDone: 'Submitted',
         wfOpen: 'Open session',
+        wfLink: 'Link this session to the dashboard task',
+        wfLinked: 'Linked to dashboard task',
+        wfStatus: { waiting_approval: 'Awaiting approval', accepted: 'Accepted', missing: 'Unavailable', disconnected: 'Disconnected', interrupted: 'Interrupted', idle: 'Idle', pending: 'Pending', preparing: 'Preparing', queued: 'Queued', running: 'Running', passed: 'Passed', completed: 'Completed', failed: 'Failed', blocked: 'Blocked', paused: 'Paused', pausing: 'Pausing', cancelling: 'Cancelling', cancelled: 'Cancelled', simulated: 'Simulated', skipped: 'Skipped', ready_for_integration: 'Integration', error: 'Error', unknown: 'Unknown' },
+        deviceVerdict: { free: 'Free', partial: 'Partial', busy: 'Busy', offline: 'Offline' },
         wfCheckSession: 'Session created. Check it before retrying.',
         wfSessions: 'Workspace sessions',
         wfNoSessions: 'No active conversations in this workspace.',
         wfIdle: 'Idle',
         wfBase: 'Plugin base',
-        wfEmpty: 'No dashboard workflow records for this project. Harness progress is in the workspace sessions.',
-        wfStats: ['Total runs','Running','Passed','Needs attention','Integration'],
+        wfEmpty: 'No workflow runs yet',
+        wfStats: ['Total runs','Running','Passed','Needs attention','Approval'],
         wfStages: ['Preflight','CUDA adapt','CUDA test','Backends','Gate'],
         launchBackend: 'Backend',
         launchPickBackend: 'All backends',
@@ -407,7 +435,24 @@ window.__ModuleLoader__.load({
         stopping: '停止中',
         cloning: '正在拉取看板…',
         notConfigured: '尚未配置',
-        openDashboard: '打开看板',
+        openDashboard: '打开网页版',
+        workflow: '工作流',
+        chooseProject: '选择项目',
+        projectReady: '已配置',
+        runHead: ['项目','状态','当前阶段','目标版本','插件基线','运行编号','步骤概览','Backends',''],
+        runCollapse: '收起',
+        runDetails: '详情',
+        runMode: '运行模式',
+        branchHint: '（选择要运行升级的分支）',
+        versionHint: '（可手动输入或从下拉选取）',
+        backendHint: '（按硬件厂商筛选机器）',
+        progressTitle: '分支适配进展',
+        progressHint: '查看各 backend 的代码合入、CI 和验收结果。',
+        branchStats: ['已合入 backend','适配 CI 通过','验收通过','逐项场景覆盖'],
+        deviceTitle: '设备状态',
+        deviceHint: '当前可用的验证设备。点击“刷新设备”同步最新信息。',
+        deviceFull: '完整设备列表',
+        deviceCards: '设备卡片',
         adopted: '外部',
         adoptedHint: '该看板不是由插件启动的，这里只读取状态，不做进程管理。',
         collecting: '采集中',
@@ -561,7 +606,7 @@ window.__ModuleLoader__.load({
         sumCiFailed: count => `CI 失败 ${count}`,
         sumGateStale: count => `门禁过期 ${count}`,
         gateStaleSumHint: '这些后端的门禁证据只对应旧提交，需要在当前 HEAD 上重新跑门禁。',
-        refreshDevices: '重新采集设备',
+        refreshDevices: '刷新设备',
         refreshDevicesHint: '通过 SSH 连到本项目的所有 GPU 机器重读计数。后台运行；已有采集在进行时会被忽略。',
         collectionNote: '后台采集在看板进程内运行，随看板一起启动：分支快照约每分钟一次，设备读数每 5 分钟一次。没有单独的开关，这个按钮只是不等下一轮。',
         // 工作区
@@ -628,27 +673,38 @@ window.__ModuleLoader__.load({
         wfRuns: 'Workflow 运行',
         launchOpen: '新建 Workflow',
         launchTitle: '配置 Workflow 运行',
+        wfAdapt: '单后端适配',
+        wfChooseBackend: '单后端适配需要选择一个目标后端。',
+        wfQueued: '请求已提交，请查看运行状态。',
+        wfModels: '请先查看原会话，再填写确认的新增模型与测试范围。不会自动授权使用设备。',
+        wfConfirm: '确认范围并继续',
+        wfMissing: '原会话不可用或已归档',
+        wfPR: 'PR 描述模板',
         wfType: 'Workflow 类型',
-        wfUpgrade: '升级',
+        wfUpgrade: '版本升级',
         wfExecutor: '执行方式',
         wfNative: 'Harness 原生会话',
         wfNeedBranch: '请在上方选择目标分支。',
         wfHead: '插件仓库 HEAD',
         wfOptional: '可选',
-        wfDry: '模拟运行 · 仅检查表单，不创建会话或任务',
+        wfDry: '模拟运行（dry-run）· 仅检查表单',
         wfCheck: '检查配置',
         wfChecked: '表单检查通过，未启动运行。',
-        wfNativeCost: '向项目工作区的新会话发送目标，使用 Harness 当前模型。所选机器作为提示信息，不会自动占用机器。',
+        wfNativeCost: '使用当前模型在项目工作区新建会话，所选机器不自动预留。',
         wfFlagCost: '启动 FlagScale，创建 worktree 并占用机器。不会向 Harness 重复发送任务。',
         launchDone: '已提交',
         wfOpen: '打开会话',
+        wfLink: '关联到看板任务',
+        wfLinked: '已关联看板任务',
+        wfStatus: { waiting_approval: '待人工确认', accepted: '已接收', missing: '会话不可用', disconnected: '未连接', interrupted: '已中断', idle: '空闲', pending: '等待中', preparing: '准备中', queued: '排队中', running: '运行中', passed: '已通过', completed: '已完成', failed: '失败', blocked: '阻塞', paused: '已暂停', pausing: '暂停中', cancelling: '取消中', cancelled: '已取消', simulated: '模拟运行', skipped: '已跳过', ready_for_integration: '待汇合验收', error: '错误', unknown: '未知' },
+        deviceVerdict: { free: '空闲', partial: '部分空闲', busy: '占用中', offline: '离线' },
         wfCheckSession: '会话已创建，请先查看会话再决定是否重试。',
         wfSessions: '工作区会话',
         wfNoSessions: '这个工作区暂无未归档会话。',
         wfIdle: '空闲',
         wfBase: '插件基线',
-        wfEmpty: '当前项目暂无看板工作流记录。原生任务进度请查看工作区会话。',
-        wfStats: ['运行总数','运行中','已通过','失败/待处理','待汇合验收'],
+        wfEmpty: '暂无 Workflow 运行数据',
+        wfStats: ['运行总数','运行中','已通过','失败/待处理','待人工确认'],
         wfStages: ['预检','CUDA 适配','CUDA 验收','Backend','最终门禁'],
         launchBackend: '目标 Backend',
         launchPickBackend: '全部后端',
@@ -750,8 +806,14 @@ window.__ModuleLoader__.load({
         VIEW_CACHE.has(slot) ? VIEW_CACHE.get(slot) : initial
       ))
       const update = React.useCallback(next => {
+        // Opening a session can unmount the panel before React flushes updates.
+        if (typeof next !== 'function') {
+          VIEW_CACHE.set(slot, next)
+          setValue(next)
+          return
+        }
         setValue(previous => {
-          const resolved = typeof next === 'function' ? next(previous) : next
+          const resolved = next(previous)
           VIEW_CACHE.set(slot, resolved)
           return resolved
         })
@@ -858,6 +920,332 @@ window.__ModuleLoader__.load({
       })
       return palette
     }
+
+    // Generated from web/templates/sessions.html by node scripts/sync_dsh_styles.cjs.
+    const WEB_CSS = `.flup-root {
+    & {
+      color-scheme: light;
+      font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      --bg:#f4f7fb; --panel:#ffffff; --ink:#18243a; --muted:#64748b;
+      --line:#e1e8f0; --soft:#f8fafd; --accent:#315bdb; --a-soft:#e8eeff;
+      --ok:#077c50; --ok-bg:#e2f5ec; --warn:#906010; --warn-bg:#fff1d5;
+      --err:#ab3447; --err-bg:#fce9eb; --shadow:0 2px 10px rgba(25,45,76,.07);
+      --r:10px; --rs:7px;
+    }
+    @media(prefers-color-scheme:dark){&{color-scheme:dark;--bg:#101827;--panel:#1b2637;--ink:#edf2f9;--muted:#a0aec2;--line:#334257;--soft:#172232;--accent:#9bb8ff;--a-soft:#1d395f;--ok:#3ecf8e;--ok-bg:#0a2e1e;--warn:#f7cd83;--warn-bg:#493921;--err:#ffadb6;--err-bg:#4a2934;--shadow:none;}}
+    *,*::before,*::after{box-sizing:border-box;}
+    &{margin:0;color:var(--ink);background:var(--bg);}
+    button,input,select,textarea{font:inherit;}
+    a{color:var(--accent);text-decoration:none;}
+    a:hover{text-decoration:underline;}
+    :focus-visible{outline:3px solid #95b5ff;outline-offset:2px;}
+
+    /* ── Shell & nav ───────────────────────────────────────────────────── */
+    .shell{max-width:1480px;margin:auto;padding:0 28px 56px;}
+    .topbar{min-height:72px;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:10px 0;border-bottom:1px solid var(--line,#e0e7ef)}
+    .brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;letter-spacing:-.02em;}
+    .mark{display:grid;place-items:center;width:34px;height:34px;color:white;border-radius:var(--r);background:linear-gradient(145deg,#204cbd,#6c8ef3);box-shadow:0 4px 12px #305bd330;flex-shrink:0;}
+    .sitenav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-bottom:20px;}
+    .sitenav button{color:var(--muted);font-size:13px;padding:6px 11px;border-radius:var(--rs);display:inline-flex;align-items:center;white-space:nowrap;min-height:34px;}
+    .sitenav button:hover{color:var(--ink);background:var(--a-soft);text-decoration:none;}
+    .sitenav button.current{color:var(--accent);background:var(--a-soft);font-weight:650;}
+    .topright{display:flex;align-items:center;gap:10px;font-size:13px;}
+    .topright select{border:1px solid var(--line);border-radius:var(--rs);padding:5px 8px;background:var(--panel);color:var(--ink);min-height:34px;}
+    .refresh-ts{font-size:11px;color:var(--muted);}
+
+    /* ── Tabs ──────────────────────────────────────────────────────────── */
+    .tabs-nav{display:flex;gap:2px;border-bottom:2px solid var(--line);margin-bottom:24px;flex-wrap:wrap;}
+    .tab-btn{background:none;border:none;border-bottom:2px solid transparent;margin-bottom:-2px;padding:10px 18px;color:var(--muted);font-size:14px;font-weight:650;cursor:pointer;border-radius:var(--rs) var(--rs) 0 0;white-space:nowrap;transition:color .12s;}
+    .tab-btn:hover{color:var(--ink);background:var(--a-soft);}
+    .tab-btn[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent);}
+    .tab-panel[hidden]{display:none;}
+
+    /* ── Buttons ───────────────────────────────────────────────────────── */
+    .btn{min-height:36px;padding:7px 13px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel);color:var(--ink);cursor:pointer;font-size:12px;font-weight:650;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;text-decoration:none;}
+    .btn:hover:not(:disabled){background:var(--a-soft);border-color:#9eb6e8;}
+    .btn.primary{color:white;background:var(--accent);border-color:var(--accent);}
+    .btn.primary:hover:not(:disabled){background:#234bc4;}
+    .btn.small{min-height:30px;padding:4px 9px;font-size:11px;}
+    .btn:disabled{opacity:.5;cursor:not-allowed;}
+
+    /* ── Cards ─────────────────────────────────────────────────────────── */
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;}
+    .card-head{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;}
+    .card-head h2{margin:0;font-size:15px;}
+
+    /* ── Stats ─────────────────────────────────────────────────────────── */
+    .stats-row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px;}
+    .stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 18px;min-width:100px;flex:1;box-shadow:var(--shadow);}
+    .stat-val{font-size:24px;font-weight:700;line-height:1;}
+    .stat-lbl{font-size:11px;color:var(--muted);margin-top:4px;}
+
+    /* ── Pills ─────────────────────────────────────────────────────────── */
+    .pill{display:inline-flex;padding:3px 8px;border-radius:99px;font-size:10px;font-weight:700;white-space:nowrap;color:var(--muted);background:var(--line);}
+    .pill.running{color:#275eac;background:var(--a-soft);}
+    .pill.passed{color:var(--ok);background:var(--ok-bg);}
+    .pill.failed{color:var(--err);background:var(--err-bg);}
+    .pill.waiting{color:var(--warn);background:var(--warn-bg);}
+
+    /* ── Table ─────────────────────────────────────────────────────────── */
+    .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+    table{width:100%;border-collapse:collapse;font-size:13px;}
+    th{text-align:left;padding:8px 12px;color:var(--muted);font-size:11px;font-weight:650;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--soft);}
+    td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:middle;}
+    tr:last-child td{border-bottom:0;}
+    tr.selected>td{background:color-mix(in srgb,var(--a-soft) 70%,transparent);}
+    tbody tr:hover>td{background:color-mix(in srgb,var(--a-soft) 40%,transparent);cursor:pointer;}
+    .mono{font-family:"Cascadia Code",Consolas,monospace;font-size:11px;}
+    /* group header rows */
+    .group-row td{padding:6px 12px;font-size:11px;font-weight:700;color:var(--muted);background:var(--soft);border-bottom:1px solid var(--line);cursor:default;}
+    .group-row:hover>td{background:var(--soft)!important;cursor:default;}
+
+    /* ── Step chips ────────────────────────────────────────────────────── */
+    .chips{display:flex;gap:0;align-items:center;flex-wrap:nowrap;}
+    .chip{display:flex;flex-direction:column;align-items:center;gap:2px;}
+    .chip-dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);background:var(--soft);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;transition:border-color .15s,background .15s;}
+    .chip-lbl{font-size:9px;color:var(--muted);white-space:nowrap;text-align:center;max-width:46px;line-height:1.2;}
+    .chip-conn{width:14px;height:2px;background:var(--line);flex-shrink:0;margin-bottom:12px;}
+    .chip.done .chip-dot{border-color:var(--ok);background:var(--ok-bg);color:var(--ok);}
+    .chip.done .chip-lbl{color:var(--ok);}
+    .chip.active .chip-dot{border-color:var(--accent);background:var(--a-soft);color:var(--accent);}
+    .chip.active .chip-lbl{color:var(--accent);font-weight:650;}
+    .chip.fail .chip-dot{border-color:var(--err);background:var(--err-bg);color:var(--err);}
+    .chip.fail .chip-lbl{color:var(--err);}
+    .chip.skip .chip-dot{opacity:.3;}
+    .chip.skip .chip-lbl{opacity:.35;}
+    .chip-conn.done{background:var(--ok);}
+    .chip-conn.active{background:var(--accent);}
+
+    /* ── Drawer ────────────────────────────────────────────────────────── */
+    .drawer{background:var(--soft);border:1px solid var(--line);border-radius:var(--r);margin-top:10px;padding:18px 20px;}
+    .meta-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 20px;font-size:12px;margin-bottom:16px;}
+    .meta-grid dt{color:var(--muted);margin-bottom:2px;}
+    .meta-grid dd{margin:0;overflow-wrap:anywhere;}
+    .plat-table{width:100%;font-size:12px;border-collapse:collapse;}
+    .plat-table th,.plat-table td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);}
+    .plat-table th{font-size:10px;color:var(--muted);font-weight:650;background:var(--panel);}
+    .log-box{background:#0d1117;color:#e6edf3;border-radius:var(--rs);padding:12px 14px;font:12px/1.6 "Cascadia Code",Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow-y:auto;margin-top:12px;}
+
+    /* ── Notice ────────────────────────────────────────────────────────── */
+    .notice{font-size:12px;padding:10px 14px;border-radius:var(--rs);border:1px solid var(--line);background:var(--panel);margin-bottom:14px;}
+    .notice.error{color:var(--err);background:var(--err-bg);border-color:color-mix(in srgb,var(--err) 30%,transparent);}
+    .notice[hidden]{display:none;}
+
+    /* ── Session cards ─────────────────────────────────────────────────── */
+    .session-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:9px;}
+    .session-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:13px 15px;cursor:pointer;box-shadow:var(--shadow);}
+    .session-card:hover{border-color:#9eb6e8;}
+    .session-card.selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--a-soft);}
+    .sc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:5px;}
+    .sc-top strong{font-size:13px;overflow-wrap:anywhere;}
+    .sc-sub{font-size:11px;color:var(--muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+
+    /* ── Device cards ──────────────────────────────────────────────────── */
+    .device-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;}
+    .device-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow);}
+    .device-name{font-size:13px;font-weight:650;margin-bottom:5px;overflow-wrap:anywhere;}
+    .device-row{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11px;color:var(--muted);margin-top:5px;}
+
+    /* ── Empty ─────────────────────────────────────────────────────────── */
+    .empty{border:1px dashed var(--line);border-radius:var(--r);padding:36px 24px;text-align:center;color:var(--muted);background:var(--panel);}
+    .empty strong{display:block;color:var(--ink);font-size:15px;margin-bottom:6px;}
+
+    /* ── New-workflow form panel ────────────────────────────────────────── */
+    /* project selector row */
+    .nwf-proj-row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px;}
+    .nwf-proj-btn{display:flex;align-items:center;gap:8px;
+      padding:9px 16px;border:2px solid var(--line);border-radius:var(--r);
+      background:var(--panel);cursor:pointer;box-shadow:var(--shadow);
+      transition:border-color .12s,background .12s;white-space:nowrap;}
+    .nwf-proj-btn:hover:not(.disabled){border-color:#9eb6e8;background:var(--a-soft);}
+    .nwf-proj-btn.selected{border-color:var(--accent);background:var(--a-soft);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 15%,transparent);}
+    .nwf-proj-btn.disabled{opacity:.5;cursor:not-allowed;}
+    .nwf-proj-btn-name{font-size:13px;font-weight:650;color:var(--ink);}
+    .nwf-proj-btn-status{font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;}
+    .nwf-proj-btn-status.ok{color:var(--ok);background:var(--ok-bg);}
+    .nwf-proj-btn-status.err{color:var(--err);background:var(--err-bg);}
+    /* main form */
+    .nwf-form-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:24px 28px;box-shadow:var(--shadow);max-width:720px;}
+    .nwf-form-card h3{font-size:15px;margin:0 0 20px;padding-bottom:12px;border-bottom:1px solid var(--line);}
+    .nwf-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 24px;}
+    @container (max-width:640px){.nwf-form-grid{grid-template-columns:1fr;}}
+    .field{display:flex;flex-direction:column;gap:5px;margin-bottom:16px;}
+    .field label{font-size:12px;font-weight:650;color:var(--muted);}
+    .field input[type=text],.field select{border:1px solid var(--line);border-radius:var(--rs);padding:8px 10px;background:var(--soft);color:var(--ink);font-size:13px;width:100%;}
+    .field input[type=text]:focus,.field select:focus{outline:3px solid #95b5ff;outline-offset:1px;border-color:var(--accent);}
+    .field input:disabled,.field select:disabled{opacity:.5;cursor:not-allowed;}
+    .field .hint{font-size:11px;color:var(--muted);font-weight:400;}
+    .field-full{grid-column:1/-1;}
+    .nwf-section-label{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.04em;margin:0 0 10px;}
+    .toggle-row{display:flex;align-items:center;gap:10px;padding:8px 0;}
+    .toggle-row input[type=checkbox]{width:16px;height:16px;cursor:pointer;flex-shrink:0;}
+    .toggle-row span{font-size:13px;font-weight:400;}
+    .nwf-actions{display:flex;gap:10px;align-items:center;margin-top:8px;grid-column:1/-1;}
+    .nwf-submit{min-width:160px;}
+    .nwf-result{margin-top:14px;font-size:12px;padding:10px 14px;border-radius:var(--rs);background:var(--ok-bg);color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 30%,transparent);grid-column:1/-1;}
+    .nwf-result.err{background:var(--err-bg);color:var(--err);border-color:color-mix(in srgb,var(--err) 30%,transparent);}
+    .nwf-result[hidden]{display:none;}
+
+    @container (max-width:700px){
+      .shell{padding:0 14px 36px;}
+      .stat{min-width:80px;padding:10px 12px;}
+      .stat-val{font-size:20px;}
+      .tab-btn{padding:8px 11px;font-size:12px;}
+      th,td{padding:8px;}
+      .sitenav button{padding:5px 8px;font-size:12px;}
+    }
+    .drawer pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 monospace;}
+    .drawer-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:14px;}
+    .drawer-grid dt{font-size:12px;color:var(--muted);}
+    .drawer-grid dd{margin:0;overflow-wrap:anywhere;}
+    .field textarea{color:var(--ink);background:var(--soft);border:1px solid var(--line);padding:8px 10px;border-radius:var(--rs);resize:vertical;}
+    .drawer details{margin-top:14px;}
+    .drawer summary{cursor:pointer;}
+    .run-list{display:grid;gap:12px;}
+    .run-item{min-width:0;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;}
+    .run-toggle{border:0;display:block;width:100%;padding:16px 20px 18px;cursor:pointer;text-align:left;color:var(--ink);background:transparent;}
+    .run-toggle:hover,.run-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--a-soft) 28%,var(--panel));}
+    .run-toggle:focus-visible{outline-offset:-3px;}
+    .run-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;margin-bottom:16px;}
+    .run-top strong{font-size:15px;font-weight:650;}
+    .run-more{display:flex;gap:6px;align-items:center;margin-left:auto;color:var(--accent);font-size:12px;}
+    .run-more::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:-3px 3px 0;}
+    .run-toggle[aria-expanded=true] .run-more::after{transform:rotate(225deg);margin-top:3px;}
+    .run-item .drawer{margin:0;padding:18px 20px;border-width:1px 0 0;border-radius:0;}
+    .run-item .drawer[hidden]{display:none;}
+    .run-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+    .run-summary h2{margin:0;font-weight:650;font-size:15px;}
+    .run-metrics{display:flex;flex-wrap:wrap;gap:10px;align-items:center;color:var(--muted);font-size:12px;}
+    .run-metrics .stats-row{gap:12px;margin:0;}
+    .run-metrics .stat{display:flex;align-items:center;flex-direction:row-reverse;gap:4px;padding:0;background:none;box-shadow:none;min-width:0;flex:none;border:none;}
+    .run-metrics .stat-val{font-size:13px;}
+    .run-metrics .stat-lbl{font-size:12px;margin:0;white-space:nowrap;}
+    .run-toggle .chips{display:flex;align-items:start;justify-content:space-between;}
+    .run-toggle .chip{flex:1;min-width:0;gap:7px;position:relative;}
+    .run-toggle .chip-conn{display:none;}
+    .run-toggle .chip:not(:last-child)::before{content:"";position:absolute;height:2px;top:13px;left:50%;width:100%;background:var(--line);}
+    .run-toggle .chip.done::before{background:var(--ok);}
+    .run-toggle .chip-dot{position:relative;width:28px;height:28px;opacity:1;font-size:12px;border-width:1px;font-weight:650;box-shadow:0 0 0 5px var(--panel);color:var(--muted);z-index:1;}
+    .run-toggle .chip-lbl{max-width:none;white-space:normal;overflow-wrap:anywhere;opacity:1;line-height:1.45;font-size:12px;padding:0 3px;}
+    .run-toggle .chip.active .chip-dot{background:#315bdb;color:white;border-color:#315bdb;}
+    .run-toggle .chip.review .chip-dot{background:var(--warn-bg);color:var(--warn);border-color:var(--warn);}
+    .run-toggle .chip.review .chip-lbl{color:var(--warn);font-weight:650;}
+    .run-toggle .chip.done .chip-dot{color:var(--ok);}
+    .run-toggle .chip.fail .chip-dot{color:var(--err);}
+    @container (max-width:720px){
+      .run-toggle{padding:14px;}
+      .run-toggle .chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+      .run-toggle .chip{flex-direction:row;gap:4px;}
+      .run-toggle .chip-lbl{text-align:left;}
+      .run-toggle .chip-dot{flex-shrink:0;width:23px;height:23px;}
+      .run-toggle .chip:not(:last-child)::before{display:none;}
+      .run-metrics .refresh-ts{display:none;}
+    }
+}`
+
+    // Integrate native actions into the web shell. All rules stay inside
+    // the panel, including the container queries used by narrow sidebars.
+    const PANEL_CSS = `
+.flup-root {
+  container-type: inline-size;
+  display: block;
+  overflow: auto;
+  height: 100%;
+  min-width: 0;
+  --flup-surface: var(--bg);
+  --flup-surface-1: var(--panel);
+  --flup-surface-2: var(--soft);
+  --flup-accent: var(--accent);
+  --flup-ink: var(--accent);
+  --flup-fill: #315bdb;
+  --flup-wash-brand: var(--a-soft);
+  --dsw-alias-label-primary: var(--ink);
+  --dsw-alias-label-secondary: var(--muted);
+  --dsw-alias-border-l1: var(--line);
+  --dsw-alias-border-l2: var(--line);
+  --dsw-alias-bg-base: var(--bg);
+  --dsw-alias-bg-layer-1: var(--panel);
+  --dsw-alias-bg-layer-2: var(--soft);
+  --dsw-alias-brand-primary: var(--accent);
+  --dsw-alias-state-success-primary: var(--ok);
+  --dsw-alias-state-warn-primary: var(--warn);
+  --dsw-alias-state-error-primary: var(--err);
+
+  .shell { width: 100%; }
+  .topbar, .topright, .nwf-actions { flex-wrap: wrap; }
+  .topright { gap: 7px; }
+  .topright .flup-btn { font-weight: 600; min-height: 32px; padding: 5px 10px; border-radius: var(--rs); }
+  .sitenav button { background: none; border: none; cursor: pointer; }
+  .sitenav button:last-child { margin-left: auto; }
+  .flup-body { overflow-x: auto; padding: 0; }
+  .flup-sub, .flup-filter-inset { padding-inline: 0; }
+  .flup-sub { border-bottom: 0; }
+  .flup-card, .flup-table { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
+  .flup-table { border-collapse: separate; border-spacing: 0; overflow: hidden; font-size: 13px; }
+  .flup-table th, .flup-table td { padding: 10px 12px; text-align: left; }
+  .flup-table th { background: var(--soft); font-size: 11px; font-weight: 650; }
+  .flup-table td { overflow-wrap: anywhere; }
+  .flup-btn-primary, .btn.primary { background: #315bdb; color: white; }
+  .flup-btn-primary:hover:not(:disabled) { background: #234bc4; }
+  .flup-btn, .flup-input, .flup-select { font-size: 13px; }
+  .flup-summary { margin-bottom: 14px; }
+  .nwf-form-grid { padding: 0; margin: 0; border: none; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nwf-form-grid .field { min-width: 0; }
+  .nwf-form-grid :is(select,input,textarea) { min-width: 0; }
+  .field textarea { resize: vertical; padding: 8px 10px; background: var(--soft); border-radius: var(--rs); border: 1px solid var(--line); color: var(--ink); font-size: 13px; width: 100%; }
+  .nwf-actions small { flex: 1; min-width: 160px; color: var(--muted); font-size: 11px; }
+  .nwf-submit { justify-content: center; }
+  .nwf-result { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .stats-row .stat:nth-child(2) { color: var(--accent); }
+  .stats-row .stat:nth-child(3) { color: var(--ok); }
+  .stats-row .stat:nth-child(4) { color: var(--err); }
+  .stats-row .stat:nth-child(5) { color: var(--warn); }
+  .wf-empty { text-align: center; color: var(--muted); padding: 28px; }
+  .session-card { text-align: left; color: var(--ink); min-width: 0; }
+  .session-card .sc-top { margin-bottom: 0; }
+  .session-item { display: grid; gap: 6px; min-width: 0; }
+  .section-title { font-size: 15px; font-weight: 650; margin: 22px 0 12px; }
+  .device-heading { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: space-between; }
+  .device-heading h2 { margin: 0; font-size: 18px; font-weight: 700; }
+  .device-heading p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  .device-grid { grid-template-columns: repeat(auto-fill,minmax(min(100%,260px),1fr)); }
+  .device-card .device-row { gap: 8px; }
+  .device-card .device-name { font-weight: 650; }
+  .device-card .flup-num { margin-left: auto; }
+  .hero { padding: 21px 24px; border-radius: 13px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .hero-content, .hero-actions, .hero-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .hero-content { justify-content: space-between; gap: 20px; }
+  .hero-content h1 { font-size: 28px; font-weight: 700; margin: 5px 0 7px; line-height: 1.15; letter-spacing: -.025em; overflow-wrap: anywhere; }
+  .hero-content p { font-size: 13px; margin: 0; color: var(--muted); }
+  .hero-actions { align-items: end; }
+  .hero-actions select, .hero-actions button { min-height: 40px; border-radius: 8px; padding: 7px 12px; }
+  .hero-actions select { min-width: 160px; max-width: 100%; background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
+  .hero-actions label { display: grid; gap: 5px; min-width: 0; }
+  .eyebrow { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .hero-meta { border-top: 1px solid var(--line); padding-top: 13px; margin-top: 16px; color: var(--muted); font-size: 12px; gap: 8px 20px; }
+  .hero-meta strong { color: var(--ink); }
+  .branch-stats { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin: 14px 0; }
+  .branch-stats .stat { box-shadow: none; min-width: 0; }
+  .branch-stats .stat-val { margin-top: 8px; }
+  .branch-stats .stat-lbl { margin: 0; font-size: 12px; }
+  .project-nav { margin: 14px 0; }
+  .table-wrap { max-width: 100%; }
+  .session-list { grid-template-columns: repeat(auto-fill,minmax(min(100%,250px),1fr)); }
+  .drawer pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+  @container (max-width: 740px) {
+    .topbar { gap: 10px; }
+    .branch-stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .sitenav button:last-child { margin-left: 0; }
+    .hero { padding: 16px; }
+    .flup-grid { grid-template-columns: 1fr; }
+  }
+  @container (max-width: 640px) {
+    .nwf-form-grid { grid-template-columns: minmax(0,1fr); }
+    .nwf-form-card { padding: 16px; }
+    .flup-line { flex-wrap: wrap; }
+  }
+}
+`
 
     const CSS = `
 .flup-root {
@@ -1032,7 +1420,7 @@ window.__ModuleLoader__.load({
 .flup-pr-title { flex: 1; min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
 /* Fields that belong to the checkbox above them, indented to say so. */
 .flup-nest { margin-left: var(--flup-s4); }
-.flup-rail-empty { padding: 0 var(--flup-s3); }
+
 /*
  * A cell that spaces its own tags.
  *
@@ -1041,29 +1429,6 @@ window.__ModuleLoader__.load({
  * the text's own line rather than floating against the cell's box.
  */
 .flup-tags { display: flex; align-items: baseline; gap: var(--flup-s1); flex-wrap: wrap; }
-.flup-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; margin: var(--flup-s3) 0 var(--flup-s4); }
-.flup-metrics > div { padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--flup-r2); background: var(--flup-surface-2); }
-.flup-metrics strong { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-.flup-metrics > div:nth-child(2) strong { color: var(--dsw-alias-brand-primary); }
-.flup-metrics > div:nth-child(3) strong { color: var(--dsw-alias-state-success-primary); }
-.flup-metrics > div:nth-child(4) strong { color: var(--dsw-alias-state-error-primary); }
-.flup-metrics > div:nth-child(5) strong { color: var(--dsw-alias-state-warn-primary); }
-.flup-session { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
-.flup-session .flup-link { overflow-wrap: anywhere; text-align: left; }
-.flup-wf-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--flup-s4); border: 0; padding: 0; margin: var(--flup-s4) 0; min-width: 0; }
-.flup-wf-form .flup-field { gap: var(--flup-s1); min-width: 0; overflow-wrap: anywhere; }
-.flup-wf-form select { width: 100%; }
-.flup-wide { grid-column: 1 / -1; }
-.flup-pipe { display: flex; align-items: flex-start; padding: 10px 0 16px; overflow-x: auto; }
-.flup-node.active { color: var(--dsw-alias-brand-primary); }
-.flup-node.active .flup-node-dot { background: var(--flup-surface-2); }
-.flup-node { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 58px; }
-.flup-node-dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; display: flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 700; }
-.flup-node-lbl { font-size: 10px; color: var(--dsw-alias-label-secondary); white-space: nowrap; text-align: center; }
-.flup-node-conn { width: 14px; height: 2px; background: var(--dsw-alias-border-l1); flex-shrink: 0; margin-top: 8px; }
-.flup-node-conn.done { background: currentColor; }
-.flup-node.pending { opacity: .45; }
-.flup-node.pending .flup-node-dot { border-style: dashed; }
 
 /*
  * Motion is used for three things only: to show that something is genuinely
@@ -1088,9 +1453,6 @@ window.__ModuleLoader__.load({
   from { background-position: 200% 0; }
   to { background-position: -200% 0; }
 }
-@keyframes flup-grow {
-  from { transform: scaleX(0); }
-}
 /*
  * A dashboard that animates is a dashboard someone has to sit in front of.
  * Honour the OS setting: drop every animation and transition, and leave the
@@ -1104,80 +1466,7 @@ window.__ModuleLoader__.load({
     transition-duration: 0.001ms !important;
   }
 }
-.flup-head {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 14px 20px; border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-.flup-title { font-size: 15px; font-weight: 600; margin: 0; }
 .flup-spacer { flex: 1 1 auto; }
-.flup-split { display: flex; flex: 1 1 auto; min-height: 0; }
-.flup-rail {
-  flex: none; width: 184px; border-right: 1px solid var(--dsw-alias-border-l1);
-  padding: 10px 8px; overflow: auto; display: flex; flex-direction: column; gap: 2px;
-}
-/* Every control carries a visible border so it reads as clickable without
-   hover. The active item is marked by a brand-colored border plus a left bar,
-   which survives a theme where layer backgrounds sit close together. */
-.flup-rail-btn {
-  appearance: none; font: inherit; text-align: left; cursor: pointer;
-  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--flup-r2);
-  background: var(--flup-surface-1); color: var(--dsw-alias-label-primary);
-  padding: 7px 10px 7px 9px; border-left-width: 3px;
-  display: flex; flex-direction: column; gap: 1px; width: 100%;
-  transition: background 140ms var(--flup-ease), border-color 140ms var(--flup-ease), transform 140ms var(--flup-ease);
-}
-.flup-rail-btn:hover { background: var(--flup-surface-2); transform: translateX(1px); }
-.flup-rail-btn:active { transform: translateX(1px) scale(0.99); }
-.flup-rail-btn[aria-current="true"] {
-  background: var(--flup-surface-2); background: var(--flup-wash-brand);
-  font-weight: 500; border-color: var(--flup-ink);
-}
-.flup-rail-btn:focus-visible { outline: 2px solid var(--flup-ink); outline-offset: 1px; }
-/*
- * The deploy entry sits apart from the project list, because it acts on the
- * dashboard itself rather than on a project. It carries the brand fill while
- * nothing is configured, since the panel is empty until it is used, and falls
- * back to an outline once a dashboard exists and it is merely available.
- */
-.flup-rail-cta {
-  border-color: var(--flup-ink);
-  color: var(--flup-ink);
-  font-weight: 500;
-}
-.flup-rail-cta-urgent {
-  background: var(--flup-fill);
-  border-color: var(--flup-ink);
-  color: var(--flup-on-brand);
-  font-weight: 500;
-}
-.flup-rail-cta-urgent:hover { background: var(--flup-fill); filter: brightness(1.08); }
-.flup-rail-cta-urgent .flup-rail-sub { color: var(--flup-on-brand); opacity: 0.85; }
-.flup-rail-sub { font-size: 11px; color: var(--dsw-alias-label-secondary); font-weight: 400; }
-/*
- * Separates the project entries from the fleet entry below them. The two
- * groups answer different questions — one project on one branch, versus the
- * machines shared by all of them — and a rule is what says they are not
- * siblings in the same list.
- */
-.flup-rail-divider {
-  display: block; height: 1px; margin: 8px 10px 4px;
-  background: var(--dsw-alias-border-l1);
-}
-/*
- * The way back to a finished setup screen.
- *
- * Quieter than a rail entry on purpose: setup is done, so this is a door
- * rather than a destination. It replaces the entry in the same bottom
- * position, which keeps the rail from reflowing when setup completes.
- */
-.flup-rail-link {
-  appearance: none; background: none; border: 0; cursor: pointer;
-  text-align: left; padding: 8px 10px; font: inherit; font-size: 11px;
-  color: var(--dsw-alias-label-secondary); border-radius: var(--flup-r2);
-}
-.flup-rail-link:hover { color: var(--dsw-alias-label-primary); background: var(--flup-surface-2); }
-.flup-rail-link:focus-visible { outline: 2px solid var(--flup-ink); outline-offset: 1px; }
-.flup-pane { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .flup-sub {
   display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap;
   padding: 8px 20px; color: var(--dsw-alias-label-secondary); font-size: 12px;
@@ -1254,37 +1543,6 @@ window.__ModuleLoader__.load({
   padding: 3px 9px; border-radius: var(--flup-r3); cursor: help;
   border: 1px solid var(--dsw-alias-border-l2);
 }
-.flup-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 20px 0; }
-.flup-tab {
-  appearance: none; font: inherit; font-size: 12px; cursor: pointer;
-  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--flup-r2);
-  background: var(--flup-surface-1); color: var(--dsw-alias-label-primary);
-  padding: 5px 12px; position: relative; overflow: hidden;
-  transition: background 130ms var(--flup-ease), border-color 130ms var(--flup-ease);
-}
-.flup-tab:hover { background: var(--flup-surface-2); }
-.flup-tab[aria-selected="true"] {
-  background: var(--flup-surface-2); background: var(--flup-wash-brand);
-  font-weight: 500;
-  border-color: var(--flup-ink); box-shadow: inset 0 -2px 0 var(--flup-accent);
-}
-/* The underline grows from the left on selection, so the eye is carried from
-   the tab that was active to the one that now is. */
-.flup-tab[aria-selected="true"]::after {
-  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
-  background: var(--flup-fill); transform-origin: left;
-  animation: flup-grow 220ms var(--flup-ease);
-}
-.flup-tab:focus-visible { outline: 2px solid var(--flup-ink); outline-offset: 1px; }
-/*
- * Switching rail entries slides the new view in.
- *
- * Without it the pane swaps instantly and two screens are hard to tell apart
- * at a glance, especially between projects whose layouts match. The movement
- * is small and horizontal, which reads as "a different thing in the same
- * place" rather than as a page load. The body is keyed on the selected entry
- * in the markup, so React remounts it and the animation re-runs per switch.
- */
 @keyframes flup-slide {
   from { opacity: 0; transform: translateX(6px); }
   to { opacity: 1; transform: none; }
@@ -1468,10 +1726,6 @@ window.__ModuleLoader__.load({
 .flup-textarea { resize: vertical; min-height: 64px; line-height: 1.5; }
 .flup-actions { display: flex; align-items: center; gap: 10px; }
 .flup-err-inline { color: var(--dsw-alias-state-error-primary); }
-.flup-note {
-  margin: 0; padding: 8px 12px; font-size: 12px; line-height: 1.5;
-  color: var(--dsw-alias-label-secondary); border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
 .flup-warn {
   margin: 10px 0 0; font-size: 12px; padding: 8px 10px; border-radius: var(--flup-r2);
   border: 1px solid var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-label-primary);
@@ -2126,6 +2380,7 @@ window.__ModuleLoader__.load({
       // Cached too: a vendor filter is a deliberate choice and losing it on
       // every visit is the same annoyance as losing the data.
       const [backend, setBackend] = useCached('devices', 'backend', null)
+      const [showTable, setShowTable] = useCached('devices', 'table', false)
 
       const load = React.useCallback(async () => {
         if (!running || !project) return
@@ -2223,6 +2478,20 @@ window.__ModuleLoader__.load({
       ]
 
       return h(React.Fragment, null,
+        h('div', { className: 'device-heading' },
+          h('div', { title: t.devicesNote }, h('h2', null, t.deviceTitle), h('p', null, t.deviceHint)),
+          h('div', { className: 'flup-line' },
+            h('button', {
+              className: 'flup-btn flup-btn-accent',
+              type: 'button',
+              disabled: busy || Boolean(devices && devices.refreshing),
+              title: t.refreshDevicesHint,
+              onClick: refresh,
+            }, busy || (devices && devices.refreshing)
+              ? h(Pending, { label: t.refreshing })
+              : t.refreshDevices),
+            h('button', { type: 'button', className: 'btn small', onClick: () => setShowTable(!showTable) },
+              showTable ? t.deviceCards : t.deviceFull))),
         h('div', { className: 'flup-sub' },
           stats.map(([label, value, total]) => h('span', { key: label },
             `${label} `,
@@ -2238,18 +2507,7 @@ window.__ModuleLoader__.load({
             : null,
           h('span', null, `${t.collected} ${(devices && localTime(devices.updated_at)) || t.never}`),
           devices && devices.refreshing ? h('span', { className: 'flup-tag flup-tag-active' }, t.refreshing) : null,
-          h('span', { className: 'flup-spacer' }),
-          h('button', {
-            className: 'flup-btn flup-btn-accent',
-            type: 'button',
-            disabled: busy || Boolean(devices && devices.refreshing),
-            title: t.refreshDevicesHint,
-            onClick: refresh,
-          }, busy || (devices && devices.refreshing)
-            ? h(Pending, { label: t.refreshing })
-            : t.refreshDevices),
         ),
-        h('p', { className: 'flup-note' }, t.devicesNote),
         /*
          * Backend filter.
          *
@@ -2287,7 +2545,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'flup-body' },
           error ? h('p', { className: 'flup-err' }, `${t.error}: ${error}`) : null,
           !devices && !error ? h(Skeleton, { rows: 6, label: t.loading }) : null,
-          devices ? h(DeviceTable, { hosts, t, hues }) : null,
+          devices ? h(DeviceTable, { hosts, t, hues, cards: !showTable }) : null,
         ),
       )
     }
@@ -2298,9 +2556,21 @@ window.__ModuleLoader__.load({
      * Takes the hosts to show rather than the whole payload, so the caller
      * owns the filtering and this cannot disagree with the counts above it.
      */
-    function DeviceTable({ hosts: rows, t, hues }) {
+    function DeviceTable({ hosts: rows, t, hues, cards }) {
       const hosts = Array.isArray(rows) ? rows : []
       if (!hosts.length) return h('p', { className: 'flup-empty' }, t.noDevices)
+      if (cards) return h('div', { className: 'device-grid' }, hosts.map(host => {
+        const tone = host.stale ? 'waiting' : host.verdict === 'free' ? 'passed'
+          : host.verdict === 'busy' ? 'running' : host.verdict === 'offline' ? 'failed' : 'waiting'
+        return h('article', { className: 'device-card', key: host.id },
+          h('div', { className: 'device-name' }, String(host.label || host.id)),
+          h('div', { className: 'device-row' },
+            h('span', { className: 'pill ' + tone }, host.stale ? t.stale
+              : Object.hasOwn(t.deviceVerdict, host.verdict) ? t.deviceVerdict[host.verdict] : host.verdict || '—'),
+            host.backend ? h('span', null, shortBackend(host.backend, t)) : null,
+            host.accel?.card_name ? h('span', null, host.accel.card_name) : null,
+            h('span', { className: 'flup-num', title: t.cards }, host.accel ? `${host.accel.free ?? 0}/${host.accel.total ?? 0}` : '—')))
+      }))
       // Built from the caller's full fleet when provided, so a filtered table
       // keeps the colours the unfiltered chip row showed.
       const palette = hues || huePalette(hosts.map(host => host.backend))
@@ -2687,7 +2957,10 @@ window.__ModuleLoader__.load({
                       onClick: adopt,
                     }, wsBusy ? `${t.workspaceAdding}…` : t.workspaceAdd),
                     h('p', { className: 'flup-meta flup-mt2' }, t.workspaceAddHint)),
-            workspace.workspace && !workspace.stale ? h(WorkspaceSessions, { workspaceId: workspace.workspace, t }) : null,
+            workspace.workspace && !workspace.stale ? h(WorkspaceSessions, {
+              workspaceId: workspace.workspace, t,
+              linkTask: hasSession && row.created_here ? { project: project.id, task: task.id } : null,
+            }) : null,
             wsError ? h('p', { className: 'flup-err' }, wsError) : null,
           )
           : null,
@@ -3007,61 +3280,50 @@ window.__ModuleLoader__.load({
       const tabs = [
         ['backends', t.tabBackends],
         ['dev', t.tabDev],
-        ['workflow', t.wfRuns],
-        ['launch', t.launchOpen],
         ['tasks', t.tabTasks],
       ]
       const elapsed = collectStart ? Math.max(0, Math.round((Date.now() - collectStart) / 1000)) : 0
 
-      return h(React.Fragment, null,
-        h('div', { className: 'flup-sub' },
-          h('label', { className: 'flup-pill' },
-            h('span', { className: 'flup-label' }, `${t.branch}:`),
-            h('select', {
-              className: 'flup-select',
-              value: branch || '',
-              disabled: !branches.length,
-              onChange: event => setBranch(event.target.value),
-              'aria-label': t.branch,
-            },
-              // The current branch may sit outside the listed set; keep it
-              // selectable so the control always reflects what is shown.
-              (branch && !branches.includes(branch) ? [branch] : []).concat(branches).map(name =>
-                h('option', { key: name, value: name }, name)),
-            ),
-          ),
-          status && status.head
-            ? h('span', null, status.head_url
-              ? h('a', { className: 'flup-link', href: String(status.head_url), target: '_blank', rel: 'noreferrer noopener' }, String(status.head).slice(0, 10))
-              : String(status.head).slice(0, 10))
-            : null,
-          status && status.upstream_version ? h('span', null, `${t.engine} `, h('b', null, String(status.upstream_version))) : null,
-          h('span', null, `${t.collected} ${(status && localTime(status.observed_at)) || t.never}`),
-          tag ? h('span', { className: 'flup-tag' }, tag) : null,
-          h('span', { className: 'flup-spacer' }),
-          // Background collection runs on its own; this forces a round early.
-          collectNote && !busy ? h('span', { className: 'flup-muted' }, collectNote) : null,
-          // Collection has no start/stop: it begins with the dashboard process
-          // and runs on fixed intervals. The tooltip says so, and what one
-          // forced round covers.
-          h('button', {
-            className: 'flup-btn flup-btn-accent',
-            type: 'button',
-            disabled: busy,
-            title: `${t.refreshBranchHint}\n\n${t.collectionNote}`,
-            onClick: refresh,
-          }, busy
-            ? h(Pending, { label: collectStart ? t.elapsedCollecting(elapsed) : t.refreshBranch })
-            : t.refreshBranch),
-        ),
-        h('div', { className: 'flup-tabs', role: 'tablist' }, tabs.map(([id, text]) => h('button', {
-          key: id,
-          className: 'flup-tab',
-          type: 'button',
-          role: 'tab',
-          'aria-selected': tab === id,
-          onClick: () => setTab(id),
-        }, text))),
+      const rows = status?.backends || []
+      const ratio = predicate => rows.filter(predicate).length + ' / ' + rows.length
+      const cases = key => rows.reduce((count, row) => count + Number(row.gate?.[key] || 0), 0)
+      const stats = [
+        ratio(row => row.integration?.status === 'merged'),
+        ratio(row => row.ci?.status === 'passed'),
+        ratio(row => ['passed', 'recorded_pass'].includes(row.gate?.status || row.acceptance?.status)),
+        cases('passed') + ' / ' + cases('total'),
+      ]
+      return h('main', null,
+        h('section', { className: 'hero' },
+          h('div', { className: 'hero-content' },
+            h('div', null,
+              h('div', { className: 'eyebrow' }, t.progressTitle),
+              h('h1', null, branch || status?.branch || t.loading),
+              h('p', null, t.progressHint)),
+            h('div', { className: 'hero-actions' },
+              h('label', { className: 'eyebrow' }, t.createBranch,
+                h('select', { value: branch || '', disabled: !branches.length, onChange: event => setBranch(event.target.value) },
+                  (branch && !branches.includes(branch) ? [branch] : []).concat(branches).map(name =>
+                    h('option', { key: name, value: name }, name)))),
+              h('button', { className: 'btn', type: 'button', disabled: busy,
+                title: t.refreshBranchHint + '\n' + t.collectionNote, onClick: refresh },
+                busy ? h(Pending, { label: collectStart ? t.elapsedCollecting(elapsed) : t.refreshBranch }) : t.refreshBranch))),
+          h('div', { className: 'hero-meta' },
+            h('span', null, 'Ref ', h('strong', { className: 'mono' }, status?.branch || branch || '—')),
+            h('span', null, 'HEAD ', status?.head_url
+              ? h('a', { href: status.head_url, target: '_blank', rel: 'noreferrer noopener' }, status.head?.slice(0, 10))
+              : h('strong', { className: 'mono' }, status?.head?.slice(0, 10) || '—')),
+            h('span', null, (status?.engine || project.engine || t.engine) + ' ', h('strong', null, status?.upstream_version || '—')),
+            h('span', null, t.collected + ' ', h('strong', null, localTime(status?.observed_at) || t.never)),
+            tag ? h('span', { className: 'pill running' }, tag) : null,
+            collectNote && !busy ? h('span', null, collectNote) : null)),
+        h('div', { className: 'branch-stats' }, t.branchStats.map((label, index) =>
+          h('div', { key: label, className: 'stat' },
+            h('div', { className: 'stat-lbl' }, label),
+            h('div', { className: 'stat-val' }, !status || status.collection?.has_snapshot === false ? '—' : stats[index])))),
+        h('div', { className: 'tabs-nav project-nav', role: 'tablist' }, tabs.map(([id, text]) =>
+          h('button', { key: id, className: 'tab-btn', type: 'button', role: 'tab',
+            'aria-selected': tab === id, onClick: () => setTab(id) }, text))),
         h('div', { className: 'flup-body' },
           // The dashboard caps its per-project snapshot cache at 12 branches
           // and then refuses new ones; say what that means and how to clear it.
@@ -3082,8 +3344,6 @@ window.__ModuleLoader__.load({
               },
             })
             : null,
-          tab === 'workflow' ? h(WorkflowRuns, { t, project, tasks, onOpen: setOpenTask, onNew: () => setTab('launch') }) : null,
-          tab === 'launch' ? h(LaunchWorkflowCard, { t, project, branch, branches, setBranch, status, onCreated: load }) : null,
           tab === 'tasks'
             ? h(React.Fragment, null,
               h(RepoCard, { t, project }),
@@ -3451,28 +3711,28 @@ window.__ModuleLoader__.load({
      * by connectors that turn solid once the stage before them completed.
      */
     function PipelineBar({ stages }) {
-      return h('div', { className: 'flup-pipe' }, (stages || []).map((stage, index) => h(React.Fragment, { key: stage.label },
-        h('span', {
-          className: `flup-node ${stage.state === 'pending' ? 'pending' : stage.state === 'active' ? 'active' : ''} ${stage.state === 'done' ? 'flup-ok' : stage.state === 'fail' ? 'flup-err' : 'flup-muted'}`,
-        },
-          h('span', { className: 'flup-node-dot' }, stage.state === 'done' ? '✓' : stage.state === 'fail' ? '✕' : ''),
-          h('span', { className: 'flup-node-lbl' }, stage.label),
-        ),
-        index < (stages || []).length - 1
-          ? h('span', { className: `flup-node-conn ${stage.state === 'done' ? 'done flup-ok' : ''}` })
-          : null,
-      )))
+      return h('span', { className: 'chips' }, stages.map((stage, i) =>
+        h(React.Fragment, { key: stage.label },
+          h('span', { className: 'chip ' + (stage.state === 'pending' ? 'skip' : stage.state) },
+            h('span', { className: 'chip-dot' }, stage.state === 'done' ? '✓' : stage.state === 'fail' ? '✕' : stage.state === 'review' ? '?' : i + 1),
+            h('span', { className: 'chip-lbl' }, stage.label)),
+          i < stages.length - 1 ? h('span', { className: 'chip-conn ' + stage.state }) : null)))
     }
 
-    // A new run gets its own Session. Never reuse a blank with someone else's
-    // draft, send a second prompt on reopen, or infer a Session from a title.
-    async function runNative(ctx, workspaceId, title, goal, onCreated) {
-      const sessions = ctx.get('sessions')
-      const ui = ctx.get('uiWorkspace')
-      const id = await sessions.create({ workspaceId })
-      if (!id) throw new Error('Harness did not return a session id')
-      onCreated(id)
-      await renameSession(ctx, id, title)
+    function workflowControl(data) {
+      return callJson(BASE + 'workflow-control', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+      })
+    }
+
+    function sessionMember(ctx, workspace, id) {
+      const state = ctx.get('workspaces')?.list?.getSnapshot()
+      if (!state || state.archivedSessionIds.includes(id)) return null
+      const item = state.items.find(w => w.workspaceId === workspace)
+      return item?.sessionIds?.includes(id) ? ctx.get('sessions').list.getSnapshot().byId[id] : null
+    }
+
+    async function sendGoal(sessions, id, goal) {
       await sessions.using(id, { source: 'gateway' }, async ref => {
         const { session } = await ref.ready
         const result = await session.prompt([{ type: 'text', text: goal }], 'queue')
@@ -3480,16 +3740,156 @@ window.__ModuleLoader__.load({
           throw new Error(result?.error?.message || 'Harness did not accept the prompt')
         }
       })
-      ui.openSession(id)
+    }
+
+    function reportDelivery(cmd, state, session = cmd.session) {
+      return workflowControl({ op: 'report', project: cmd.project, run_id: cmd.run_id,
+        ticket: cmd.ticket, state, session })
+    }
+
+    async function deliver(ctx, cmd, receipt) {
+      const { project, action, session } = cmd
+      const ui = ctx.get('uiWorkspace')
+      let accepted = false
+      try {
+        if (action === 'start') {
+          const repo = await callJson(BASE + 'adopt-repo', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project }),
+          })
+          if (!repo?.ok || !repo.workspace) throw new Error('Missing project workspace')
+          const title = ['FL', repo.title || project, cmd.branch, '#' + cmd.run_id.slice(0, 8)].join(' · ')
+          await runNative(ctx, repo.workspace, title, cmd.prompt, async id => {
+            receipt?.({ id })
+            await reportDelivery(cmd, 'created', id)
+          }, async id => {
+            accepted = true
+            receipt?.({ id, accepted: true })
+            await reportDelivery(cmd, 'accepted', id)
+          }, Boolean(receipt))
+          return
+        }
+        const data = await callJson(BASE + 'repos')
+        const repo = data.repos.find(r => r.project === project && r.workspace && !r.stale)
+        const member = repo && sessionMember(ctx, repo.workspace, session)
+        if (!member) throw new Error('Session unavailable in project workspace')
+        if (action === 'open') {
+          await ui.openSession(session)
+          await reportDelivery(cmd, 'opened')
+        } else if (action === 'confirm' && !member.running) {
+          await sendGoal(ctx.get('sessions'), session, cmd.prompt)
+          accepted = true
+          await reportDelivery(cmd, 'accepted')
+        } else throw new Error('Session is busy')
+      } catch (failure) {
+        if (!accepted) await reportDelivery(cmd, action === 'open' ? 'unavailable' : 'failed').catch(() => {})
+        throw failure
+      }
+    }
+
+    // This service outlives the panel. Switching to a conversation must not
+    // stop delivery or reporting. Never infer an acceptance pass from idle.
+    function startWorkflowBridge(ctx) {
+      let live = true
+      let timer
+      const seen = new Map()
+      async function tick() {
+        let delay = 2200
+        try {
+          const sessions = ctx.get('sessions')
+          if (!sessions?.list || !sessions.create || !sessions.using || !ctx.get('workspaces')?.list ||
+              !ctx.get('uiWorkspace')?.openSession) return
+          const { command, watch } = await workflowControl({ op: 'poll' })
+          if (!live) return
+          if (command) await deliver(ctx, command)
+          const rows = sessions.list.getSnapshot().byId
+          const active = new Set()
+          for (const run of watch || []) {
+            const id = run.session
+            const last = seen.get(id)
+            const row = rows[id]
+            active.add(id)
+            const state = !row ? 'missing' : row.running ? 'running' : 'idle'
+            if (!last || last.ticket !== run.ticket) seen.set(id, { since: Date.now(), ticket: run.ticket })
+            const entry = seen.get(id)
+            if (state === entry.state || (state !== 'running' && !entry.state &&
+                Date.now() - entry.since < (row ? 6500 : 30000))) continue
+            await reportDelivery(run, state)
+            entry.state = state
+          }
+          for (const id of seen.keys()) if (!active.has(id)) seen.delete(id)
+        } catch { delay = 5000 } finally {
+          if (live) timer = setTimeout(tick, delay)
+        }
+      }
+      tick()
+      return () => { live = false; clearTimeout(timer) }
+    }
+
+    function RunActions({ run, t }) {
+      const [scope, setScope] = React.useState('')
+      const [notice, setNotice] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      async function request(op) {
+        setBusy(true)
+        try {
+          await workflowControl({ op, run_id: run.id, project: run.project,
+            ...(op === 'confirm' ? { scope, confirmed: true } : {}) })
+          setNotice(t.wfQueued)
+        } catch (err) { setNotice(err.message) } finally { setBusy(false) }
+      }
+      return h('div', null,
+        h('p', { className: 'flup-meta' }, [run.executor, run.branch, run.session || run.task].filter(Boolean).join(' · ')),
+        run.session ? h('button', { type: 'button', className: 'btn small', disabled: busy,
+          onClick: () => request('open') }, t.wfOpen) : null,
+        run.status === 'waiting_approval' && !run.approved ? h('div', { className: 'field' },
+          h('label', { htmlFor: 'fl-model-scope' }, t.wfModels),
+          h('textarea', { id: 'fl-model-scope', maxLength: 500, value: scope, onChange: e => setScope(e.target.value) }),
+          h('button', { type: 'button', className: 'btn primary', disabled: busy || !scope.trim(),
+            onClick: () => request('confirm') }, t.wfConfirm)) : null,
+        notice || run.opened === 'unavailable' ? h('p', { role: 'status' }, run.opened === 'unavailable' ? t.wfMissing : notice) : null,
+        run.prFormat ? h('details', null, h('summary', null, t.wfPR), h('pre', null, run.prFormat)) : null)
+    }
+
+    // A new run gets its own Session. Never reuse a blank with someone else's
+    // draft, send a second prompt on reopen, or infer a Session from a title.
+    async function runNative(ctx, workspaceId, title, goal, onCreated, onAccepted, open = true) {
+      const sessions = ctx.get('sessions')
+      const ui = ctx.get('uiWorkspace')
+      const id = await sessions.create({ workspaceId })
+      if (!id) throw new Error('Harness did not return a session id')
+      await onCreated(id)
+      await renameSession(ctx, id, title)
+      await sendGoal(sessions, id, goal)
+      await onAccepted?.(id)
+      if (open) ui.openSession(id)
     }
 
     // Membership and running state come from Harness, including after reload.
-    function WorkspaceSessions({ workspaceId, t }) {
+    function WorkspaceSessions({ workspaceId, project, t, linkTask }) {
       const ctx = React.useContext(PluginContext)
       const workspaces = ctx.get('workspaces')?.list
       const sessions = ctx.get('sessions')?.list
       const ui = ctx.get('uiWorkspace')
       const [, refresh] = React.useState(0)
+      const [linking, setLinking] = React.useState(false)
+      const [linkError, setLinkError] = React.useState(null)
+      const [linked, setLinked] = useCached('link:' + linkTask?.project + ':' + linkTask?.task, 'session', null)
+      async function link(id) {
+        if (!linkTask || linking || linked || !ids.includes(id)) return
+        setLinking(true)
+        setLinkError(null)
+        try {
+          await callJson(BASE + 'link-dsh-session', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...linkTask, dsh_session_id: id }),
+          })
+          setLinked(id)
+        } catch (failure) {
+          setLinkError(failure.message)
+        } finally {
+          setLinking(false)
+        }
+      }
       React.useEffect(() => {
         const bump = () => refresh(n => n + 1)
         const off = [workspaces?.subscribe(bump), sessions?.subscribe(bump)]
@@ -3500,16 +3900,20 @@ window.__ModuleLoader__.load({
       const workspace = state.items.find(row => row.workspaceId === workspaceId)
       const byId = sessions.getSnapshot().byId
       const ids = (workspace?.sessionIds || []).filter(id => byId[id] && !state.archivedSessionIds.includes(id))
-      return h('div', { className: 'flup-card' },
-        h('h3', { className: 'flup-card-title' }, t.wfSessions),
+      if (project && !ids.length) return null
+      return h('section', null,
+        h('h3', { className: 'section-title' }, project ? (project.label || project.id) + ' · ' + t.wfSessions : t.wfSessions),
         !ids.length ? h('p', { className: 'flup-meta' }, t.wfNoSessions) : null,
-        ids.map(id => h('div', { key: id, className: 'flup-session' },
-          h('button', { className: 'flup-link', type: 'button', onClick: () => ui.openSession(id) },
-            byId[id].title || byId[id].displayTitle || id.slice(0, 10)),
-          h('span', { className: 'flup-spacer' }),
-          h(Dot, { status: byId[id].running ? 'running' : 'idle' }),
-          h('span', { className: 'flup-meta' }, byId[id].running ? t.running : t.wfIdle),
-        )),
+        linkError ? h('p', { className: 'flup-err', role: 'alert' }, linkError) : null,
+        h('div', { className: 'session-list' }, ids.map(id => h('div', { key: id, className: 'session-item' },
+          h('button', {
+          className: 'session-card', type: 'button', onClick: () => ui.openSession(id),
+        }, h('div', { className: 'sc-top' },
+          h('strong', null, byId[id].title || byId[id].displayTitle || id.slice(0, 10)),
+          h('span', { className: byId[id].running ? 'pill running' : 'pill' }, byId[id].running ? t.running : t.wfIdle)),
+        byId[id].updatedAt ? h('div', { className: 'sc-sub' }, localTime(byId[id].updatedAt)) : null),
+        linkTask && !linked ? h('button', { type: 'button', className: 'btn small', disabled: linking, onClick: () => link(id) }, t.wfLink)
+          : linked === id ? h('span', { className: 'flup-meta' }, t.wfLinked) : null))),
       )
     }
 
@@ -3518,6 +3922,10 @@ window.__ModuleLoader__.load({
     const runActive = status => ['running', 'preparing', 'pausing', 'starting'].includes(status)
 
     function workflowStages(run, t) {
+      if (run.steps?.length) return run.steps.map(label => ({
+        label, state: label === '新版本支持模型测试' && (run.status === 'waiting_approval' || run.phase === 'models' && run.status === 'running')
+          ? run.status === 'waiting_approval' ? 'review' : 'active' : 'pending',
+      }))
       const cuda = run.platforms.find(row => row.cuda)
       const others = run.platforms.filter(row => !row.cuda)
       const keys = ['preflight', 'cuda_adapt', 'cuda_test', 'backend', 'gate']
@@ -3540,58 +3948,154 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function WorkflowRuns({ project, t, tasks, onOpen, onNew }) {
-      const [runs, setRuns] = React.useState(null)
-      const [workspace, setWorkspace] = React.useState(null)
+    function WorkflowPage({ projects, running, t }) {
+      const [tab, setTab] = useCached('workflow', 'tab', 'runs')
+      const [chosen, choose] = useCached('workflow', 'project', null)
+      const project = projects.find(row => row.id === chosen) || projects[0]
+      if (!running || !project) return h('p', { className: 'empty' }, running ? t.noProjects : t.dashboardDown)
+      return h('main', { className: 'flup-body' },
+        h('div', { className: 'tabs-nav', role: 'tablist', 'aria-label': t.workflow },
+          [['runs', t.wfRuns], ['launch', t.launchOpen]].map(([id, label]) =>
+            h('button', { type: 'button', key: id, className: 'tab-btn', role: 'tab',
+              'aria-selected': tab === id, onClick: () => setTab(id) }, label))),
+        tab === 'runs' ? h(WorkflowRuns, { projects, t }) : h('section', { role: 'tabpanel' },
+          h('p', { className: 'nwf-section-label' }, t.chooseProject),
+          h('div', { className: 'nwf-proj-row' }, projects.map(row =>
+            h('button', { type: 'button', key: row.id, 'aria-pressed': project.id === row.id,
+              className: project.id === row.id ? 'nwf-proj-btn selected' : 'nwf-proj-btn',
+              onClick: () => choose(row.id) },
+              h('span', { className: 'nwf-proj-btn-name' }, row.label || row.id),
+              h('span', { className: 'nwf-proj-btn-status ok' }, t.projectReady)))),
+          h(WorkflowForm, { key: project.id, project, t, onCreated: () => setTab('runs') })),
+      )
+    }
+
+    function WorkflowForm({ project, t, onCreated }) {
+      const scope = 'project:' + project.id
+      const [branch, setBranch] = useCached(scope, 'branch', null)
+      const [branches, setBranches] = useCached(scope, 'branches', [])
+      const [status, setStatus] = React.useState(null)
       const [error, setError] = React.useState(null)
       React.useEffect(() => {
         let live = true
+        callJson(readPath('/api/branches', { project: project.id })).then(data => {
+          if (!live) return
+          setBranches(data.branches || [])
+          setBranch(current => current || data.branch || project.default_branch)
+        }).catch(failure => { if (live) setError(failure.message) })
+        return () => { live = false }
+      }, [project.id])
+      React.useEffect(() => {
+        let live = true
+        setStatus(null)
+        if (branch) callJson(readPath('/api/branch-status', { project: project.id, branch }))
+          .then(data => { if (live) { setStatus(data); setError(data.error || null) } })
+          .catch(failure => { if (live) setError(failure.message) })
+        return () => { live = false }
+      }, [project.id, branch])
+      return h(React.Fragment, null,
+        error ? h('p', { className: 'notice error' }, error) : null,
+        h(LaunchWorkflowCard, { t, project, branch, branches, setBranch, status, onCreated }))
+    }
+
+    function WorkflowRuns({ projects, t }) {
+      const [runs, setRuns] = React.useState(null)
+      const [observed, setObserved] = React.useState(null)
+      const [repos, setRepos] = React.useState([])
+      const [error, setError] = React.useState(null)
+      const [detail, setDetail] = React.useState(null)
+      const [task, setTask] = React.useState(null)
+      const ids = JSON.stringify(projects.map(project => project.id))
+      React.useEffect(() => {
+        let live = true
+        let timer
         async function refresh() {
-          const query = encodeURIComponent(project.id)
           try {
-            const data = await callJson(BASE + 'workflow-runs?project=' + query)
-            if (live) { setRuns(data.runs); setError(null) }
+            const data = await Promise.all(JSON.parse(ids).map(async project => {
+              const body = await callJson(BASE + 'workflow-runs?project=' + encodeURIComponent(project))
+              return body.runs.map((row, index) => ({ ...row, prFormat: body.prFormat, project, key: project + '/' + (row.id || index) }))
+            }))
+            if (live) { setRuns(data.flat()); setObserved(new Date().toLocaleTimeString()); setError(null) }
           } catch (failure) {
             if (live) setError(failure.message)
           }
+          if (live) timer = setTimeout(refresh, 3500)
         }
-        callJson(BASE + 'repos').then(body => {
-          if (live) setWorkspace(body.repos?.find(row => row.project === project.id)?.workspace)
-        }).catch(() => { if (live) setWorkspace(null) })
+        callJson(BASE + 'repos').then(body => { if (live) setRepos(body.repos || []) })
+          .catch(() => { if (live) setRepos([]) })
         refresh()
-        const timer = setInterval(refresh, 15000)
-        return () => { live = false; clearInterval(timer) }
+        return () => { live = false; clearTimeout(timer) }
+      }, [ids])
+      const counts = [() => true, s => ['running', 'preparing', 'pausing', 'pending', 'queued'].includes(s),
+        runPassed, runFailed, s => s === 'waiting_approval']
+      const toggle = key => setDetail(current => current === key ? null : key)
+      if (task) return h(TaskDetail, { project: task.project, task: task.row, t, onBack: () => setTask(null) })
+      return h('section', { role: 'tabpanel' },
+        error ? h('p', { className: 'notice error', role: 'alert' }, error) : null,
+        h('div', { className: 'run-summary' }, h('h2', null, t.runHead[6]),
+          h('div', { className: 'run-metrics' },
+            h('div', { className: 'stats-row' }, counts.map((match, i) =>
+              h('div', { key: i, className: 'stat' },
+                h('div', { className: 'stat-val' }, runs ? runs.filter(run => match(run.status)).length : '—'),
+                h('div', { className: 'stat-lbl' }, t.wfStats[i])))),
+            h('span', { className: 'refresh-ts' }, observed && t.collected + ' ' + observed))),
+        h('div', { className: 'run-list' },
+          !runs?.length ? h('div', { className: 'empty' }, runs ? t.wfEmpty : error || t.loading) : null,
+          (runs || []).map(run => {
+            const project = projects.find(p => p.id === run.project)
+            if (!project) return null
+            const expanded = detail === run.key
+            const stages = workflowStages(run, t)
+            const phase = stages.find(s => s.state === 'fail' || s.state === 'active' || s.state === 'review')
+            const tone = runPassed(run.status) ? 'passed' : runActive(run.status) ? 'running' : runFailed(run.status) ? 'failed' : 'waiting'
+            const status = Object.hasOwn(t.wfStatus, run.status) ? t.wfStatus[run.status] : run.status
+            const name = (project.label || project.id) + ' · ' + (run.kind === 'backend_adapt' ? t.wfAdapt : t.wfUpgrade)
+            return h('article', { key: run.key, className: 'run-item' },
+              h('button', { type: 'button', className: 'run-toggle', 'aria-expanded': expanded, onClick: () => toggle(run.key) },
+                h('span', { className: 'run-top' }, h('strong', null, name), h('span', { className: 'pill ' + tone }, status),
+                  h('span', { className: 'run-more' }, expanded ? t.runCollapse : t.runDetails)),
+                h(PipelineBar, { stages })),
+              expanded ? h('div', { className: 'drawer' },
+                h('dl', { className: 'drawer-grid' }, [
+                  [t.runHead[5], run.id], [t.runHead[2], phase?.label || run.phase],
+                  [t.runHead[3], run.target], [t.runHead[4], run.base],
+                  [t.runHead[7], run.backend || run.platforms.map(p => p.name).join(', ')], ['Skill', run.skill],
+                ].map(([name, value]) => h('div', { key: name }, h('dt', null, name), h('dd', { className: 'mono' }, value || '—')))),
+                run.executor ? h(RunActions, { run, t }) : null,
+                run.platforms.length ? h('table', { className: 'plat-table' }, h('tbody', null, run.platforms.map(row =>
+                  h('tr', { key: row.name }, h('td', null, row.name), h('td', null, h(Status, { value: row.status })))))) : null) : null)
+          })),
+        projects.map(project => {
+          const repo = repos.find(row => row.project === project.id)
+          return h(React.Fragment, { key: project.id },
+            repo?.workspace && !repo.stale ? h(WorkspaceSessions, { workspaceId: repo.workspace, project, t }) : null,
+            h(WorkflowTasks, { project, t, onOpen: row => setTask({ project, row }) }))
+        }))
+    }
+
+    function WorkflowTasks({ project, t, onOpen }) {
+      const [mine, setMine] = React.useState([])
+      React.useEffect(() => {
+        let live = true
+        let timer
+        async function load() {
+          try {
+            const body = await callJson(readPath('/api/adaptation-tasks', { project: project.id }))
+            if (live) setMine((body.tasks || []).filter(row => row.created_here))
+          } catch {
+            // The dashboard can still be warming up. Retry on the next poll.
+          }
+          if (live) timer = setTimeout(load, 30000)
+        }
+        load()
+        return () => { live = false; clearTimeout(timer) }
       }, [project.id])
-      const counts = [() => true, runActive, runPassed, runFailed, s => s === 'ready_for_integration']
-      const mine = (tasks || []).filter(task => task.created_here)
-      return h(React.Fragment, null,
-        h('div', { className: 'flup-summary' },
-          h('h3', { className: 'flup-card-title flup-flat' }, t.wfRuns),
-          h('span', { className: 'flup-spacer' }),
-          h('button', { type: 'button', className: 'flup-btn flup-btn-primary', onClick: onNew }, '+ ' + t.launchOpen)),
-        error ? h('p', { className: 'flup-err' }, error) : null,
-        h('div', { className: 'flup-metrics' }, counts.map((match, i) =>
-          h('div', { key: i }, h('strong', null, runs ? runs.filter(run => match(run.status)).length : '—'),
-            h('span', { className: 'flup-meta' }, t.wfStats[i])))),
-        runs && !runs.length ? h('p', { className: 'flup-meta' }, t.wfEmpty) : null,
-        (runs || []).map((run, index) => h('div', { key: run.id || index, className: 'flup-card' },
-          h('div', { className: 'flup-summary' },
-            h('strong', null, project.label || project.id),
-            run.id ? h('code', null, '#' + run.id) : null,
-            h(Status, { value: run.status }),
-            h('span', { className: 'flup-meta' }, t.launchUpstream + ' ' + (run.target || '—')),
-            h('span', { className: 'flup-meta' }, t.wfBase + ' ' + (run.base || '—'))),
-          h(PipelineBar, { stages: workflowStages(run, t) }),
-          h('div', { className: 'flup-summary' }, run.platforms.map(row =>
-            h('span', { key: row.name, className: 'flup-tag' }, row.name, ' · ', row.status))),
-        )),
-        workspace ? h(WorkspaceSessions, { workspaceId: workspace, t }) : null,
-        mine.length ? h('div', { className: 'flup-card' },
-          h('h3', { className: 'flup-card-title' }, t.tabTasks),
-          mine.map(task => h('div', { className: 'flup-session', key: task.id },
-            h('button', { type: 'button', className: 'flup-link', onClick: () => onOpen(task) }, task.title || task.id),
-            h('span', { className: 'flup-spacer' }), h(Status, { value: task.status })))) : null,
-      )
+      if (!mine.length) return null
+      return h('section', null,
+        h('h3', { className: 'section-title' }, (project.label || project.id) + ' · ' + t.tabTasks),
+        h('div', { className: 'session-list' }, mine.map(task =>
+          h('button', { className: 'session-card', key: task.id, type: 'button', onClick: () => onOpen(task) },
+            h('div', { className: 'sc-top' }, h('strong', null, task.title || task.id), h(Status, { value: task.status }))))))
     }
 
     function LaunchWorkflowCard({ t, project, onCreated, branch, branches = [], setBranch, status }) {
@@ -3632,7 +4136,9 @@ window.__ModuleLoader__.load({
       const targets = [...new Set([target, ...branches, ...(options?.branches || [])].filter(Boolean))]
       const policy = options?.policies?.[backend]
       const taken = backend && options?.takenPairs?.some(pair => pair.backend === backend && pair.branch === target)
+      const kind = form.kind || 'version_upgrade'
       const issue = !target ? t.wfNeedBranch
+        : kind === 'backend_adapt' && !backend ? t.wfChooseBackend
         : native && !sessionReady ? t.repoNoSession
           : !native && !flagReady ? t.launchNoAgent
             : (!native || form.profile) && !machine ? t.createPickMachine
@@ -3645,11 +4151,11 @@ window.__ModuleLoader__.load({
         setError(null)
       }
       const goal = [
-        '项目：' + (project.label || project.id), '目标分支：' + target,
+        kind === 'backend_adapt' ? t.wfAdapt : t.wfUpgrade, '项目：' + (project.label || project.id), '目标分支：' + target,
         upstream.trim() && '目标上游版本：' + upstream.trim(),
         backend && '目标 Backend：' + backend,
         machine && '执行机器：' + machine.label + ' (profile ' + machine.id + ')',
-        form.goal.trim() || '执行适配升级并汇报验收结果。',
+        form.goal.trim() || '按任务范围执行并汇报验收结果。',
         '先读取 AGENTS.md，核对版本和分支，使用对应的适配或升级技能。请保留工作区现有改动，在独立 worktree 中执行。',
       ].filter(Boolean).join('\n')
       const submit = async () => {
@@ -3658,22 +4164,24 @@ window.__ModuleLoader__.load({
         if (form.dry) { setChecked(goal); return }
         setBusy(true)
         try {
-          const payload = native ? { project: project.id } : {
-            project: project.id, branch: target, profile: machine.id, provider: 'flagscale', goal,
-          }
-          const result = await callJson(BASE + (native ? 'adopt-repo' : 'launch-task'), {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-          })
-          if (!result?.ok) throw new Error(result?.error || t.createFailed)
+          const workflow = { request_id: crypto.randomUUID().replaceAll('-', ''), kind,
+            backend: backend || '', upstream: upstream.trim(), head: head || '' }
           if (native) {
-            if (!result.workspace) throw new Error(t.repoNoSession)
-            const title = ['FL', project.label || project.id, target, backend, upstream].filter(Boolean).join(' · ')
-            await runNative(ctx, result.workspace, title, goal, id => setReceipt({ id }))
-            setReceipt(prev => ({ ...prev, accepted: true }))
+            const { command } = await workflowControl({ op: 'create', project: project.id, direct: true,
+              ...workflow, branch: target, goal: form.goal.trim(), machine: machine?.label || '' })
+            await deliver(ctx, command, setReceipt)
           } else {
+            const result = await callJson(BASE + 'launch-task', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ project: project.id, branch: target, profile: machine.id,
+                provider: 'flagscale', workflow, goal: form.goal.trim() || '按任务范围完成适配和验收。' }),
+            })
+            if (!result?.ok) throw new Error(result?.error || t.createFailed)
             setReceipt({ task: result.task, accepted: true })
             if (result.warning) setError(result.warning)
             onCreated()
+            // FlagScale already owns this run. Link existing sessions from
+            // task details without dispatching the goal to a second agent.
           }
         } catch (failure) {
           setError(failure.message)
@@ -3681,49 +4189,51 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }
-      const field = (label, control, wide = false) => h('label', {
-        className: wide ? 'flup-field flup-wide' : 'flup-field',
-      }, h('span', { className: 'flup-label' }, label), control)
+      const field = (id, label, control, hint, wide = false) => h('div', {
+        className: wide ? 'field field-full' : 'field',
+      }, h('label', { htmlFor: 'nwf-' + id }, label, hint ? h('span', { className: 'hint' }, ' ' + hint) : null), control)
       const option = (value, label) => h('option', { key: value, value }, label)
-      const select = (value, change, children) => h('select', {
-        className: 'flup-select', value, onChange: e => change(e.target.value),
+      const select = (id, value, change, children) => h('select', {
+        id: 'nwf-' + id, value, onChange: e => change(e.target.value),
       }, children)
-      return h('div', { className: 'flup-card flup-card-accent' },
-        h('h3', { className: 'flup-card-title' }, t.launchTitle),
-        h('fieldset', { className: 'flup-wf-form', disabled: busy || Boolean(receipt) },
-          field(t.wfType, h('strong', null, (project.label || project.id) + ' · ' + t.wfUpgrade)),
-          field(t.wfExecutor, select(form.executor, executor => edit({ executor, profile: '' }), [
+      const head = status?.branch === target ? status.head?.slice(0, 12) : null
+      return h('div', { className: 'nwf-form-card' },
+        h('h3', null, t.launchTitle + ' · ' + (project.label || project.id)),
+        h('fieldset', { className: 'nwf-form-grid', disabled: busy || Boolean(receipt) },
+          field('type', t.wfType, select('type', kind, kind => edit({ kind }), [
+            option('version_upgrade', t.wfUpgrade), option('backend_adapt', t.wfAdapt)])),
+          field('branch', t.createBranch, select('branch', target, setBranch, targets.map(name => option(name, name))), t.branchHint),
+          field('upstream', t.launchUpstream, h(React.Fragment, null,
+            h('input', { id: 'nwf-upstream', type: 'text', value: upstream, list: 'nwf-versions',
+              placeholder: t.launchUpstreamHint, onChange: e => edit({ upstream: e.target.value }) }),
+            h('datalist', { id: 'nwf-versions' }, tags.map(tag => option(tag, tag)))), t.versionHint),
+          field('head', t.wfHead, h('input', { id: 'nwf-head', className: 'mono', type: 'text', readOnly: true, value: head || '—' })),
+          field('backend', t.launchBackend, select('backend', form.backend, backend => edit({ backend, profile: '' }),
+            [option('', t.launchPickBackend), ...backends.map(name => option(name, name))]), t.backendHint),
+          field('machine', t.launchMachine, select('machine', form.profile, profile => edit({ profile }),
+            [option('', native ? t.wfOptional : t.createPickMachine), ...choices.map(row => option(row.id, row.label))])),
+          field('executor', t.wfExecutor, select('executor', form.executor, executor => edit({ executor, profile: '' }), [
             option('harness', t.wfNative), option('flagscale', 'FlagScale'),
           ])),
-          field(t.createBranch, select(target, setBranch, targets.map(name => option(name, name)))),
-          field(t.wfHead, h('code', null, status?.branch === target ? status.head?.slice(0, 10) || '—' : '—')),
-          field(t.launchUpstream, h('input', {
-            className: 'flup-input', value: upstream, list: `flup-tags-${project.id}`,
-            placeholder: t.launchUpstreamHint, onChange: e => edit({ upstream: e.target.value }),
-          }), true),
-          h('datalist', { id: `flup-tags-${project.id}` }, tags.map(tag => option(tag, tag))),
-          field(t.launchBackend, select(form.backend, backend => edit({ backend, profile: '' }),
-            [option('', t.launchPickBackend), ...backends.map(name => option(name, name))])),
-          field(t.launchMachine, select(form.profile, profile => edit({ profile }),
-            [option('', native ? t.wfOptional : t.createPickMachine), ...choices.map(row => option(row.id, row.label))])),
-          field(t.launchGoal, h('textarea', { className: 'flup-input flup-textarea', rows: 3,
+          field('dry', t.runMode, h('label', { className: 'toggle-row' },
+            h('input', { id: 'nwf-dry', type: 'checkbox', checked: form.dry, onChange: e => edit({ dry: e.target.checked }) }),
+            h('span', null, t.wfDry))),
+          field('goal', t.launchGoal, h('textarea', { id: 'nwf-goal', rows: 2,
             value: form.goal, placeholder: t.launchGoalHint, maxLength: 5000,
-            onChange: e => edit({ goal: e.target.value }) }), true),
-          h('label', { className: 'flup-line flup-wide' },
-            h('input', { type: 'checkbox', checked: form.dry, onChange: e => edit({ dry: e.target.checked }) }), t.wfDry),
-        ),
-        h('p', { className: 'flup-meta' }, native ? t.wfNativeCost : t.wfFlagCost),
+            onChange: e => edit({ goal: e.target.value }) }), null, true)),
         !native && !options ? h(Pending, { label: t.loading })
           : issue && !receipt ? h('p', { className: 'flup-warn' }, issue) : null,
-        error ? h('p', { className: 'flup-err', role: 'alert' }, error) : null,
-        checked === goal && !issue ? h('p', { className: 'flup-ok' }, t.wfChecked) : null,
-        receipt && !busy ? h('div', { className: 'flup-summary' },
+        error ? h('p', { className: 'notice error', role: 'alert' }, error) : null,
+        checked === goal && !issue ? h('p', { className: 'nwf-result', role: 'status' }, t.wfChecked) : null,
+        receipt && !busy ? h('div', { className: receipt.accepted ? 'nwf-result' : 'nwf-result err', role: 'status' },
           h('strong', null, receipt.accepted ? t.launchDone : t.wfCheckSession),
-          receipt.id ? h('button', { className: 'flup-btn', type: 'button', onClick: () => ui.openSession(receipt.id) }, t.wfOpen)
+          receipt.id ? h('button', { className: 'btn small', type: 'button', onClick: () => ui.openSession(receipt.id) }, t.wfOpen)
             : h('code', null, receipt.task),
-          h('button', { className: 'flup-btn', type: 'button', onClick: () => { setReceipt(null); setError(null) } }, t.launchOpen))
-          : h('button', { className: 'flup-btn flup-btn-primary', type: 'button', disabled: busy || Boolean(issue), onClick: submit },
-            busy ? t.launchStarting : form.dry ? t.wfCheck : t.launchSubmit),
+          h('button', { className: 'btn small', type: 'button', onClick: () => { setReceipt(null); setError(null) } }, t.launchOpen))
+          : h('div', { className: 'nwf-actions' },
+            h('button', { className: 'btn primary nwf-submit', type: 'button', disabled: busy || Boolean(issue), onClick: submit },
+              busy ? t.launchStarting : form.dry ? t.wfCheck : t.launchSubmit),
+            h('small', null, form.dry ? t.wfDry : native ? t.wfNativeCost : t.wfFlagCost)),
       )
     }
 
@@ -4652,8 +5162,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The plugin's one panel: a project rail on the left, the selected view on
-     * the right.
+     * Use the web dashboard's horizontal site navigation inside one panel.
      *
      * Everything lives behind a single sidebar icon, so the sidebar stays as
      * crowded as it was before the plugin was installed.
@@ -4670,14 +5179,12 @@ window.__ModuleLoader__.load({
       const [restarting, setRestarting] = React.useState(false)
       const [setup, setSetup] = useCached('panel', 'setup', null)
 
-      const load = React.useCallback(async () => {
+      const load = React.useCallback(async (finished = false) => {
         try {
           const next = await callJson(`${BASE}state`)
           setState(next)
           setError(null)
-          // Whether setup is still outstanding decides whether its entry
-          // exists. Null until the answer arrives, so the rail does not flash
-          // an entry that is about to disappear.
+          // The setup entry remains available for later maintenance.
           const outstanding = await callJson(`${BASE}setup-state`).catch(() => null)
           setSetup(outstanding)
           const list = await callJson(`${BASE}projects`).catch(() => null)
@@ -4686,15 +5193,14 @@ window.__ModuleLoader__.load({
           setSelected(current => {
             // The entries that are not projects keep their selection across a
             // reload: they do not depend on the project list at all.
-            if (current === 'devices') return current
-            // Setup is the exception: once it is finished its entry is gone,
-            // so staying on it would leave the user on an unreachable view.
+            if (current === 'devices' || current === 'workflow') return current
+            // Navigate away after a successful setup, never on a background poll.
             if (current === 'deploy') {
-              if (!outstanding || !outstanding.complete) return current
+              if (!finished || !outstanding?.complete) return current
               return rows.length ? rows[0].id : 'devices'
             }
             if (current && rows.some(row => row.id === current)) return current
-            if (rows.length) return rows[0].id
+            if (rows.length) return 'devices'
             return outstanding && outstanding.complete ? 'devices' : 'deploy'
           })
         } catch (failure) {
@@ -4742,10 +5248,11 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'flup-root' },
         // Component-local stylesheet: unmounting the panel removes it.
-        h('style', null, CSS),
-        h('div', { className: 'flup-head' },
-          h('h2', { className: 'flup-title' }, t.heading),
-          h('span', { className: 'flup-spacer' }),
+        h('style', null, CSS + WEB_CSS + PANEL_CSS),
+        h('div', { className: 'shell' },
+        h('header', { className: 'topbar' },
+          h('div', { className: 'brand' }, h('span', { className: 'mark', 'aria-hidden': true }, 'FL'), 'Plugin-Workflow'),
+          h('div', { className: 'topright' },
           h('span', { className: 'flup-state', title: adopted ? t.adoptedHint : (cloneError || undefined) },
             h(Dot, { status: running ? 'online' : (cloning ? 'idle' : (configured ? 'idle' : 'unknown')) }),
             busy
@@ -4795,8 +5302,7 @@ window.__ModuleLoader__.load({
               try { await lifecycle('restart'); dropCache() } finally { setRestarting(false) }
             },
           }, restarting ? t.restarting : t.restart) : null,
-          // Plugin self-update. Renders nothing unless a newer release exists,
-          // so it does not compete with the dashboard controls day to day.
+          // Keep the manual update check available even when the dashboard is down.
           h(UpdateButton, { t }),
           running && state.port
             ? h('a', {
@@ -4805,7 +5311,7 @@ window.__ModuleLoader__.load({
               target: '_blank',
               rel: 'noreferrer noopener',
             }, t.openDashboard)
-            : null,
+            : null),
         ),
 
         error ? h('div', { className: 'flup-sub' }, h('span', { className: 'flup-err' }, `${t.error}: ${error}`)) : null,
@@ -4816,101 +5322,27 @@ window.__ModuleLoader__.load({
           t.codeStaleHint(code.changedCount, code.startedHead, code.currentHead),
         ) : null,
 
-        h('div', { className: 'flup-split' },
-          h('nav', { className: 'flup-rail', 'aria-label': t.heading },
-            projects.map(row => h('button', {
-              key: String(row.id),
-              className: 'flup-rail-btn',
-              type: 'button',
-              'aria-current': selected === row.id,
-              onClick: () => setSelected(row.id),
-            },
-              // No branch here: everything the project view shows follows the
-              // branch picked inside it, so a fixed branch label would mislead.
-              h('span', null, String(row.label || row.id)),
-            )),
-            !projects.length && state ? h('p', { className: 'flup-empty flup-rail-empty' }, t.noProjects) : null,
-            /*
-             * The GPU fleet, below a divider.
-             *
-             * It sits outside the project list on purpose. The entries above
-             * each scope the view to one project and one branch; the fleet is
-             * shared by all of them and changes with neither. Keeping it here
-             * rather than as a third tab inside a project means it is never
-             * shown underneath a branch picker that does not apply to it.
-             */
-            projects.length ? h('span', { className: 'flup-rail-divider', role: 'separator' }) : null,
+        h('nav', { className: 'sitenav', 'aria-label': t.heading },
+          [['devices', t.tabDevices], ['workflow', t.workflow],
+            ...projects.map(row => [row.id, row.label || row.id]),
+            ['deploy', setup?.complete ? t.deployRailDone : t.deployTitle]].map(([id, label]) =>
             h('button', {
-              className: 'flup-rail-btn',
-              type: 'button',
-              'aria-current': selected === 'devices',
-              onClick: () => setSelected('devices'),
-            },
-              h('span', null, t.tabDevices),
-              h('span', { className: 'flup-rail-sub' }, t.devicesRailSub),
-            ),
-            /*
-             * Setup, only while setup is unfinished.
-             *
-             * It used to sit here permanently, which made a solved problem
-             * occupy a rail slot forever. Once the dashboard runs and the
-             * collectable credentials are in place there is nothing to do in
-             * it, so it goes away — and because it goes away, "finished" has
-             * to include the credentials: a deployment that runs but cannot
-             * start a task would otherwise hide its own remaining step.
-             *
-             * Still reachable afterwards from the running view, for the case
-             * where something breaks later.
-             */
-            setup && !setup.complete
-              ? h('button', {
-                className: `flup-rail-btn ${configured ? 'flup-rail-cta' : 'flup-rail-cta-urgent'}`,
-                type: 'button',
-                'aria-current': selected === 'deploy',
-                onClick: () => setSelected('deploy'),
-                style: { marginTop: 'auto' },
-              },
-                h('span', null, t.deployTitle),
-                h('span', { className: 'flup-rail-sub' },
-                  configured ? t.deployRailCreds : t.deployRailSetup),
-              )
-              : null,
-            // After setup the entry is gone, so this is the way back to it.
-            setup && setup.complete && selected !== 'deploy'
-              ? h('button', {
-                className: 'flup-rail-link',
-                type: 'button',
-                onClick: () => setSelected('deploy'),
-                style: { marginTop: 'auto' },
-              }, t.deployRailDone)
-              : null,
-          ),
-
-          /*
-           * Each branch carries a key, so switching entries remounts the body
-           * and its slide-in runs again. Without distinct keys React reuses
-           * the same element across a switch, the animation never restarts,
-           * and the pane changes content with no transition at all.
-           */
-          h('div', { className: 'flup-pane' },
-            !state
-              ? h('div', { className: 'flup-body', key: 'loading' }, h(Skeleton, { rows: 5, label: t.loading }))
-              : selected === 'deploy'
-                ? h(DeployView, { key: 'deploy', t, onDone: load })
-                : selected === 'devices'
-                  // Any project reaches the same fleet, so the first one is
-                  // passed purely to satisfy the route's namespacing.
-                  ? h(DeviceView, { key: 'devices', t, project: projects[0] || null, running })
-                  : project
-                    ? h(ProjectView, { key: project.id, project, running, t })
-                    : h('div', { className: 'flup-body', key: 'empty' }, h('p', { className: 'flup-empty' }, t.noProjects)),
-          ),
-        ),
+              key: id, type: 'button', className: selected === id ? 'current' : '',
+              'aria-current': selected === id ? 'page' : undefined,
+              onClick: () => setSelected(id),
+            }, label))),
+        !state ? h('div', { className: 'flup-body' }, h(Skeleton, { rows: 5, label: t.loading }))
+          : selected === 'deploy' ? h(DeployView, { key: 'deploy', t, onDone: () => load(true) })
+            : selected === 'devices' ? h(DeviceView, { key: 'devices', t, project: projects[0] || null, running })
+              : selected === 'workflow' ? h(WorkflowPage, { key: 'workflow', t, projects, running })
+                : project ? h(ProjectView, { key: project.id, project, running, t })
+                  : h('p', { className: 'flup-empty' }, t.noProjects),
 
         state && !running && state.exit
           ? h('div', { className: 'flup-sub' },
             h('span', { className: 'flup-err' }, `${t.processOutput}: ${String(state.exit.reason || '')}`))
           : null,
+        ),
       )
     }
 
@@ -4940,11 +5372,12 @@ window.__ModuleLoader__.load({
      * functions of their props and hold no credential, so exposing them costs
      * nothing; it is what lets the blocking rules be tested without a browser.
      */
-    globalThis.__probe = { TaskDetail, ProjectView, CreateTask, LaunchWorkflowCard, PipelineBar, WorkflowRuns, WorkspaceSessions, workflowStages, runNative, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
+    globalThis.__probe = { deliver, startWorkflowBridge, Panel, WorkflowPage, TaskDetail, ProjectView, CreateTask, LaunchWorkflowCard, PipelineBar, WorkflowRuns, WorkspaceSessions, workflowStages, runNative, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
 
     return {
       inject: ['slots'],
       apply(ctx) {
+        ctx.effect(() => startWorkflowBridge(ctx))
         /** Provide the context to the panel tree. */
         const PanelRoot = props => h(PluginContext.Provider, { value: ctx }, h(Panel, props))
 

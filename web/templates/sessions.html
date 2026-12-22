@@ -176,6 +176,53 @@
       th,td{padding:8px;}
       .sitenav a{padding:5px 8px;font-size:12px;}
     }
+    .drawer pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 monospace;}
+    .drawer-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:14px;}
+    .drawer-grid dt{font-size:12px;color:var(--muted);}
+    .drawer-grid dd{margin:0;overflow-wrap:anywhere;}
+    .field textarea{color:var(--ink);background:var(--soft);border:1px solid var(--line);padding:8px 10px;border-radius:var(--rs);resize:vertical;}
+    .drawer details{margin-top:14px;}
+    .drawer summary{cursor:pointer;}
+    .run-list{display:grid;gap:12px;}
+    .run-item{min-width:0;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;}
+    .run-toggle{border:0;display:block;width:100%;padding:16px 20px 18px;cursor:pointer;text-align:left;color:var(--ink);background:transparent;}
+    .run-toggle:hover,.run-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--a-soft) 28%,var(--panel));}
+    .run-toggle:focus-visible{outline-offset:-3px;}
+    .run-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;margin-bottom:16px;}
+    .run-top strong{font-size:15px;font-weight:650;}
+    .run-more{display:flex;gap:6px;align-items:center;margin-left:auto;color:var(--accent);font-size:12px;}
+    .run-more::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:-3px 3px 0;}
+    .run-toggle[aria-expanded=true] .run-more::after{transform:rotate(225deg);margin-top:3px;}
+    .run-item .drawer{margin:0;padding:18px 20px;border-width:1px 0 0;border-radius:0;}
+    .run-item .drawer[hidden]{display:none;}
+    .run-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+    .run-summary h2{margin:0;font-weight:650;font-size:15px;}
+    .run-metrics{display:flex;flex-wrap:wrap;gap:10px;align-items:center;color:var(--muted);font-size:12px;}
+    .run-metrics .stats-row{gap:12px;margin:0;}
+    .run-metrics .stat{display:flex;align-items:center;flex-direction:row-reverse;gap:4px;padding:0;background:none;box-shadow:none;min-width:0;flex:none;border:none;}
+    .run-metrics .stat-val{font-size:13px;}
+    .run-metrics .stat-lbl{font-size:12px;margin:0;white-space:nowrap;}
+    .run-toggle .chips{display:flex;align-items:start;justify-content:space-between;}
+    .run-toggle .chip{flex:1;min-width:0;gap:7px;position:relative;}
+    .run-toggle .chip-conn{display:none;}
+    .run-toggle .chip:not(:last-child)::before{content:"";position:absolute;height:2px;top:13px;left:50%;width:100%;background:var(--line);}
+    .run-toggle .chip.done::before{background:var(--ok);}
+    .run-toggle .chip-dot{position:relative;width:28px;height:28px;opacity:1;font-size:12px;border-width:1px;font-weight:650;box-shadow:0 0 0 5px var(--panel);color:var(--muted);z-index:1;}
+    .run-toggle .chip-lbl{max-width:none;white-space:normal;overflow-wrap:anywhere;opacity:1;line-height:1.45;font-size:12px;padding:0 3px;}
+    .run-toggle .chip.active .chip-dot{background:#315bdb;color:white;border-color:#315bdb;}
+    .run-toggle .chip.review .chip-dot{background:var(--warn-bg);color:var(--warn);border-color:var(--warn);}
+    .run-toggle .chip.review .chip-lbl{color:var(--warn);font-weight:650;}
+    .run-toggle .chip.done .chip-dot{color:var(--ok);}
+    .run-toggle .chip.fail .chip-dot{color:var(--err);}
+    @media(max-width:720px){
+      .run-toggle{padding:14px;}
+      .run-toggle .chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+      .run-toggle .chip{flex-direction:row;gap:4px;}
+      .run-toggle .chip-lbl{text-align:left;}
+      .run-toggle .chip-dot{flex-shrink:0;width:23px;height:23px;}
+      .run-toggle .chip:not(:last-child)::before{display:none;}
+      .run-metrics .refresh-ts{display:none;}
+    }
   </style>
 </head>
 <body>
@@ -199,29 +246,17 @@
   <!-- ── PANEL 1: Workflow runs (grouped by type) ───────────────────────── -->
   <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" class="tab-panel">
     <div id="wf-notice" class="notice error" role="alert" hidden></div>
+    <div class="run-summary"><h2>步骤概览</h2><div class="run-metrics">
     <div class="stats-row">
       <div class="stat"><div class="stat-val" id="wf-projects">—</div><div class="stat-lbl">运行总数</div></div>
       <div class="stat"><div class="stat-val" id="wf-running" style="color:var(--accent)">—</div><div class="stat-lbl">运行中</div></div>
       <div class="stat"><div class="stat-val" id="wf-passed"  style="color:var(--ok)">—</div><div class="stat-lbl">已通过</div></div>
       <div class="stat"><div class="stat-val" id="wf-failed"  style="color:var(--err)">—</div><div class="stat-lbl">失败/待处理</div></div>
-      <div class="stat"><div class="stat-val" id="wf-integ"   style="color:var(--warn)">—</div><div class="stat-lbl">待汇合验收</div></div>
+      <div class="stat"><div class="stat-val" id="wf-integ"   style="color:var(--warn)">—</div><div class="stat-lbl">待人工确认</div></div>
     </div>
-    <div class="card">
-      <div class="card-head">
-        <h2>Workflow</h2>
-        <span id="wf-ts" class="refresh-ts"></span>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr>
-            <th>项目</th><th>状态</th><th>当前阶段</th>
-            <th>目标版本</th><th>插件基线</th><th>运行编号</th>
-            <th>步骤概览</th><th>Backends</th><th></th>
-          </tr></thead>
-          <tbody id="wf-tbody"></tbody>
-        </table>
-      </div>
+      <span id="wf-ts" class="refresh-ts"></span></div>
     </div>
+    <div id="wf-tbody" class="run-list"></div>
     <div id="wf-drawer" class="drawer" hidden></div>
   </div>
 
@@ -241,7 +276,7 @@
       <div class="nwf-form-grid">
         <div class="field">
           <label for="nwf-wf-type">Workflow 类型</label>
-          <input type="text" id="nwf-wf-type" readonly value="—">
+          <select id="nwf-wf-type"><option value="version_upgrade">版本升级</option><option value="backend_adapt">单后端适配</option></select>
         </div>
         <div class="field">
           <label for="nwf-branch">目标分支 <span class="hint">（选择要运行升级的分支）</span></label>
@@ -265,17 +300,26 @@
           </select>
         </div>
         <div class="field">
-          <label for="nwf-machine">执行机器 <span class="hint">（可选，不指定则自动分配）</span></label>
+          <label for="nwf-machine">执行机器 <span class="hint">（原生会话可选，FlagScale 必选）</span></label>
           <select id="nwf-machine" disabled>
             <option value="">— 先选择 Backend —</option>
           </select>
         </div>
-        <div class="field field-full">
+        <div class="field">
+          <label for="nwf-executor">执行方式</label>
+          <select id="nwf-executor"><option value="harness">Harness 原生会话</option><option value="flagscale">FlagScale</option></select>
+        </div>
+        <div class="field">
           <label>运行模式</label>
           <label class="toggle-row">
             <input type="checkbox" id="nwf-dryrun">
             <span>模拟运行（dry-run）——不写文件、不创建 worktree，仅校验配置</span>
           </label>
+        </div>
+        <div class="field field-full">
+          <label for="nwf-goal">目标（可选）</label>
+          <textarea id="nwf-goal" rows="2" maxlength="5000" placeholder="填写任务范围、验收目标和执行限制"></textarea>
+          <span class="hint" id="nwf-plan"></span>
         </div>
         <div class="nwf-actions">
           <button class="btn primary nwf-submit" id="nwf-submit" disabled>启动 Workflow 运行</button>
@@ -336,7 +380,7 @@
 
   /* ── Status helpers ────────────────────────────────────────────────────── */
   const S_NAME = {
-    idle:'空闲', pending:'等待中', preparing:'准备中', queued:'排队中',
+    accepted:'已接收', disconnected:'未连接', missing:'会话不可用', waiting_approval:'待人工确认', interrupted:'已中断', idle:'空闲', pending:'等待中', preparing:'准备中', queued:'排队中',
     running:'运行中', passed:'已通过', completed:'已完成', failed:'失败',
     blocked:'阻塞', paused:'已暂停', pausing:'暂停中', cancelling:'取消中',
     cancelled:'已取消', simulated:'模拟运行', skipped:'已跳过',
@@ -381,6 +425,8 @@
   }
 
   function stepChips(run) {
+    if (run.steps?.length) return run.steps.map(label=>({label,cls:label==='新版本支持模型测试' &&
+      (run.status==='waiting_approval'||(run.phase==='models'&&run.status==='running'))?(run.status==='waiting_approval'?'review':'active'):'skip'}));
     const plat = run.platforms || {};
     const names = Object.keys(plat);
     const cudaKey = names.find(n => (plat[n].kind || '').startsWith('cuda') || n === 'cuda');
@@ -412,10 +458,7 @@
 
   /* ── Classify run into a workflow type label ───────────────────────────── */
   function wfType(run) {
-    const id = ((run.project_id || '') + ' ' + (run.label || '')).toLowerCase();
-    if (/sglang/.test(id)) return 'SGLang-Plugin-FL 升级';
-    if (/vllm/.test(id))   return 'vLLM-Plugin-FL 升级';
-    return '其他 Workflow';
+    return run.kind==='backend_adapt' ? '单后端适配' : '版本升级';
   }
 
   /* ── Workflow panel ────────────────────────────────────────────────────── */
@@ -423,49 +466,97 @@
   let wfSelected = null;
 
   function renderWfRow(run, idx) {
-    const tr = document.createElement('tr');
-    if (wfSelected === idx) tr.className = 'selected';
-    tr.addEventListener('click', () => toggleWfDetail(idx));
-
-    const chips = stepChips(run);
-    const chipsEl = el('div', 'chips');
-    chips.forEach((c, i) => {
-      const node = el('div', 'chip ' + c.cls);
-      const dot = el('div', 'chip-dot', c.icon || '');
-      const lbl = el('div', 'chip-lbl', c.label);
-      node.append(dot, lbl);
-      chipsEl.append(node);
-      if (i < chips.length - 1) {
-        const conn = el('div', 'chip-conn ' + (c.cls === 'done' ? 'done' : c.cls === 'active' ? 'active' : ''));
-        chipsEl.append(conn);
-      }
+    const item=el('article','run-item');
+    const toggle=el('button','run-toggle');
+    toggle.type='button';
+    toggle.setAttribute('aria-expanded',String(wfSelected===idx));
+    toggle.addEventListener('click',()=>toggleWfDetail(idx));
+    const head=el('span','run-top');
+    head.append(el('strong','',(run.label||run.project_id)+' · '+wfType(run)),
+      sPill(run.status),el('span','run-more',wfSelected===idx?'收起':'详情'));
+    const chips=el('span','chips');
+    stepChips(run).forEach((c,i)=>{
+      const node=el('span','chip '+c.cls);
+      const icon=({done:'✓',fail:'✕',review:'?'})[c.cls]||String(i+1);
+      node.append(el('span','chip-dot',icon),el('span','chip-lbl',c.label));
+      chips.append(node);
     });
+    toggle.append(head,chips);
+    item.append(toggle);
+    if (wfSelected===idx) item.append(drawerNode);
+    return item;
+  }
 
-    const platforms = Object.keys(run.platforms || {})
-      .filter(n => !(run.platforms[n].kind || '').startsWith('cuda'))
-      .join(', ') || '—';
+  let prFormat = '';
+  let harnessOnline = false;
+  const scopeDrafts = new Map();
+  function runKey(run) { return JSON.stringify([run.project_id,run.executor,run.run_id]); }
 
-    const cells = [
-      () => { const td = el('td'); td.style.fontWeight = '650'; td.textContent = run.label || run.project_id || '—'; return td; },
-      () => { const td = el('td'); td.append(sPill(run.status)); return td; },
-      () => { const td = el('td'); td.textContent = PHASE_LABEL[run.phase || inferPhase(run)] || run.phase || '—'; return td; },
-      () => { const td = el('td', 'mono'); td.textContent = run.target_vllm_ref || (run.target_vllm_commit||'').slice(0,10) || (run.configured===false?'未配置':'—'); return td; },
-      () => { const td = el('td', 'mono'); td.textContent = (run.plugin_base_sha||'').slice(0,10) || '—'; return td; },
-      () => { const td = el('td'); td.textContent = run.run_id ? '#' + run.run_id : '—'; return td; },
-      () => { const td = el('td'); td.append(chipsEl); return td; },
-      () => { const td = el('td'); td.style.fontSize = '11px'; td.style.color = 'var(--muted)'; td.textContent = platforms; return td; },
-      () => {
-        const td = el('td');
-        const btn = el('button', 'btn small', '详情');
-        btn.addEventListener('click', e => { e.stopPropagation(); toggleWfDetail(idx); });
-        td.append(btn); return td;
-      },
-    ];
-    cells.forEach(fn => tr.append(fn()));
-    return tr;
+  async function post(path, project, body) {
+    const response = await fetch(path + '?project=' + encodeURIComponent(project), {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+    return data;
+  }
+
+  function agentDetail(run) {
+    const drawer = $('wf-drawer');
+    const key = runKey(run);
+    const keepPR = drawer.querySelector('details')?.open || false;
+    const info = el('div', 'drawer-grid');
+    for (const [name,value] of [['项目',run.label],['执行方式',run.executor],['目标分支',run.branch],
+      ['运行编号',run.run_id],['目标版本',run.target_vllm_ref],['插件基线',run.plugin_base_sha],['Skill',run.skill],['状态',sName(run.status)],['创建时间',new Date(run.started_at).toLocaleString()],
+      ['会话或任务',run.session || run.task_id],['后端',run.backend],['已确认范围',run.approval?.scope]]) {
+      const item=el('div'); item.append(el('dt','',name),el('dd','mono',value||'—'));info.append(item);
+    }
+    drawer.replaceChildren(el('h3','',wfType(run)),info);
+    const status = el('p','refresh-ts');
+    const action = (label,op,extra) => {
+      const btn = el('button','btn small',label);
+      btn.onclick = async () => {
+        const payload=extra ? extra() : {};
+        if (!payload) return;
+        btn.disabled=true;
+        try {
+          await post('/api/workflow-control',run.project_id,{op,run_id:run.run_id,...payload});
+          if (op==='confirm') scopeDrafts.delete(key);
+          status.textContent='请求已登记';
+          await fetchWorkflow();
+        } catch(e) { status.textContent=e.message;btn.disabled=false; }
+      };
+      drawer.append(btn);
+    };
+    if (run.executor === 'harness') {
+      if (run.session) action('在 Harness 打开原会话','open');
+      if (!harnessOnline) status.textContent='Harness 未连接。请打开已安装新版插件的桌面端。';
+      else status.textContent=({unavailable:'会话不存在、已归档或不属于该项目。',opened:'已在 Harness 打开原会话。',pending:'正在打开…',expired:'打开请求已过期。'})[run.open_result] || '会话空闲不代表验收通过。';
+    } else if (run.task_id) {
+      const a=el('a','btn small','查看 FlagScale 任务');
+      a.href='/tasks?project='+encodeURIComponent(run.project_id)+'#session-'+encodeURIComponent(run.task_id);
+      drawer.append(a);
+    }
+    drawer.append(status);
+    if (run.status==='waiting_approval' && !run.approval) {
+      const field=el('div','field'),input=el('textarea');
+      input.value=scopeDrafts.get(key)||'';input.maxLength=500;input.rows=2;
+      input.placeholder='模型与修订、场景、后端和测试范围。使用设备需明确授权。';
+      input.oninput=()=>scopeDrafts.set(key,input.value);
+      field.append(el('label','','请查看原会话的模型清单，人工确认后才继续测试'),input);
+      drawer.append(field);
+      action('确认范围并继续','confirm',()=>{
+        if (!input.value.trim()) {status.textContent='请填写模型和测试范围';return null;}
+        return {confirmed:true,scope:input.value.trim()};
+      });
+    }
+    const pr=el('details');pr.open=keepPR;
+    pr.append(el('summary','','PR 描述模板'),el('pre','',prFormat));drawer.append(pr);
   }
 
   function renderWfDetail(run) {
+    if (run.executor) return agentDetail(run);
     const platRows = Object.entries(run.platforms || {}).map(([name, p]) => {
       const atts = p.attempts || (p.attempt ? [p.attempt] : [{}]);
       const last = atts[atts.length - 1] || {};
@@ -520,54 +611,44 @@
     }
   }
 
+  const drawerNode=$('wf-drawer');
   function toggleWfDetail(idx) {
-    if (wfSelected === idx) { wfSelected = null; $('wf-drawer').hidden = true; }
-    else { wfSelected = idx; renderWfDetail(wfRuns[idx]); $('wf-drawer').hidden = false; }
+    wfSelected=wfSelected===idx?null:idx;
+    drawerNode.hidden=wfSelected===null;
     renderWfTable();
+    if (wfSelected!==null) renderWfDetail(wfRuns[idx]);
+    $('wf-tbody').querySelectorAll('.run-toggle')[idx]?.focus({preventScroll:true});
   }
 
   function renderWfTable() {
-    const tbody = $('wf-tbody');
-    if (!wfRuns.length) {
-      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--muted)">暂无 Workflow 运行数据</td></tr>';
-      return;
-    }
-
-    // Group by workflow type
-    const groups = {};
-    const ORDER = ['vLLM-Plugin-FL 升级', 'SGLang-Plugin-FL 升级', '其他 Workflow'];
-    wfRuns.forEach((r, i) => {
-      const t = wfType(r);
-      if (!groups[t]) groups[t] = [];
-      groups[t].push({ run: r, idx: i });
-    });
-
-    const rows = [];
-    for (const label of ORDER) {
-      if (!groups[label]) continue;
-      const hdr = document.createElement('tr');
-      hdr.className = 'group-row';
-      const td = document.createElement('td');
-      td.colSpan = 9;
-      td.textContent = label + '  (' + groups[label].length + ')';
-      hdr.append(td);
-      rows.push(hdr);
-      groups[label].forEach(({ run, idx }) => rows.push(renderWfRow(run, idx)));
-    }
-    tbody.replaceChildren(...rows);
+    const host=$('wf-tbody');
+    const rows=wfRuns.map(renderWfRow);
+    if (!wfRuns.length) rows.push(el('div','empty','暂无 Workflow 运行数据'));
+    host.replaceChildren(...rows);
+    if (wfSelected===null) { drawerNode.hidden=true;host.after(drawerNode); }
   }
 
   async function fetchWorkflow() {
     try {
       const data = await req(projectUrl('/api/workflow-runs'));
+      const previous = wfSelected == null ? null : wfRuns[wfSelected];
       wfRuns = data.runs || [];
+      if (previous) {
+        const index=wfRuns.findIndex(run=>runKey(run)===runKey(previous));
+        wfSelected=index===-1?null:index;
+        if (index===-1) $('wf-drawer').hidden=true;
+      }
+      prFormat=data.pr_format||'';
+      harnessOnline=data.harness_online===true;
+      plans=data.plans||{};
+      updatePlan();
       let running=0, passed=0, failed=0, integ=0;
       for (const r of wfRuns) {
         const s = r.status;
         if (['running','preparing','pausing','pending','queued'].includes(s)) running++;
         else if (['passed','completed'].includes(s)) passed++;
         else if (['failed','blocked','cancelled','error'].includes(s)) failed++;
-        if (s === 'ready_for_integration') integ++;
+        if (s === 'waiting_approval') integ++;
       }
       $('wf-projects').textContent = wfRuns.length;
       $('wf-running').textContent  = running;
@@ -576,8 +657,12 @@
       $('wf-integ').textContent    = integ;
       $('wf-ts').textContent = '已更新 ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
       notice('wf-notice', '');
-      renderWfTable();
-      if (wfSelected != null && wfRuns[wfSelected]) renderWfDetail(wfRuns[wfSelected]);
+      if (!drawerNode.contains(document.activeElement) || document.activeElement.tagName!=='TEXTAREA') {
+        const focused=Array.from($('wf-tbody').querySelectorAll('.run-toggle')).indexOf(document.activeElement);
+        renderWfTable();
+        if (wfSelected!=null && wfRuns[wfSelected]) renderWfDetail(wfRuns[wfSelected]);
+        if(focused>=0) $('wf-tbody').querySelectorAll('.run-toggle')[focused]?.focus({preventScroll:true});
+      }
     } catch (e) {
       notice('wf-notice', 'Workflow 数据获取失败：' + e.message, true);
     }
@@ -650,6 +735,7 @@
         <div><dt>工作分支</dt><dd class="mono">${esc(session.work_branch||'准备中')}</dd></div>
         <div><dt>会话 ID</dt><dd class="mono">${esc(session.thread_id||session.id||'—')}</dd></div>
       </dl>
+      ${session.dsh_session_id ? `<p style="margin:10px 0 0;font-size:12px">关联 Agent 会话：<span class="mono">${esc(session.dsh_session_id)}</span></p>` : ''}
       ${prog ? `<p style="font-size:12px;color:var(--muted);margin:0 0 8px">${esc(prog)}</p>` : ''}
       ${planHtml}
       <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
@@ -674,12 +760,13 @@
   let nwfSelectedId = '';
   let nwfDevices = [];
 
-  function nwfWfType(proj) {
-    const id = ((proj.id||'') + ' ' + (proj.label||'')).toLowerCase();
-    if (/sglang/.test(id)) return 'SGLang-Plugin-FL 升级';
-    if (/vllm/.test(id))   return 'vLLM-Plugin-FL 升级';
-    return '其他 Workflow';
+  let plans={};
+  function updatePlan() {
+    const type=$('nwf-wf-type').value;
+    const steps=plans[type]||[];
+    $('nwf-plan').textContent=steps.join(' → ')+(type==='version_upgrade'?'。新增模型测试需要人工确认。':'');
   }
+  $('nwf-wf-type').addEventListener('change',updatePlan);
 
   function nwfRenderRow() {
     const row = $('nwf-proj-row'); if (!row) return;
@@ -689,12 +776,12 @@
     }
     row.innerHTML = '';
     nwfProjects.forEach(proj => {
-      const hasEngine = !!(proj.engine) && !proj.error;
+      const hasEngine = Boolean(proj.id);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'nwf-proj-btn' + (nwfSelectedId === proj.id ? ' selected' : '') + (hasEngine ? '' : ' disabled');
       const statusCls = hasEngine ? 'ok' : 'err';
-      const statusTxt = proj.error ? '配置错误' : hasEngine ? '已配置' : '未配置';
+      const statusTxt = hasEngine ? '已配置' : '未配置';
       btn.innerHTML =
         `<span class="nwf-proj-btn-name">${esc(proj.label || proj.id)}</span>` +
         `<span class="nwf-proj-btn-status ${statusCls}">${esc(statusTxt)}</span>`;
@@ -705,6 +792,8 @@
 
   async function nwfSelectProject(id) {
     nwfSelectedId = id;
+    $('nwf-submit').disabled=true;
+    if ($('nwf-backend').value) nwfOnBackendChange();
     const proj = nwfProjects.find(p => p.id === id); if (!proj) return;
     // highlight selected button
     document.querySelectorAll('.nwf-proj-btn').forEach((b, i) => {
@@ -713,7 +802,7 @@
     // fill static fields
     const st = proj.status || {};
     const setVal = (elId, val) => { const e = $(elId); if (e) e.value = val || '—'; };
-    setVal('nwf-wf-type',  nwfWfType(proj));
+    updatePlan();
     setVal('nwf-head',     st.head ? st.head.slice(0, 12) : '—');
     // upstream version combobox: presets + current value first, live tags async
     const upstreamInput = $('nwf-upstream');
@@ -733,10 +822,11 @@
         o.value = t;
         upstreamList.append(o);
       });
-      upstreamInput.value = current || presets[0];
+      upstreamInput.value = current;
       upstreamInput.disabled = false;
       // asynchronously merge real upstream git tags when the engine exposes them
       req('/api/upstream-tags?project=' + encodeURIComponent(id)).then(data => {
+        if(id!==nwfSelectedId)return;
         const tags = (data && data.tags) || [];
         if (!tags.length) return;
         const known = new Set(items);
@@ -758,6 +848,7 @@
     branchSel.innerHTML = '<option value="">正在加载分支…</option>';
     try {
       const data = await req('/api/branches?project=' + encodeURIComponent(id));
+      if(id!==nwfSelectedId)return;
       const current = st.branch || data.branch || '';
       const branches = data.branches || (current ? [current] : []);
       branchSel.innerHTML = '';
@@ -768,7 +859,25 @@
         branchSel.append(o);
       });
       branchSel.disabled = false;
+      let suggested = upstreamInput.value;
+      branchSel.onchange = async () => {
+        const branch = branchSel.value;
+        setVal('nwf-head', '—');
+        if (upstreamInput.value === suggested) upstreamInput.value = '';
+        suggested = '';
+        if (!branch) return;
+        try {
+          const current = await req('/api/branch-status?project=' + encodeURIComponent(id) +
+            '&branch=' + encodeURIComponent(branch));
+          if (id !== nwfSelectedId || branch !== branchSel.value || current.branch !== branch) return;
+          setVal('nwf-head', current.head?.slice(0,12));
+          suggested = current.upstream_version || '';
+          if (!upstreamInput.value) upstreamInput.value = suggested;
+        } catch (_) { /* A cold cache should not prevent manual version entry. */ }
+      };
+      branchSel.onchange();
     } catch (_) {
+      if(id!==nwfSelectedId)return;
       branchSel.innerHTML = '<option value="">（分支列表加载失败）</option>';
     }
     const sub = $('nwf-submit'); if (sub) sub.disabled = false;
@@ -823,27 +932,39 @@
       ms.innerHTML = '<option value="">— 先选择 Backend —</option>';
       ms.disabled = true; return;
     }
-    const auto = document.createElement('option');
-    auto.value = ''; auto.textContent = '自动分配';
-    ms.append(auto);
-    nwfDevices.filter(h => h.backend === chosen).forEach(h => {
-      const vl = nwfVerdictLabel(h.verdict, h.stale);
-      const acc = h.accel || {};
-      const cardPart = acc.card_name ? ' · ' + acc.card_name : '';
-      const freePart = (acc.total != null && acc.total > 0) ? ' (' + acc.free + '/' + acc.total + ' 卡空闲)' : '';
-      const o = document.createElement('option');
-      o.value = h.id;
-      o.textContent = h.label + '  [' + vl.txt + ']' + cardPart + freePart;
-      ms.append(o);
+    ms.innerHTML = '<option value="">正在加载机器…</option>';
+    ms.disabled = true;
+    const selected=nwfSelectedId;
+    const projectParam = nwfSelectedId ? '&project=' + encodeURIComponent(nwfSelectedId) : '';
+    req('/api/codex-sessions?view=cards' + projectParam).then(data => {
+      if(selected!==nwfSelectedId||chosen!==bs.value)return;
+      const profiles = (data && data.machine_profiles) || [];
+      ms.innerHTML = '';
+      const auto = document.createElement('option');
+      auto.value = ''; auto.textContent = '未指定';
+      ms.append(auto);
+      profiles.filter(p => p.backend === chosen).forEach(p => {
+        const usable = p.usable !== false;
+        const ws = p.hasWorkspace ? '' : ' · 未配置工作目录';
+        const o = document.createElement('option');
+        o.value = p.id;
+        o.textContent = (p.label || p.id) + (usable ? '' : ' （不可用）') + ws;
+        if (!usable) o.disabled = true;
+        ms.append(o);
+      });
+      ms.disabled = false;
+    }).catch(() => {
+      ms.innerHTML = '<option value="">（机器列表加载失败）</option>';
+      ms.disabled = true;
     });
-    ms.disabled = false;
   }
 
   async function nwfLoadProjects() {
     try {
-      const data = await req('/api/projects-status');
+      const data = await req('/api/projects');
       nwfProjects = (data.projects || []).filter(p => !!p.engine);
       nwfRenderRow();
+      if(nwfProjects.length) nwfSelectProject(nwfProjects.find(p=>p.id===projectId)?.id || nwfProjects[0].id);
     } catch (e) {
       notice('nwf-notice', '项目列表加载失败：' + e.message, true);
     }
@@ -856,56 +977,36 @@
     const profileId = ($('nwf-machine') || {}).value || '';
     const branch    = ($('nwf-branch') || {}).value || '';
     const upstream  = (($('nwf-upstream') || {}).value || '').trim();
-    const wfLabel   = nwfWfType(proj);
     const backendSel = $('nwf-backend');
     const backendHint = backendSel ? (backendSel.value || '') : '';
-    // Build goal instruction for the agent
-    const goalParts = [
-      '任务类型：' + wfLabel,
-      '目标分支：' + (branch || '（使用项目默认）'),
-      upstream ? '目标上游版本：' + upstream : '',
-      backendHint ? '目标 Backend：' + backendHint : '',
-      '运行模式：完整适配',
-      '请根据任务类型自动选择对应的适配/升级 skill，读取 AGENTS.md，确认版本和 backend，然后执行。',
-    ].filter(Boolean).join('\n');
-
-    const btn = $('nwf-submit');
-    const res = $('nwf-result');
-    if (dryRun) {
-      const valid = Boolean(branch && !/\s/.test(branch) && !branch.startsWith('-'));
-      res.className = valid ? 'nwf-result' : 'nwf-result err';
-      res.textContent = valid ? '表单检查通过，未启动运行。' : '请选择有效的目标分支。';
-      res.hidden = false;
-      return;
-    }
-    btn.disabled = true; btn.textContent = '创建任务中…'; res.hidden = true;
+    const btn = $('nwf-submit'), res = $('nwf-result');
+    const executor = $('nwf-executor').value, kind = $('nwf-wf-type').value;
+    const goal = $('nwf-goal').value.trim();
+    if (btn.disabled) return;
+    const submittingProject = nwfSelectedId;
+    res.hidden = false;
+    res.className = 'nwf-result';
     try {
-      const payload = {
-        provider: 'flagscale',
-        branch: branch || undefined,
-        goal: goalParts,
-        start: true,
-      };
-      if (profileId) payload.profile_id = profileId;
-      const r = await fetch('/api/codex-sessions?project=' + encodeURIComponent(nwfSelectedId), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        credentials: 'same-origin', cache: 'no-store',
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
-      res.className = 'nwf-result';
-      res.textContent = '✓ Agent 任务已创建并启动。1.5 秒后切换到「Workflow 运行」查看进度。';
-      res.hidden = false;
-      setTimeout(() => switchTab('tab-workflow'), 1500);
-    } catch (e) {
-      res.className = 'nwf-result err';
-      res.textContent = '任务创建失败：' + e.message;
-      res.hidden = false;
-    } finally {
-      btn.disabled = false; btn.textContent = '启动 Workflow 运行';
-    }
+      if (!branch || /\s/.test(branch) || branch.startsWith('-')) throw new Error('请选择有效的目标分支。');
+      if (kind==='backend_adapt' && !backendHint) throw new Error('单后端适配需要选择一个目标后端。');
+      if (executor==='flagscale' && !profileId) throw new Error('请选择可用的 FlagScale 机器。');
+      if (dryRun) { res.textContent='表单检查通过，未启动运行。';return; }
+      btn.disabled=true;res.textContent='正在提交…';
+      const head=$('nwf-head').value;
+      const workflow={request_id:crypto.randomUUID().replaceAll('-',''),kind,upstream,
+        backend:backendHint,head:head==='—'?'':head};
+      if (executor==='harness') {
+        await post('/api/workflow-control',submittingProject,{op:'create',branch,goal,...workflow,
+          machine:profileId ? $('nwf-machine').selectedOptions[0].textContent : ''});
+      } else {
+        await post('/api/codex-sessions',submittingProject,{provider:'flagscale',profile_id:profileId,
+          branch,goal:goal||'按任务范围完成适配和验收。',start:true,workflow});
+      }
+      res.textContent='已登记运行 #' + workflow.request_id.slice(0,8);
+      switchTab('tab-workflow');
+      await fetchWorkflow();
+    } catch(e) { res.className='nwf-result err';res.textContent=e.message; }
+    finally { btn.disabled=false; }
   }
 
   const nwfSubmitBtn = $('nwf-submit');
@@ -915,6 +1016,7 @@
   if (nwfBackendSel) nwfBackendSel.addEventListener('change', nwfOnBackendChange);
 
   initialize();
+  if(initHash==='tab-new-workflow'){nwfLoadProjects();nwfLoadDevices();}
   setInterval(() => { fetchWorkflow(); }, 3000);
   // lazy-load project list when new-workflow tab is first opened
   tabBtns.forEach(b => b.addEventListener('click', () => {

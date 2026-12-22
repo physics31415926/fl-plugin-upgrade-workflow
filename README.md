@@ -11,7 +11,7 @@
 从 [Releases](../../releases) 下载最新 `.tgz`，在侧边栏 **插件 → 添加插件** 里填绝对路径安装，或命令行：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.12.0.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.13.0.tgz
 ```
 
 依赖：本机有 **Python 3.11+** 和 **Git**（纯标准库，无需 pip 依赖，无需 GPU）。
@@ -49,6 +49,7 @@ Codex 和 Harness 插件各自连接这个看板，不会重复拉起。
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `repoPath` | 自动检测 | 指定路径优先，留空时查找本机工作副本 |
+| `flagscaleAgentPath` | 自动检测 | 指向 FlagScale-Agent 仓库根目录，供两种执行方式定位 [Workflow 技能文件](integrations/dsh-plugin/README.md#workflow-技能文件) |
 | `autoClone` | `true` | 找不到工作副本时是否自动克隆，关闭后仍会检测本地副本 |
 | `autoStart` | `true` | 插件激活时是否自动拉起看板进程 |
 | `port` | `8766` | 看板回环端口 |

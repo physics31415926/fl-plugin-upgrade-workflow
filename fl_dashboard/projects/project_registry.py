@@ -297,6 +297,10 @@ class RemoteSessionManager:
         # The original service releases its own client and opens the same persisted thread.
         return self._request(f"/api/codex-sessions/{self._session_id(session_id)}/desktop", {})
 
+    def link_dsh_session(self, session_id, dsh_session_id):
+        return self._request(f"/api/codex-sessions/{self._session_id(session_id)}/link",
+                             {"dsh_session_id": dsh_session_id})
+
     def respond(self, session_id, request_id, response):
         session = self._get(session_id)
         if self._policy(session).get("mode") == "monitor":

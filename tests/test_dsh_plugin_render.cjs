@@ -37,6 +37,7 @@ const React = {
 
 const sandbox = {
   console,
+  crypto: require('node:crypto').webcrypto,
   window: {
     __ModuleLoader__: {
       load({ factory }) {
@@ -732,7 +733,8 @@ test('the web navigation retains update and web actions and a global Workflow pa
   const runs = find(render(probe.WorkflowPage, page.props, ['runs']), probe.WorkflowRuns)[0]
   assert.equal(runs.props.projects, projects)
   const table = render(probe.WorkflowRuns, runs.props, [[], null, []])
-  assert.equal(find(table, 'th').length, 9)
+  assert.ok(classes(table).has('run-list'))
+  assert.equal(find(table, 'th').length, 0)
   assert.ok(classes(table).has('stats-row'))
   const form = render(probe.WorkflowPage, page.props, ['launch', 'beta'])
   const choices = find(form, 'button').filter(el => el.props.className.includes('nwf-proj-btn'))
@@ -764,7 +766,12 @@ test('workflow execution targets one real session or one dashboard task, never b
   const ctx = { get: key => services[key] }
   t.mock.method(React, 'useContext', () => ctx)
   t.mock.method(sandbox, 'fetch', async (url, init) => {
-    calls.push([url.split('/').pop(), JSON.parse(init.body)])
+    const body = JSON.parse(init.body)
+    calls.push([body.state || body.op || url.split('/').pop(), body])
+    if (body.op === 'create') return { ok: true, text: async () => JSON.stringify({
+      command: { action: 'start', project: body.project, run_id: body.request_id, branch: body.branch,
+        prompt: [body.branch, body.backend, body.upstream, body.goal].join(' ') },
+    }) }
     return { ok: true, text: async () => JSON.stringify({ ok: true, workspace: 'project-ws', task: 'remote' }) }
   })
   const props = { t: probe.dictFor('en'), branch: 'main', project: { id: 'demo' }, onCreated() {} }
@@ -776,13 +783,13 @@ test('workflow execution targets one real session or one dashboard task, never b
   const button = launch(form, {})
   assert.equal(button.props.disabled, false, 'no FlagScale or machine required')
   await button.props.onClick()
-  assert.deepEqual(calls.map(c => c[0]), ['adopt-repo', 'create', 'prompt', 'open'])
-  assert.deepEqual(calls[0][1], { project: 'demo' })
-  assert.equal(calls[1][1], 'project-ws')
-  assert.equal(calls[2][1], 'queue')
-  for (const token of ['main', 'cuda', 'v1.2', 'Check kernels']) assert.ok(calls[2][2].includes(token))
-  assert.equal(calls[3][1], 'new')
-  assert.equal(calls[3][2], true, 'acceptance saved before navigation unmounts the panel')
+  assert.deepEqual(calls.map(c => c[0]), ['create', 'adopt-repo', 'create', 'created', 'prompt', 'accepted', 'open'])
+  assert.deepEqual(calls[1][1], { project: 'demo' })
+  assert.equal(calls[2][1], 'project-ws')
+  assert.equal(calls[4][1], 'queue')
+  for (const token of ['main', 'cuda', 'v1.2', 'Check kernels']) assert.ok(calls[4][2].includes(token))
+  assert.equal(calls[6][1], 'new')
+  assert.equal(calls[6][2], true, 'acceptance saved before navigation unmounts the panel')
   probe.dropCache('launch:demo\u0000receipt')
   calls.length = 0
   await launch({ ...form, dry: true }, {}).props.onClick()
@@ -817,6 +824,49 @@ test('reopening uses the exact workspace member and excludes archived or unrelat
   assert.equal(buttons.length, 1)
   buttons[0].props.onClick()
   assert.deepEqual(opened, ['s1'])
+})
+
+test('linking an existing task workspace session sends only a reference', async t => {
+  const calls = []
+  const id = 'session-00000000-1111-2222-3333-444444444444'
+  const linkTask = { project: 'sample', task: 'a'.repeat(32) }
+  const services = {
+    workspaces: { list: { getSnapshot: () => ({
+      items: [{ workspaceId: 'ws', sessionIds: [id] }], archivedSessionIds: [],
+    }) } },
+    sessions: { list: { getSnapshot: () => ({ byId: { [id]: { title: 'Work' } } }) } },
+    uiWorkspace: { openSession() { assert.fail('unexpected navigation') } },
+  }
+  t.mock.method(React, 'useContext', () => ({ get: key => services[key] }))
+  t.mock.method(sandbox, 'fetch', async (url, init) => {
+    calls.push([url, JSON.parse(init.body)])
+    return { ok: true, text: async () => '{"ok":true}' }
+  })
+  const props = { t: probe.dictFor('en'), workspaceId: 'ws', linkTask }
+  const tree = render(probe.WorkspaceSessions, props)
+  assert.deepEqual(calls, [])
+  await find(tree, 'button')[1].props.onClick()
+  assert.deepEqual(calls, [['/fl-upgrade/link-dsh-session', { ...linkTask, dsh_session_id: id }]])
+  assert.equal(find(render(probe.WorkspaceSessions, props), 'button').length, 1)
+})
+
+test('workflow details expand for the right project even with identical run ids', t => {
+  const projects = [{ id: 'alpha' }, { id: 'beta' }]
+  const runs = projects.map(({ id }) => ({ project: id, key: id + '/1', id: '1', status: 'running',
+    phase: 'backend', platforms: [{ name: id + '-backend', status: 'running' }] }))
+  const props = { t: probe.dictFor('en'), projects }
+  const tree = render(probe.WorkflowRuns, props, [runs, '12:00', []])
+  assert.equal(find(tree, probe.PipelineBar).length, 2)
+  assert.equal(classes(tree).has('drawer'), false)
+  const rows = find(tree, 'button').filter(row => row.props.className === 'run-toggle')
+  assert.equal(rows.length, 2)
+  rows[1].props.onClick()
+  const expanded = render(probe.WorkflowRuns, props, hookValues)
+  assert.equal(classes(find(expanded, 'article')[0]).has('drawer'), false)
+  assert.equal(classes(find(expanded, 'article')[1]).has('drawer'), true)
+  const drawer = find(expanded, 'div').find(el => el.props.className === 'drawer')
+  assert.match(text(drawer), /beta-backend/)
+  assert.doesNotMatch(text(drawer), /alpha-backend/)
 })
 
 test('workflow stages keep failed backend and pending gate distinct', () => {

@@ -151,6 +151,34 @@ class EventHistoryTest(unittest.TestCase):
         self.assertEqual(page["warnings"], ["history_unavailable"])
         self.assertEqual(page["bytes_read"], 0)
 
+    def test_harness_link_round_trip_preserves_the_existing_task(self):
+        from fl_dashboard.projects.project_registry import RemoteSessionManager
+
+        server = make_server(None, "127.0.0.1", 0, sessions=self.manager)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            proxy = RemoteSessionManager({
+                "sessions_api_url": f"http://127.0.0.1:{server.server_port}",
+                "sessions_dir": str(self.base / "unused"),
+                "evidence_dir": str(self.base / "evidence"),
+            }, self.base)
+            native_id = "session-00000000-1111-2222-3333-444444444444"
+            result = proxy.link_dsh_session(self.sid, native_id)
+            self.assertEqual(result["dsh_session_id"], native_id)
+            saved = json.loads((self.path.parent / "session.json").read_text(encoding="utf8"))
+            self.assertEqual(saved["dsh_session_id"], native_id)
+            self.assertEqual(saved["status"], "running")
+            self.assertEqual(saved["events"], [])
+            with self.assertRaises(SessionError):
+                self.manager.link_dsh_session(self.sid, "session-../invalid")
+            with self.assertRaises(SessionError):
+                self.manager.link_dsh_session(self.sid, "f" * 32)
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(3)
+
     def test_http_route_validates_query_and_exposes_only_readonly_history(self):
         self.write([self.record(0)])
         server = make_server(object(), "127.0.0.1", 0, sessions=self.manager)

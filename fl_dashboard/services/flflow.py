@@ -758,6 +758,8 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
     # The aggregate controller and a standalone task owner must not share source
     # settings: an owner only persists profiles sent by its trusted controller.
     resource_root /= "multi-project" if registry.multi_project else "project-" + registry.projects[0].id
+    from fl_dashboard.services.workflow_runs import WorkflowRuns, PLANS, PR_FORMAT
+    workflows = WorkflowRuns(resource_root, atomic_json)
     jumpserver = JumpServerInventory(resource_root / "jumpserver")
     jumpserver_profiles = JumpServerProfiles(jumpserver)
     device_fleet = DeviceFleet(registry, ssh_syncs, inventory=jumpserver, profile_source=jumpserver_profiles,
@@ -930,7 +932,9 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 return
             if target.path == "/api/adaptation-tasks":
                 try:
-                    self._json(200, {"tasks": project.adaptation_tasks(), "error": project.native_tasks_error})
+                    tasks = project.adaptation_tasks()
+                    workflows.observe_tasks(project, tasks)
+                    self._json(200, {"tasks": tasks, "error": project.native_tasks_error})
                 except Exception:
                     self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Adaptation task observations unavailable"})
                 return
@@ -1029,6 +1033,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                     else:
                         result = sessions.snapshot()
                     if target.path == "/api/codex-sessions" and not self._session_owner_rpc():
+                        workflows.observe_tasks(project, result.get("sessions", []))
                         if machine_source() == "jumpserver":
                             result["machine_profiles"] = jumpserver_profiles.profiles(project.id, sessions)
                             result["machine_source"] = "jumpserver"
@@ -1138,7 +1143,13 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 return
             if target.path == "/api/workflow-runs":
                 try:
-                    runs = []
+                    for proj in registry.projects:
+                        try:
+                            workflows.refresh(proj)
+                        except (OSError, RuntimeError, ValueError):
+                            # A disconnected task provider should not hide native runs.
+                            continue
+                    runs = workflows.view(registry.projects)
                     for proj in registry.projects:
                         eng = proj.workflow
                         if eng is None:
@@ -1153,7 +1164,8 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         state["label"] = proj.label
                         state["configured"] = True
                         runs.append(state)
-                    self._json(200, {"runs": runs})
+                    self._json(200, {"runs": runs, "harness_online": workflows.online(),
+                                     "plans": PLANS, "pr_format": PR_FORMAT})
                 except Exception as exc:
                     self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Could not read workflow runs: {exc}"})
                 return
@@ -1223,6 +1235,19 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     raise WorkflowError("Request body must be a JSON object")
+                if target == "/api/workflow-control":
+                    if body.get("op") in ("poll", "report") or body.get("direct"):
+                        if self.headers.get("X-FL-Harness") != "local-client":
+                            raise WorkflowError("Harness client required")
+                    reply = workflows.control(project, body)
+                    # Bind dispatch to the configured checkout, even on an adopted port.
+                    if reply.get("command"):
+                        cmd = reply["command"]
+                        raw = json.dumps(cmd, ensure_ascii=False, separators=(",", ":"))
+                        atomic_json(APP_ROOT / "runs" / "harness" / (cmd["ticket"] + ".json"),
+                                    {"digest": hashlib.sha256(raw.encode()).hexdigest()})
+                    self._json(200, reply)
+                    return
                 if target == "/api/restart":
                     # Local control only: the share gateway does not forward this route.
                     if body:
@@ -1322,7 +1347,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                                          project.id, result.get("machine_profiles", [])),
                                      "ssh_config_sync": result.get("ssh_config_sync")})
                     return
-                session_action = re.fullmatch(r"/api/codex-sessions/([A-Za-z0-9_-]+)/(start|message|interrupt|respond|desktop|delete|restore)", target)
+                session_action = re.fullmatch(r"/api/codex-sessions/([A-Za-z0-9_-]+)/(start|message|interrupt|respond|desktop|delete|restore|link)", target)
                 if session_action and not re.fullmatch(r"[0-9a-f]{32}", session_action[1]):
                     raise WorkflowError("Invalid dashboard session ID; native tasks are observation-only")
                 if target in ("/api/codex-machines", "/api/codex-machines/check", "/api/codex-sessions") or session_action:
@@ -1340,16 +1365,23 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                             if isinstance(alias, str):
                                 ssh_syncs[project.id].checked(alias)
                     elif target == "/api/codex-sessions":
+                        meta = body.pop("workflow", None)
+                        if meta is not None and (not isinstance(meta, dict) or body.get("provider") != "flagscale"
+                                                 or body.get("start") is not True):
+                            raise WorkflowError("Workflow tasks require an explicit FlagScale launch")
                         if not self._session_owner_rpc():
                             active_jumpserver_profile(project, body.get("profile_id"))
                         from fl_dashboard.tasks.automatic_tasks import normalize_automatic_task
                         task_body = normalize_automatic_task(
                             project, body, backend_lookup=lambda profile: device_fleet.task_backend(project.id, profile))
-                        result = sessions.create(task_body)
-                        if body.get("start") is True:
-                            if not self._session_owner_rpc():
-                                active_jumpserver_profile(project, task_body.get("profile_id"))
-                            result = sessions.start(result["id"])
+                        if meta is not None:
+                            result = workflows.flagscale(project, meta, task_body, sessions.create, sessions.start)
+                        else:
+                            result = sessions.create(task_body)
+                            if body.get("start") is True:
+                                if not self._session_owner_rpc():
+                                    active_jumpserver_profile(project, task_body.get("profile_id"))
+                                result = sessions.start(result["id"])
                     else:
                         session_id, action = session_action.groups()
                         if action == "start":
@@ -1371,6 +1403,13 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                             if body:
                                 raise WorkflowError("Codex client continuation does not accept paths, URLs or task changes")
                             result = sessions.desktop(session_id)
+                        elif action == "link":
+                            dsh_session_id = body.get("dsh_session_id")
+                            if not isinstance(dsh_session_id, str) or not dsh_session_id:
+                                raise WorkflowError("link requires a dsh_session_id string")
+                            if set(body) - {"dsh_session_id"}:
+                                raise WorkflowError("link accepts only dsh_session_id")
+                            result = sessions.link_dsh_session(session_id, dsh_session_id)
                         else:
                             result = sessions.respond(session_id, body.get("request_id"), body.get("response"))
                     self._json(200, result)

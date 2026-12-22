@@ -1,6 +1,6 @@
 {
   "name": "fl-upgrade-workflow",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Read and manage the local FL adaptation workbench from Codex, sharing its dashboard with DeepSeek Harness.",
   "license": "MIT",
   "keywords": ["vllm", "sglang", "flagos", "dashboard"],

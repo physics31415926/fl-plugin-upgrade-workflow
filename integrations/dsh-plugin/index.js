@@ -233,6 +233,8 @@ function normalizeConfig(raw) {
     repoPath,
     // Discovery does not count as an explicit choice.
     repoPathExplicit: Boolean(explicitRepoPath),
+    flagscaleAgentPath: typeof value.flagscaleAgentPath === 'string' && value.flagscaleAgentPath.trim()
+      ? resolvePath(value.flagscaleAgentPath.trim()) : '',
     port,
     pythonPath: typeof value.pythonPath === 'string' ? value.pythonPath.trim() : '',
     projectsConfig,
@@ -458,6 +460,7 @@ function callUpstream(port, method, path, body, timeoutMs = UPSTREAM_TIMEOUT_MS)
       // The dashboard's CSRF defense accepts same-origin fetch metadata only.
       headers['Origin'] = `http://127.0.0.1:${port}`
       headers['Sec-Fetch-Site'] = 'same-origin'
+      if (path.startsWith('/api/workflow-control?')) headers['X-FL-Harness'] = 'local-client'
     }
     const req = httpRequest(
       { host: '127.0.0.1', port, path, method, headers, timeout: timeoutMs },
@@ -840,6 +843,14 @@ function workflowRows(body, project) {
     phase: token(run.phase),
     target: token(run.target_vllm_ref) || token(run.target_vllm_commit)?.slice(0, 10),
     base: token(run.plugin_base_sha)?.slice(0, 10),
+    ...(['harness', 'flagscale'].includes(run.executor) ? {
+      executor: run.executor, kind: token(run.kind), session: token(run.session), skill: token(run.skill),
+      task: token(run.task_id), backend: typeof run.backend === 'string' ? run.backend.slice(0, 120) : null,
+      opened: token(run.open_result),
+      branch: typeof run.branch === 'string' ? run.branch.slice(0, 200) : null,
+      approved: Boolean(run.approval?.at),
+      steps: Array.isArray(run.steps) ? run.steps.filter(v => typeof v === 'string' && v.length < 30).slice(0, 15) : [],
+    } : {}),
     platforms: Object.entries(run.platforms || {}).map(([name, row]) => ({
       name: token(name), status: token(row?.status), cuda: name === 'cuda' || /^cuda/.test(row?.kind),
     })).filter(row => row.name),
@@ -1675,7 +1686,10 @@ export function apply(ctx, rawConfig) {
          * held — writing an empty variable would mask a `gh` login that
          * upstream prefers anyway.
          */
-        ...(githubEnv ? { env: { ...process.env, ...githubEnv } } : {}),
+        ...(config.flagscaleAgentPath || githubEnv ? { env: {
+          ...process.env, ...githubEnv,
+          ...(config.flagscaleAgentPath ? { FL_FLAGSCALE_AGENT_PATH: config.flagscaleAgentPath } : {}),
+        } } : {}),
       })
     } catch (error) {
       lastError = { reason: `spawn failed: ${error?.message ?? error}`, output: null }
@@ -2368,6 +2382,35 @@ export function apply(ctx, rawConfig) {
       ).replace(/^\/+|\/+$/g, '')
 
       try {
+        if (req.method === 'POST' && action === 'workflow-control') {
+          const data = JSON.parse(await readBody(req))
+          const project = scalar(data?.project)
+          if (!['create', 'poll', 'report', 'confirm', 'open'].includes(data?.op) ||
+              (!project && data.op !== 'poll')) {
+            sendJson(res, 400, { error: 'Invalid workflow action' }); return
+          }
+          if (!current && !adopted && !(await syncAdoption())) {
+            sendJson(res, 503, { error: 'dashboard is not running' }); return
+          }
+          const reply = await callUpstream(config.port, 'POST',
+            '/api/workflow-control?' + (project ? 'project=' + encodeURIComponent(project) : ''),
+            JSON.stringify(data))
+          const result = JSON.parse(reply.text)
+          const cmd = result.command
+          if (cmd) {
+            if (!/^[a-f0-9]{32}$/.test(cmd.ticket) || !resolveProjectRepo(config, cmd.project)) {
+              sendJson(res, 409, { error: 'Invalid delivery or unconfigured project' }); return
+            }
+            const proof = join(config.repoPath, 'runs', 'harness', cmd.ticket + '.json')
+            const digest = createHash('sha256').update(JSON.stringify(cmd)).digest('hex')
+            if (!existsSync(proof) || JSON.parse(readFileSync(proof, 'utf8')).digest !== digest) {
+              sendJson(res, 409, { error: 'Dashboard checkout mismatch' }); return
+            }
+            await rm(proof)
+          }
+          sendJson(res, reply.status, result)
+          return
+        }
         if (req.method === 'GET' && action === 'workflow-runs') {
           const project = scalar(url.searchParams.get('project'))
           if (!project) { sendJson(res, 400, { error: 'project is required' }); return }
@@ -2375,7 +2418,9 @@ export function apply(ctx, rawConfig) {
           try {
             const reply = await callUpstream(config.port, 'GET', `/api/workflow-runs?project=${encodeURIComponent(project)}`)
             if (reply.status !== 200) throw new Error()
-            sendJson(res, 200, { runs: workflowRows(JSON.parse(reply.text), project) })
+            const body = JSON.parse(reply.text)
+            sendJson(res, 200, { runs: workflowRows(body, project), online: body.harness_online === true,
+              prFormat: typeof body.pr_format === 'string' ? body.pr_format.slice(0, 5000) : '' })
           } catch {
             sendJson(res, 502, { error: 'cannot read workflow runs' })
           }
@@ -3691,7 +3736,7 @@ export function apply(ctx, rawConfig) {
             try {
               const reply = await callUpstream(
                 config.port, 'POST', `/api/codex-sessions${query}`,
-                JSON.stringify({ profile_id: profileId, branch, provider, goal, start: true }),
+                JSON.stringify({ profile_id: profileId, branch, provider, goal, start: true, workflow: parsed.workflow }),
                 SLOW_UPSTREAM_TIMEOUT_MS,
               )
               if (reply.status >= 400) {
@@ -3742,9 +3787,50 @@ export function apply(ctx, rawConfig) {
             return
           }
           /*
-           * Send a follow-up message to the agent working one task.
-           *
-           * This is the only route here that drives an agent. It deliberately
+           * Associate an existing workspace session with a task created here.
+           * This route never starts an agent or forwards a prompt.
+           */
+          if (action === 'link-dsh-session') {
+            const raw = await readBody(req)
+            let parsed = {}
+            if (raw.trim()) {
+              try { parsed = JSON.parse(raw) } catch {
+                sendJson(res, 400, { error: 'body must be JSON' }); return
+              }
+            }
+            const projectId = scalar(parsed?.project)
+            const taskId = scalar(parsed?.task)
+            const dshSessionId = scalar(parsed?.dsh_session_id)
+            if (!projectId || !/^[0-9a-f]{32}$/.test(taskId || '') ||
+                !/^(?:session-)?(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{32})$/.test(dshSessionId || '')) {
+              sendJson(res, 400, { error: 'invalid project, task or session id' }); return
+            }
+            const owned = readCreated()[projectId]
+            if (!Array.isArray(owned) || !owned.includes(taskId)) {
+              sendJson(res, 403, { error: 'task was not created here' }); return
+            }
+            if (!current && !(await syncAdoption())) { sendJson(res, 503, { error: 'dashboard is not running' }); return }
+            try {
+              const reply = await callUpstream(
+                config.port, 'POST',
+                `/api/codex-sessions/${encodeURIComponent(taskId)}/link?project=${encodeURIComponent(projectId)}`,
+                JSON.stringify({ dsh_session_id: dshSessionId }),
+                SLOW_UPSTREAM_TIMEOUT_MS,
+              )
+              if (reply.status >= 400) {
+                let msg = 'could not link session'
+                try { msg = JSON.parse(reply.text)?.error ?? msg } catch { /* non-JSON */ }
+                sendJson(res, reply.status >= 500 ? 502 : 400, { ok: false, error: redactText(msg, 300) })
+                return
+              }
+              sendJson(res, 200, { ok: true })
+            } catch (failure) {
+              sendJson(res, 502, { ok: false, error: redactText(failure.message, 300) ?? 'upstream unreachable' })
+            }
+            return
+          }
+          /*
+           * Send a follow-up message to the agent for an existing task. This route
            * cannot create a session, start remote work, delete, or restore:
            * those either spend money on remote machines or destroy history, so
            * they stay in the dashboard where the user sees the full context.

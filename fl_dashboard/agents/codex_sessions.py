@@ -1560,6 +1560,21 @@ done
             text = session["prompt"] if not session.get("initial_prompt_sent") else "继续跟进本任务，从已有进展恢复，先核对机器上仍在运行的 tmux 任务和测试。"
         return self._launch(session_id, text)
 
+    def link_dsh_session(self, session_id, dsh_session_id):
+        """Record an existing Harness session without starting another agent."""
+        if not isinstance(dsh_session_id, str) or not re.fullmatch(
+            r"(?:session-)?(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{32})",
+            dsh_session_id,
+        ):
+            raise SessionError("Invalid Harness session ID")
+        with self._lock:
+            session = self._get(session_id)
+            if session.get("dsh_session_id") and session["dsh_session_id"] != dsh_session_id:
+                raise SessionError("This task already has a linked Harness session")
+            session["dsh_session_id"] = dsh_session_id
+            self._save(session)
+            return self._session_view(session)
+
     def _launch(self, session_id, text):
         with self.machine_lock, self._lock:
             session = self._get(session_id)
