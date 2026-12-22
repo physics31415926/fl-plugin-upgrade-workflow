@@ -32,6 +32,7 @@ test('an absent autoStart setting still starts collection', () => {
     resolvePath: p => p, Number, Boolean, String,
     join: (...parts) => parts.join('/'),
     homedir: () => '/home/test',
+    statSync: () => undefined,
     process: { env: { DSH_HOME: '/home/test/.dsh' } },
   }
   vm.createContext(sandbox)

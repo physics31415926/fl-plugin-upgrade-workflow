@@ -14,7 +14,7 @@
 也可以用命令行：
 
 ```
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.11.4.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.12.0.tgz
 ```
 
 装过一次之后就不用再手动下载了：面板标题栏会在有新版本时出现一个「更新到 x.y.z」
@@ -24,13 +24,23 @@ dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.11.4.tgz
 
 | 配置项 | 说明 |
 | --- | --- |
-| `repoPath` | 留空则首次激活时自动 clone 到 `~/.dsh/fl-plugin-upgrade-workflow`；填了就用你指定的检出，且绝不往该目录 clone |
-| `autoClone` | 留空的 `repoPath` 是否自动拉取，默认 `true`；置 `false` 完全手动管理检出 |
+| `repoPath` | 指定路径优先，留空时按下方规则检测工作副本 |
+| `autoClone` | 找不到工作副本时是否自动克隆，默认开启。关闭后仍会检测本地副本 |
 | `port` | 看板监听的回环端口，默认 `8766` |
 | `pythonPath` | 留空则用 PATH 上的 `python`，需要 3.11+ |
 | `projectsConfig` | 留空则依次找 `runs/configured/projects.json`、`projects.json` |
 | `autoStart` | 插件激活时是否自动拉起看板进程，默认 `true`。面板的全部数据都来自这个进程，所以默认让它跟着插件起；置 `false` 则改回手动点「启动」 |
 | `githubTokenEnv` | 读取 GitHub token 的环境变量名，默认 `GITHUB_TOKEN`。这里只填**名字**，不填值 —— 密钥存在 Harness 凭据库里，这个配置项是明文 YAML。置空则完全不碰 token |
+
+### 工作副本选择
+
+填写 `repoPath` 后，插件只使用指定目录。留空时，插件按以下顺序检查包含 `scripts/flflow.py` 的目录，优先使用第一个有启动配置或项目配置的副本。
+
+1. `$DSH_HOME/fl-plugin-upgrade-workflow`，未设置 `DSH_HOME` 时位于 `~/.dsh` 下。
+2. `~/Documents/GitHub` 下的 `fl-plugin-upgrade-workflow`、`vllm-plugin-fl-upgrade-workflow`。
+3. `~/GitHub` 下的同名目录。
+
+如果所有副本都缺少配置，插件会在第一个副本中显示配置向导。只有找不到副本且默认目录不存在时，插件才会自动克隆。
 
 自动 clone 走 HTTPS、浅克隆、目标目录写死，只拉本插件自己的看板仓库。需要 PATH 上有
 `git`；拉取时标题栏显示「正在拉取看板…」，失败会说明原因并可改回手动（自己 clone 后
@@ -94,11 +104,18 @@ git clone https://github.com/physics31415926/fl-plugin-upgrade-workflow
 - 凭据：显示 Claude / JumpServer / GitHub / SSH 各自是否就绪，能填的那两个就地填。
   看板已经在跑时，凭据卡排在部署卡**前面** —— 那时候要填的就剩它了
 
-### 新建任务为什么不帮你启动
+### 新建 Workflow 与工作区会话
 
-上游的 `POST /api/codex-sessions` 带 `start: true` 时会**同时创建并启动**，也就是
-一次请求就开始烧模型额度、在远端机器上执行命令。所以插件在任何输入下都不会转发
-`start`，启动这一步留在看板里，那边能看到完整上下文。
+在侧栏选择项目和目标分支，进入「新建 Workflow」。确认插件 HEAD、上游版本、后端和目标后再启动。模拟运行只检查表单，不创建会话、任务或 worktree。
+
+- **Harness 原生会话**（默认）在项目仓库对应的工作区新建 Session，用当前模型提交一次任务。机器可选，作为目标提示，不会通过看板锁定机器。请在会话中核对实际分支和执行计划。
+- **FlagScale** 需要可用的 provider 和已配置远端工作目录的机器。提交后看板创建任务、预留机器并启动执行器，插件尝试注册任务 worktree。不会同时向 Harness 模型发出任务。
+
+「Workflow 运行」上方统计看板工作流，下方列出当前项目工作区中的未归档会话和本面板创建的任务。点击标题可回到原会话，空闲只表示会话当前没有运行中的请求。若提示会话已创建但提交未确认，先打开该会话检查消息，避免重复执行。
+
+### 任务页的准备模式
+
+任务页的「新建任务」只做准备。只有在「新建 Workflow」明确选择 FlagScale 并启动时，插件才会向看板提交 `start: true`。
 
 即使只是「准备」也不是零成本：上游会在看板仓库里 `git worktree add` 一个目录，并
 且**跨项目**占用这台机器（状态 `prepared` 时就已经占住了），删除任务才会释放。面板
@@ -110,8 +127,7 @@ git clone https://github.com/physics31415926/fl-plugin-upgrade-workflow
 - 机器配置里没有远端工作目录（`remote_workspace`），准备任务必须要它
 - 该后端在目标分支是 `monitor` 模式（已有适配 PR），上游会拒绝
 - 该（后端, 分支）组合已经有任务了，同一时间只允许一个
-- provider 只给 `codex` 和 `claude`。provider 在创建时固定且无法更改，
-  而 `flagscale` 当前不可用，列出来只会让任务卡死
+- provider 只列出看板报告可用的选项，在创建时固定。
 
 另外上游**不记录任务是谁创建的**（没有 `created_by` 之类的字段，未知字段在手动模式
 下会被静默丢弃，所以也没法夹带标记）。插件只能把创建时返回的 id 记在本地

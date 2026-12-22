@@ -9,12 +9,12 @@
 从 [Releases](../../releases) 下载最新 `.tgz`，在侧边栏 **插件 → 添加插件** 里填绝对路径安装，或命令行：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.11.4.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.12.0.tgz
 ```
 
 依赖：本机有 **Python 3.11+** 和 **Git**（纯标准库，无需 pip 依赖，无需 GPU）。
 
-`repoPath` 留空时，插件首次激活会自动把本仓库浅克隆到 `~/.dsh/fl-plugin-upgrade-workflow`；以后通过标题栏「检查更新」一键升级，无需手动下载。
+`repoPath` 留空时，插件先复用已配置的默认副本，再查找 `~/Documents/GitHub` 和 `~/GitHub` 下的工作副本。找不到本地副本时才会浅克隆到 `~/.dsh/fl-plugin-upgrade-workflow`。详见[路径选择规则](integrations/dsh-plugin/README.md#工作副本选择)。
 
 ### Codex
 
@@ -46,8 +46,8 @@ Codex 和 Harness 插件各自连接这个看板，不会重复拉起。
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `repoPath` | 自动 clone | 留空则 clone 到 `~/.dsh/fl-plugin-upgrade-workflow`；填路径则直接用 |
-| `autoClone` | `true` | 是否自动拉取；`false` 则完全手动管理 checkout |
+| `repoPath` | 自动检测 | 指定路径优先，留空时查找本机工作副本 |
+| `autoClone` | `true` | 找不到工作副本时是否自动克隆，关闭后仍会检测本地副本 |
 | `autoStart` | `true` | 插件激活时是否自动拉起看板进程 |
 | `port` | `8766` | 看板回环端口 |
 | `pythonPath` | PATH 上的 `python` | 需要 3.11+ |
@@ -69,11 +69,16 @@ Codex 和 Harness 插件各自连接这个看板，不会重复拉起。
 - GPU 机群实时状态，可按厂商筛选
 - 设备状态由看板后台 SSH 采集，独立于分支
 
+### Harness 工作流
+
+- 「新建 Workflow」默认在项目的 Harness 工作区创建原生会话，发送目标分支、上游版本和适配要求。可选 FlagScale 执行。
+- 「Workflow 运行」显示看板阶段和工作区会话。点击会话标题可继续原对话。模拟运行仅校验表单。
+
 ### 任务视图
 
 - 查看 Agent 任务：计划、消息、进展、对话记录，可发送后续消息
 - 新建任务：选分支、provider（`codex` / `claude` / `flagscale`）、补充远端工作目录
-- **新建只准备不启动**——启动会烧额度且在远端执行命令，留在看板页面确认
+- 任务页的「新建任务」只做准备。需要立即执行时，使用「新建 Workflow」。
 
 ### 分支与 CI 管理
 

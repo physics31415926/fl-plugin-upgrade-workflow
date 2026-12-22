@@ -865,12 +865,19 @@
       '目标分支：' + (branch || '（使用项目默认）'),
       upstream ? '目标上游版本：' + upstream : '',
       backendHint ? '目标 Backend：' + backendHint : '',
-      dryRun ? '运行模式：dry-run（仅验证，不执行适配）' : '运行模式：完整适配',
+      '运行模式：完整适配',
       '请根据任务类型自动选择对应的适配/升级 skill，读取 AGENTS.md，确认版本和 backend，然后执行。',
     ].filter(Boolean).join('\n');
 
     const btn = $('nwf-submit');
     const res = $('nwf-result');
+    if (dryRun) {
+      const valid = Boolean(branch && !/\s/.test(branch) && !branch.startsWith('-'));
+      res.className = valid ? 'nwf-result' : 'nwf-result err';
+      res.textContent = valid ? '表单检查通过，未启动运行。' : '请选择有效的目标分支。';
+      res.hidden = false;
+      return;
+    }
     btn.disabled = true; btn.textContent = '创建任务中…'; res.hidden = true;
     try {
       const payload = {

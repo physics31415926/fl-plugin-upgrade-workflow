@@ -6,6 +6,23 @@ const root=path.join(__dirname,'..','integrations/dsh-plugin');
 const host=fs.readFileSync(path.join(root,'index.js'),'utf8');
 const client=fs.readFileSync(path.join(root,'client.js'),'utf8');
 
+test('workflow projection keeps only this project and no raw diagnostics even for full reads', () => {
+  const vm = require('node:vm')
+  const source = host.slice(host.indexOf('function workflowRows'), host.indexOf('function summarizeUpstream'))
+  const rows = vm.runInNewContext(source + '\nworkflowRows')
+  const data = rows({runs: [
+    { project_id: 'other', run_id: 'unrelated' },
+    { project_id: 'demo', run_id: 42, status: 'running', phase: 'backend',
+      target_vllm_ref: 'v1.2.3', plugin_base_sha: '1234567890abcdef', error: 'private',
+      platforms: { gpu: { status: 'passed', log_file: '/private', attempts: [{error:'private'}] } } },
+  ]}, 'demo')
+  assert.deepEqual(JSON.parse(JSON.stringify(data)), [{
+    id: '42', status: 'running', phase: 'backend', target: 'v1.2.3', base: '1234567890',
+    platforms: [{ name: 'gpu', status: 'passed', cuda: false }],
+  }])
+  assert.equal(host.slice(host.indexOf('const READ_PATHS'),host.indexOf('const TRANSCRIPT_PATH')).includes('/api/workflow-runs'), false)
+})
+
 test('only read-only dashboard endpoints are proxied',()=>{
   const block=host.slice(host.indexOf('const READ_PATHS'),host.indexOf('const TRANSCRIPT_PATH'));
   const allowed=[...block.matchAll(/'(\/api\/[a-z0-9/-]+)'/g)].map(m=>m[1]);

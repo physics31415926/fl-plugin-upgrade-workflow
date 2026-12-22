@@ -1,8 +1,8 @@
 /*
  * The one-time auto-clone of the dashboard repository.
  *
- * The plugin needs a checkout of its own dashboard to run. When `repoPath` is
- * unset it clones one, over HTTPS, into a default directory under the Harness
+ * The plugin needs a checkout of its own dashboard to run. Without a local
+ * checkout it clones one, over HTTPS, into a default directory under the Harness
  * home. This is a deliberate exception to the rule that the plugin never
  * clones — it applies ONLY to the dashboard's own repo, never to the monitored
  * project repos — so the guards around it are load-bearing and pinned here.
@@ -18,17 +18,20 @@ const host = fs.readFileSync(
   'utf8',
 ).replace(/\r\n/g, '\n')
 
-/** Evaluate defaultRepoPath + normalizeConfig in isolation. */
-function loadNormalize(env) {
-  const body = host.slice(host.indexOf('function defaultRepoPath'), host.indexOf('function resolveLaunch'))
+/** Run discovery and launch resolution against a synthetic home directory. */
+function loadNormalize(env, files = {}) {
+  const body = host.slice(host.indexOf('function defaultRepoPath'), host.indexOf('function readProjectsFromDisk'))
   const sandbox = {
     resolvePath: p => p, Number, Boolean, String,
-    join: (...parts) => parts.join('/'),
+    join: path.posix.join,
+    statSync: file => ({ isFile: () => typeof files[file] === 'string' }),
+    existsSync: file => Object.keys(files).some(p => p === file || p.startsWith(file + '/')),
+    readFileSync: file => files[file],
     homedir: () => '/home/test',
     process: { env: env || {} },
   }
   vm.createContext(sandbox)
-  vm.runInContext(`${body}\nglobalThis.__out = { normalizeConfig, defaultRepoPath }`, sandbox)
+  vm.runInContext(`${body}\nglobalThis.__out = { normalizeConfig, defaultRepoPath, resolveLaunch }`, sandbox)
   return sandbox.__out
 }
 
@@ -40,7 +43,7 @@ test('the default checkout sits under the Harness home', () => {
   assert.equal(fallback(), '/home/test/.dsh/fl-plugin-upgrade-workflow')
 })
 
-test('an unset repoPath resolves to the default, and is marked non-explicit', () => {
+test('without a checkout an unset repoPath resolves to the default, marked non-explicit', () => {
   const { normalizeConfig } = loadNormalize({ DSH_HOME: '/home/test/.dsh' })
   const def = normalizeConfig({})
   assert.equal(def.repoPath, '/home/test/.dsh/fl-plugin-upgrade-workflow')
@@ -49,6 +52,47 @@ test('an unset repoPath resolves to the default, and is marked non-explicit', ()
   const chosen = normalizeConfig({ repoPath: '/some/where' })
   assert.equal(chosen.repoPath, '/some/where')
   assert.equal(chosen.repoPathExplicit, true)
+})
+
+test('a configured GitHub checkout beats a clone missing projects', () => {
+  const clone = '/custom/fl-plugin-upgrade-workflow'
+  const repo = '/home/test/Documents/GitHub/vllm-plugin-fl-upgrade-workflow'
+  const files = {
+    [clone + '/scripts/flflow.py']: '',
+    [repo + '/scripts/flflow.py']: '',
+    [repo + '/projects.json']: '{}',
+  }
+  const { normalizeConfig, resolveLaunch } = loadNormalize({ DSH_HOME: '/custom' }, files)
+  const config = normalizeConfig({ repoPath: '  ' })
+  assert.equal(config.repoPath, repo)
+  assert.equal(config.repoPathExplicit, false)
+  assert.equal(resolveLaunch(config).cwd, repo)
+  assert.ok(resolveLaunch(config).argv.includes(repo + '/projects.json'))
+  assert.equal(normalizeConfig({ repoPath: clone }).repoPath, clone)
+  assert.equal(normalizeConfig({ repoPath: '/missing' }).repoPath, '/missing')
+  files[clone + '/runs/configured/projects.json'] = '{}'
+  assert.equal(normalizeConfig({}).repoPath, clone, 'preserve a configured deployment')
+})
+
+test('discovery checks the entry file and uses launch configuration to rank candidates', () => {
+  const first = '/home/test/Documents/GitHub/fl-plugin-upgrade-workflow'
+  const second = '/home/test/GitHub/fl-plugin-upgrade-workflow'
+  const files = {
+    [first + '/scripts/flflow.py/nested']: '',
+    [second + '/scripts/flflow.py']: '',
+  }
+  const { normalizeConfig } = loadNormalize({}, files)
+  assert.equal(normalizeConfig({ autoClone: false }).repoPath, second)
+  files[first + '/scripts/flflow.py'] = ''
+  files[second + '/runs/configured/launch.json'] = JSON.stringify({
+    arguments: ['-B', 'scripts/flflow.py', 'serve', '--projects-config', 'projects.json'],
+  })
+  assert.equal(normalizeConfig({}).repoPath, second)
+  files[second + '/runs/configured/launch.json'] = 'invalid'
+  files[second + '/runs/configured/projects.json'] = '{}'
+  assert.equal(normalizeConfig({}).repoPath, second)
+  files['/external.json'] = '{}'
+  assert.equal(normalizeConfig({ projectsConfig: '/external.json' }).repoPath, first)
 })
 
 test('autoClone defaults on and only an explicit false disables it', () => {
@@ -65,6 +109,7 @@ test('the clone is pinned, guarded, and shallow', () => {
   // Three skips, each a distinct reason not to clone.
   assert(/if \(!config\.autoClone\) return/.test(clone), 'off switch')
   assert(/if \(config\.repoPathExplicit\) return/.test(clone), 'never clones over a chosen path')
+  assert(clone.includes('if (config.repoPath !== defaultRepoPath()) return'), 'never clones into a discovered path')
   assert(/scripts', 'flflow\.py'\)\)\) return/.test(clone), 'never re-clones an existing checkout')
   // Shallow and pointed at the pinned URL + default path, not caller input.
   assert(/'--depth', '1'/.test(clone), 'a shallow clone')

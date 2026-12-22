@@ -4,13 +4,11 @@
       config:
         # Absolute path to your fl-plugin-upgrade-workflow checkout.
         #
-        # Leave empty (default) and the plugin clones its own dashboard repo
-        # into ~/.dsh/fl-plugin-upgrade-workflow on first activation — no manual
-        # clone needed. Set this only to point at a checkout you manage; an
-        # explicit path is never cloned into.
+        # Leave empty to look for a configured checkout under the Harness
+        # home, ~/Documents/GitHub or ~/GitHub. An explicit path always wins.
         repoPath: ''
-        # Clone the dashboard repo when repoPath is unset and nothing is at the
-        # default directory. Set false to manage the checkout entirely by hand.
+        # Clone only into a missing default directory if no checkout was found.
+        # Set false to disable cloning while keeping local discovery.
         autoClone: true
         # Loopback port the Python dashboard listens on.
         port: 8766

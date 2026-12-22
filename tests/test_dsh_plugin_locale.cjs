@@ -51,7 +51,8 @@ const css = src.slice(cssStart, src.indexOf('\n`', cssStart));
 test('every class the panel applies is defined, and every defined class is used', () => {
   const defined = new Set([...css.matchAll(/\.(flup-[a-z0-9-]+)/g)].map(m => m[1]));
   const applied = new Set();
-  for (const m of src.matchAll(/'(flup-[a-z0-9- ]+)'/g)) {
+  // Include the static class list before the first interpolation in a template.
+  for (const m of src.matchAll(/['`](flup-[a-z0-9- ]+)(?=['`]| \$\{)/g)) {
     for (const c of m[1].split(/\s+/)) if (c.startsWith('flup-')) applied.add(c);
   }
   assert.deepEqual([...applied].filter(c => !defined.has(c)), [], 'used but undefined');

@@ -709,4 +709,86 @@ const FLEET_BODY = { host_count: 3, updated_at: '2026-01-01T00:00:00Z', hosts: F
 
 // --- invariants ---
 check('no browser storage anywhere', !/localStorage|sessionStorage|document\.cookie/.test(src))
+
+test('workflow execution targets one real session or one dashboard task, never both', async t => {
+  const calls = []
+  const session = {
+    async rename() { return { ok: true } },
+    async prompt(parts, mode) {
+      calls.push(['prompt', mode, parts[0].text])
+      return { ok: true, value: { accepted: true } }
+    },
+  }
+  const services = {
+    sessions: {
+      async create({ workspaceId }) { calls.push(['create', workspaceId]); return 'new' },
+      using(id, options, fn) {
+        assert.equal(id, 'new')
+        return fn({ ready: Promise.resolve({ session }) })
+      },
+    },
+    uiWorkspace: { openSession(id) { calls.push(['open', id]) } },
+  }
+  const ctx = { get: key => services[key] }
+  t.mock.method(React, 'useContext', () => ctx)
+  t.mock.method(sandbox, 'fetch', async (url, init) => {
+    calls.push([url.split('/').pop(), JSON.parse(init.body)])
+    return { ok: true, text: async () => JSON.stringify({ ok: true, workspace: 'project-ws', task: 'remote' }) }
+  })
+  const props = { t: probe.dictFor('en'), branch: 'main', project: { id: 'demo' }, onCreated() {} }
+  const launch = (form, options) => {
+    const tree = render(probe.LaunchWorkflowCard, props, [form, options, []])
+    return find(tree, 'button').at(-1)
+  }
+  const form = { executor: 'harness', backend: 'cuda', goal: 'Check kernels', upstream: 'v1.2', profile: '' }
+  const button = launch(form, {})
+  assert.equal(button.props.disabled, false, 'no FlagScale or machine required')
+  await button.props.onClick()
+  assert.deepEqual(calls.map(c => c[0]), ['adopt-repo', 'create', 'prompt', 'open'])
+  assert.deepEqual(calls[0][1], { project: 'demo' })
+  assert.equal(calls[1][1], 'project-ws')
+  assert.equal(calls[2][1], 'queue')
+  for (const token of ['main', 'cuda', 'v1.2', 'Check kernels']) assert.ok(calls[2][2].includes(token))
+  assert.equal(calls[3][1], 'new')
+  calls.length = 0
+  await launch({ ...form, dry: true }, {}).props.onClick()
+  assert.deepEqual(calls, [])
+  const remote = { ...form, executor: 'flagscale', profile: MACHINE.id }
+  const options = { machines: [MACHINE], providers: { flagscale: { available: true } }, workspaceSupported: true }
+  assert.equal(launch(remote, {}).props.disabled, true)
+  assert.equal(launch({ ...remote, backend: 'other' }, options).props.disabled, true)
+  await launch(remote, options).props.onClick()
+  assert.deepEqual(calls.map(c => c[0]), ['launch-task'])
+  assert.equal(calls[0][1].provider, 'flagscale')
+  assert.equal(calls[0][1].profile, MACHINE.id)
+  calls.length = 0
+  session.prompt = async () => ({ ok: false, error: { message: 'refused' } })
+  await assert.rejects(probe.runNative(ctx, 'project-ws', 'title', 'goal', id => calls.push(['saved', id])), /refused/)
+  assert.deepEqual(calls, [['create', 'project-ws'], ['saved', 'new']])
+})
+
+test('reopening uses the exact workspace member and excludes archived or unrelated sessions', t => {
+  const opened = []
+  const services = {
+    workspaces: { list: { getSnapshot: () => ({
+      items: [{ workspaceId: 'a', sessionIds: ['s1', 's2'] }, { workspaceId: 'b', sessionIds: ['s3'] }],
+      archivedSessionIds: ['s2'],
+    }) } },
+    sessions: { list: { getSnapshot: () => ({ byId: { s1: { title: 'Run', running: true }, s2: {}, s3: {} } }) } },
+    uiWorkspace: { openSession: id => opened.push(id) },
+  }
+  t.mock.method(React, 'useContext', () => ({ get: key => services[key] }))
+  const tree = render(probe.WorkspaceSessions, { t: probe.dictFor('en'), workspaceId: 'a' })
+  const buttons = find(tree, 'button')
+  assert.equal(buttons.length, 1)
+  buttons[0].props.onClick()
+  assert.deepEqual(opened, ['s1'])
+})
+
+test('workflow stages keep failed backend and pending gate distinct', () => {
+  const stages = probe.workflowStages({
+    status: 'failed', phase: 'backend', platforms: [{ name: 'other', status: 'failed' }],
+  }, t)
+  assert.equal(stages.map(row => row.state).join(','), 'done,done,done,fail,pending')
+})
 check('no secret in any client URL', !/\$\{BASE\}[^`]*(secret|api_key|password)/.test(src))

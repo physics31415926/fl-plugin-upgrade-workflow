@@ -9,7 +9,7 @@
  */
 
 import { request as httpRequest } from 'node:http'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
@@ -162,8 +162,8 @@ const DOWNLOAD_TIMEOUT_MS = 120_000
  *
  * The plugin needs a checkout of its own dashboard (fl-plugin-upgrade-workflow)
  * to run; requiring the user to clone it by hand and paste the path was a step
- * people missed. When `repoPath` is unset, the plugin clones this over HTTPS
- * into a default directory and uses it.
+ * people missed. If no local checkout is available, the plugin clones this
+ * over HTTPS into a default directory.
  *
  * Pinned, like the release source: the clone becomes code this plugin then
  * runs, so the URL must not be configurable from a profile setting or a
@@ -189,6 +189,29 @@ function defaultRepoPath() {
   return join(home, 'fl-plugin-upgrade-workflow')
 }
 
+// Keep a working Harness deployment. Otherwise prefer a configured GitHub
+// checkout to an empty clone. Only probe known names: activation can run Python.
+function discoverRepoPath(projectsConfig) {
+  const fallback = defaultRepoPath()
+  const home = homedir()
+  const candidates = [fallback]
+  for (const parent of [join(home, 'Documents', 'GitHub'), join(home, 'GitHub')]) {
+    candidates.push(join(parent, 'fl-plugin-upgrade-workflow'), join(parent, 'vllm-plugin-fl-upgrade-workflow'))
+  }
+  let firstCheckout
+  for (const repoPath of candidates) {
+    try {
+      if (!statSync(join(repoPath, 'scripts', 'flflow.py'), { throwIfNoEntry: false })?.isFile()) continue
+    } catch {
+      // An inaccessible directory must not prevent activation.
+      continue
+    }
+    firstCheckout ??= repoPath
+    if (resolveLaunch({ repoPath, projectsConfig }).configured) return repoPath
+  }
+  return firstCheckout || fallback
+}
+
 /**
  * Timeout for upstream reads that block on a cold cache instead of answering
  * from one. `/api/adaptation-tasks` was measured at 40-50 s on a first read
@@ -198,28 +221,21 @@ const SLOW_UPSTREAM_TIMEOUT_MS = 90_000
 
 function normalizeConfig(raw) {
   const value = raw && typeof raw === 'object' ? raw : {}
-  /*
-   * An explicit repoPath always wins. When it is unset, fall back to the
-   * default checkout directory so the auto-clone has a fixed home and the
-   * launcher looks there. `repoConfigured` (in the snapshot) still reflects
-   * whether the user set one, so the panel can tell "default" from "chosen".
-   */
   const explicitRepoPath = typeof value.repoPath === 'string' && value.repoPath.trim()
     ? resolvePath(value.repoPath.trim())
     : ''
-  const repoPath = explicitRepoPath || defaultRepoPath()
+  const projectsConfig = typeof value.projectsConfig === 'string' ? value.projectsConfig.trim() : ''
+  const repoPath = explicitRepoPath || discoverRepoPath(projectsConfig)
   const port = Number.isInteger(value.port) && value.port >= 1 && value.port <= 65535
     ? value.port
     : 8766
   return {
     repoPath,
-    // Whether the user set a path, as distinct from falling back to the
-    // default. The auto-clone only ever writes the default directory; an
-    // explicit path is the user's and is never cloned into.
+    // Discovery does not count as an explicit choice.
     repoPathExplicit: Boolean(explicitRepoPath),
     port,
     pythonPath: typeof value.pythonPath === 'string' ? value.pythonPath.trim() : '',
-    projectsConfig: typeof value.projectsConfig === 'string' ? value.projectsConfig.trim() : '',
+    projectsConfig,
     /*
      * Collection is part of the plugin, not a service the user runs.
      *
@@ -813,6 +829,23 @@ function summarizeBranch(status) {
   }
 }
 
+// The web UI receives raw workflow state, including logs and checkout paths.
+// Keep this outside READ_PATHS so even a full read cannot bypass projection.
+function workflowRows(body, project) {
+  if (!Array.isArray(body?.runs)) throw new Error('invalid workflow response')
+  const token = value => typeof value === 'string' && /^[\w.+-]{1,120}$/.test(value) ? value : null
+  return body.runs.filter(run => run?.project_id === project).map(run => ({
+    id: token(String(run.run_id ?? '')),
+    status: token(run.status) || 'idle',
+    phase: token(run.phase),
+    target: token(run.target_vllm_ref) || token(run.target_vllm_commit)?.slice(0, 10),
+    base: token(run.plugin_base_sha)?.slice(0, 10),
+    platforms: Object.entries(run.platforms || {}).map(([name, row]) => ({
+      name: token(name), status: token(row?.status), cuda: name === 'cuda' || /^cuda/.test(row?.kind),
+    })).filter(row => row.name),
+  }))
+}
+
 /**
  * Compact a dashboard payload for a tool result.
  *
@@ -821,6 +854,9 @@ function summarizeBranch(status) {
  * is useless context. Keep the decision-bearing fields only.
  */
 function summarizeUpstream(path, body) {
+  if (path === '/api/upstream-tags') {
+    return { tags: Array.isArray(body?.tags) ? body.tags.filter(tag => typeof tag === 'string' && /^v?\d+\.\d+/.test(tag)).slice(0, 300) : [] }
+  }
   if (!body || typeof body !== 'object') return body
   if (path === '/api/projects-status' && Array.isArray(body.projects)) {
     return {
@@ -1009,6 +1045,8 @@ export function apply(ctx, rawConfig) {
   async function cloneDashboardIfMissing() {
     if (!config.autoClone) return
     if (config.repoPathExplicit) return
+    // Even if a discovered checkout disappears, never clone into it.
+    if (config.repoPath !== defaultRepoPath()) return
     // Already there: a scripts/flflow.py is the marker resolveLaunch uses, so
     // treat its presence as "a usable checkout exists" and never re-clone.
     if (existsSync(join(config.repoPath, 'scripts', 'flflow.py'))) return
@@ -1478,13 +1516,12 @@ export function apply(ctx, rawConfig) {
       /*
        * Whether a usable checkout is present, never where it is.
        *
-       * `config.repoPath` is always set now (an explicit path or the default
-       * clone target), so the useful boolean is whether a checkout actually
+       * `config.repoPath` always has a value, so report whether a checkout
        * exists on disk — that is what decides the setup prompt. The path, and
        * the account name inside it, never leave the Host.
        */
       repoConfigured: Boolean(config.repoPath) && existsSync(config.repoPath),
-      // Whether the user chose the path, versus the default clone location.
+      // Whether the user chose the path.
       repoPathExplicit: config.repoPathExplicit,
       // Clone progress, so the panel can show "fetching the dashboard…" on a
       // first run instead of a bare "not configured".
@@ -2331,6 +2368,19 @@ export function apply(ctx, rawConfig) {
       ).replace(/^\/+|\/+$/g, '')
 
       try {
+        if (req.method === 'GET' && action === 'workflow-runs') {
+          const project = scalar(url.searchParams.get('project'))
+          if (!project) { sendJson(res, 400, { error: 'project is required' }); return }
+          if (!current && !(await syncAdoption())) { sendJson(res, 503, { error: 'dashboard is not running' }); return }
+          try {
+            const reply = await callUpstream(config.port, 'GET', `/api/workflow-runs?project=${encodeURIComponent(project)}`)
+            if (reply.status !== 200) throw new Error()
+            sendJson(res, 200, { runs: workflowRows(JSON.parse(reply.text), project) })
+          } catch {
+            sendJson(res, 502, { error: 'cannot read workflow runs' })
+          }
+          return
+        }
         if (req.method === 'GET' && action === 'state') {
           await syncAdoption()
           const running = current !== null || adopted
@@ -2456,6 +2506,7 @@ export function apply(ctx, rawConfig) {
           sendJson(res, 200, {
             // `available` false means sessions are not configured at all.
             available: cards?.available === true,
+            workspaceSupported: Boolean(ctx.get('workspaceRegistry')),
             defaultBranch: scalar(cards?.default_branch) || null,
             // Every branch the dashboard knows, for the new-task dropdown. The
             // default is guaranteed present even when the list read failed.
@@ -3610,7 +3661,7 @@ export function apply(ctx, rawConfig) {
             const projectId = scalar(parsed?.project)
             const profileId = scalar(parsed?.profile)
             const branch    = scalar(parsed?.branch)
-            const provider  = scalar(parsed?.provider) || 'flagscale'
+            const provider  = scalar(parsed?.provider)
             const goal      = typeof parsed?.goal === 'string' ? parsed.goal.trim() : ''
             if (!projectId || !profileId) { sendJson(res, 400, { error: 'project and profile are required' }); return }
             if (!branch) { sendJson(res, 400, { error: 'branch is required' }); return }
@@ -3618,10 +3669,13 @@ export function apply(ctx, rawConfig) {
               sendJson(res, 400, { error: 'branch is not a valid git ref' }); return
             }
             if (goal.length > 6000) { sendJson(res, 400, { error: 'goal is too long (6000 characters maximum)' }); return }
-            if (!['codex', 'claude', 'flagscale'].includes(provider)) {
-              sendJson(res, 400, { error: 'provider must be codex, claude or flagscale' }); return
+            if (provider !== 'flagscale') {
+              sendJson(res, 400, { error: 'select flagscale explicitly to start a dashboard task' }); return
             }
             if (!current && !(await syncAdoption())) { sendJson(res, 503, { error: 'dashboard is not running' }); return }
+            if (!ctx.get('workspaceRegistry')) {
+              sendJson(res, 409, { error: 'this Harness build has no workspace registry' }); return
+            }
             // Check provider availability without blocking on a probe failure.
             try {
               const probe = await callUpstream(config.port, 'GET', `/api/agent-providers?project=${encodeURIComponent(projectId)}`)
@@ -3651,7 +3705,12 @@ export function apply(ctx, rawConfig) {
             }
             const taskId = scalar(created?.id)
             if (!taskId) { sendJson(res, 502, { ok: false, error: 'the dashboard did not return a task id' }); return }
-            await rememberCreated(projectId, taskId)
+            // The task is already running. A local write failure must not invite
+            // the caller to submit a second paid run.
+            let warning = null
+            try { await rememberCreated(projectId, taskId) } catch {
+              warning = 'could not save the task under Created here'
+            }
             // Resolve the worktree path from the create reply, or by re-reading the task list.
             let worktree = typeof created?.worktree === 'string' ? created.worktree : ''
             let taskRow = null
@@ -3664,7 +3723,6 @@ export function apply(ctx, rawConfig) {
             }
             let workspaceId = null
             let workspaceTitle = null
-            let warning = null
             const registry = ctx.get('workspaceRegistry')
             if (worktree && registry) {
               try {
