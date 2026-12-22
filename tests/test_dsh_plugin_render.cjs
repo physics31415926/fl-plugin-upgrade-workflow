@@ -549,7 +549,10 @@ const REPO = {
     null, false, null,
   ])
   const body = text(tree)
-  check('the device view states why it has no branch', /not tied to a project or a branch/.test(body))
+  check('the device heading explains why it has no branch', find(tree, 'div').some(el => el.props.title === t.devicesNote))
+  check('the device view offers a full list', body.includes(t.deviceFull))
+  const cards = render(probe.DeviceTable, find(tree, probe.DeviceTable)[0].props)
+  check('the device view opens with the web card grid', classes(cards).has('device-grid') && classes(cards).has('device-card'))
   check('the device view has no branch selector', find(tree, 'select').length === 0)
   check('the device view offers its own refresh', body.includes(t.refreshDevices))
   // The stand-in records child components without rendering them, so the
@@ -710,6 +713,32 @@ const FLEET_BODY = { host_count: 3, updated_at: '2026-01-01T00:00:00Z', hosts: F
 // --- invariants ---
 check('no browser storage anywhere', !/localStorage|sessionStorage|document\.cookie/.test(src))
 
+test('the web navigation retains update and web actions and a global Workflow page', t => {
+  const locale = { getSnapshot: () => ({ active: 'zh-CN' }) }
+  const zh = probe.dictFor(locale)
+  t.mock.method(React, 'useContext', () => ({ get: name => name === 'locale' ? locale : null }))
+  const projects = [{ id: 'alpha' }, { id: 'beta' }]
+  const panel = render(probe.Panel, {}, [0, { running: true, port: 8123 }, projects, 'workflow', null, false, false, { complete: true }])
+  const header = find(panel, 'header')[0]
+  const update = find(header, probe.UpdateButton)[0]
+  assert.equal(text(render(probe.UpdateButton, update.props)).trim(), '检查更新')
+  const link = find(header, 'a')[0]
+  assert.equal(text(link).trim(), '打开网页版')
+  assert.equal(link.props.href, 'http://127.0.0.1:8123/')
+  const nav = find(find(panel, 'nav'), 'button')
+  assert.deepEqual(nav.map(el => text(el).trim()), [zh.tabDevices, zh.workflow, 'alpha', 'beta', zh.deployRailDone])
+  assert.equal(nav[1].props['aria-current'], 'page')
+  const page = find(panel, probe.WorkflowPage)[0]
+  const runs = find(render(probe.WorkflowPage, page.props, ['runs']), probe.WorkflowRuns)[0]
+  assert.equal(runs.props.projects, projects)
+  const table = render(probe.WorkflowRuns, runs.props, [[], null, []])
+  assert.equal(find(table, 'th').length, 9)
+  assert.ok(classes(table).has('stats-row'))
+  const form = render(probe.WorkflowPage, page.props, ['launch', 'beta'])
+  const choices = find(form, 'button').filter(el => el.props.className.includes('nwf-proj-btn'))
+  assert.deepEqual(choices.map(el => el.props['aria-pressed']), [false, true])
+})
+
 test('workflow execution targets one real session or one dashboard task, never both', async t => {
   const calls = []
   const session = {
@@ -727,7 +756,10 @@ test('workflow execution targets one real session or one dashboard task, never b
         return fn({ ready: Promise.resolve({ session }) })
       },
     },
-    uiWorkspace: { openSession(id) { calls.push(['open', id]) } },
+    uiWorkspace: { openSession(id) {
+      const receipt = probe.VIEW_CACHE.get('launch:demo\u0000receipt')
+      calls.push(['open', id, receipt?.accepted])
+    } },
   }
   const ctx = { get: key => services[key] }
   t.mock.method(React, 'useContext', () => ctx)
@@ -750,6 +782,8 @@ test('workflow execution targets one real session or one dashboard task, never b
   assert.equal(calls[2][1], 'queue')
   for (const token of ['main', 'cuda', 'v1.2', 'Check kernels']) assert.ok(calls[2][2].includes(token))
   assert.equal(calls[3][1], 'new')
+  assert.equal(calls[3][2], true, 'acceptance saved before navigation unmounts the panel')
+  probe.dropCache('launch:demo\u0000receipt')
   calls.length = 0
   await launch({ ...form, dry: true }, {}).props.onClick()
   assert.deepEqual(calls, [])

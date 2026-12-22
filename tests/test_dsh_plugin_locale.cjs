@@ -9,6 +9,13 @@ const test = require('node:test');
 const root = path.join(__dirname, '..', 'integrations/dsh-plugin');
 const src = fs.readFileSync(path.join(root, 'client.js'), 'utf8');
 
+test('the packaged panel embeds the current scoped web stylesheet', () => {
+  const { webStyles } = require('../scripts/sync_dsh_styles.cjs');
+  const html = fs.readFileSync(path.join(__dirname, '../web/templates/sessions.html'), 'utf8');
+  const css = src.match(/const WEB_CSS = `([\s\S]*?)`/)[1].replace(/\r\n/g, '\n');
+  assert.equal(css, webStyles(html), 'run node scripts/sync_dsh_styles.cjs');
+});
+
 /** One locale dictionary's source text. */
 function block(name) {
   const start = src.indexOf(`      ${name}: {`);
@@ -235,7 +242,7 @@ test('markup carries no ad-hoc margin', () => {
   // An inline style silently outranks every rule in the stylesheet, so each
   // one is a hole in the design system; margins were the whole problem.
   const inline = [...markup.matchAll(/style: \{[^}]*\}/g)].map(m => m[0]);
-  const spacing = inline.filter(s => /margin(?!Top: 'auto')|padding|gap/.test(s));
+  const spacing = inline.filter(s => /margin|padding|gap/.test(s));
   assert.deepEqual(spacing, [], 'spacing belongs in a class');
 
   // What may remain is only what a stylesheet cannot express: a value that
@@ -244,7 +251,6 @@ test('markup carries no ad-hoc margin', () => {
   const ALLOWED = [
     /widths\[/,                       // computed skeleton bar width
     /background: ok \?/,              // dot colour chosen from a verdict
-    /marginTop: 'auto'/,              // the rail pinning its last entry
     /display: 'block'/,               // one icon sizing toggle
     /'--flup-chip-hue'/,              // per-vendor hue; the rules live in CSS
   ];
@@ -253,10 +259,8 @@ test('markup carries no ad-hoc margin', () => {
   }
   // A custom property feeding a stylesheet rule is the sanctioned way to pass
   // a per-item value, so those are counted separately from the rest.
-  // Five, not four: the rail pins both its setup entry and the link that
-  // replaces it, so `marginTop: 'auto'` legitimately appears twice.
   const hue = inline.filter(s => /'--flup-chip-hue'/.test(s));
-  assert.equal(inline.length - hue.length, 5, 'non-hue inline styles changed');
+  assert.equal(inline.length - hue.length, 3, 'non-hue inline styles changed');
 });
 
 test('vendor colour is assigned, not hashed, and does not move', () => {

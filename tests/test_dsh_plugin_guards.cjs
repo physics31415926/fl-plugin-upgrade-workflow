@@ -128,12 +128,9 @@ test('setup counts as finished only when nothing is left to type',async()=>{
 });
 
 test('a finished setup is still reachable',()=>{
-  // Hiding the entry must not strand a deployment that breaks later.
-  assert(/setup && !setup\.complete/.test(client),'the entry is conditional');
-  assert(/setup && setup\.complete && selected !== 'deploy'/.test(client),'a way back exists');
-  assert(client.includes('deployRailDone'),'the way back is labelled');
-  // Staying on a view whose entry just disappeared would leave the user on an
-  // unreachable screen, so selection moves off it.
+  // Setup remains in the global navigation after initial configuration.
+  assert(client.includes("['deploy', setup?.complete ? t.deployRailDone : t.deployTitle]"));
+  assert(client.includes("onDone: () => load(true)"), 'explicit completion triggers navigation');
   // Anchor on the updater itself. `} catch (failure)` occurs earlier in the
   // file, so slicing to it scanned a region that does not contain this logic
   // and the assertion passed on the wrong text.
@@ -147,6 +144,6 @@ test('a finished setup is still reachable',()=>{
   assert(branch,'the finished setup view is special-cased');
   assert.equal(/^if \(current === 'deploy'\) return current/.test(branch),false,
     'a finished setup view must not keep the selection');
-  assert(/outstanding\.complete/.test(branch.slice(0,240)),
-    'the deploy branch itself consults the setup state');
+  assert(branch.slice(0,240).includes('if (!finished || !outstanding?.complete) return current'),
+    'a background poll must leave the maintenance view open');
 });
