@@ -1189,7 +1189,7 @@ class BranchMonitor:
                 ci = accepted_ci
             gate, results = self._gate(backend, branch, sha, cases, manifests)
             records = self._acceptance_records(backend, branch, sha, pr)
-            acceptance = acceptance_summary(pr, pr_data, records, gate, branch=branch, head=sha)
+            acceptance = acceptance_summary(pr, pr_data, records, gate, branch=branch, head=sha, backend=backend)
             backends.append({"id": backend, "label": self.backend_labels.get(backend, LABELS.get(backend, backend)),
                              "ci_enabled": any(registry.get(platform, False) for platform in self._ci_platforms(backend)), "integration": integration,
                              "ci": ci, "current_ci": current_ci, "pr": pr, "pr_candidates": pr_candidates,

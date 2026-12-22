@@ -194,7 +194,7 @@ class FlagScaleClient:
                     raise ValueError()
                 kind = value.get("type")
                 if kind == "init":
-                    if initialized or not re.fullmatch(r"[0-9a-f]{8}", str(value.get("native_session_id", ""))):
+                    if initialized or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", str(value.get("native_session_id", ""))):
                         raise ValueError()
                     native_id, initialized = value["native_session_id"], True
                     self._emit("flagscale/init", {"native_session_id": native_id, **CAPABILITIES})

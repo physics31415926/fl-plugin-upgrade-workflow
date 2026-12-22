@@ -4,6 +4,8 @@ from __future__ import annotations
 import html
 import re
 
+from fl_dashboard.tasks.device_recognition import alias_backend, hardware_backend
+
 TEST_CONTEXT = re.compile(r"(?i)\b(?:tests?|testing|validation|acceptance|verification|gate|e2e|smoke|benchmark|pytest|offline|concurrent|inference|mtp)\b|验收|验证|测试|并发|离线|推理|运行结果")
 CI_ONLY = re.compile(r"(?i)^\W*(?:ci|github\s+actions?|workflow|流水线)\b")
 PENDING = re.compile(r"(?i)\b(?:not\s+(?:yet\s+)?(?:run|rerun|re-run|tested|executed|validated|verified|covered|completed)|pending|todo|planned|will\s+(?:run|test)|expected\s+to|should\s+(?:pass|succeed)|expected\s+result)\b|未(?:执行|运行|测试|验证|验收|覆盖)|尚未|待(?:执行|运行|测试|验证|验收)|计划(?:执行|运行|测试|验证)|预计")
@@ -54,6 +56,29 @@ def _without_ci_clauses(line: str) -> str:
     # such as 'All'. Preserve separately stated runtime results in mixed lines.
     clauses = re.split(r"[;；]|(?<=[.!?。])\s+", line)
     return "; ".join(clause for clause in clauses if not CI_LABEL.search(clause))
+
+
+def _backend_scope(rows, backend):
+    """Keep result rows that name this backend, or name no hardware backend.
+
+    A PR description often carries one table per hardware backend. Rows that
+    clearly belong to another backend describe another adaptation's acceptance
+    and must not widen this backend's recorded CI-passed scope.
+    """
+    if not backend:
+        return list(rows or [])
+    aliases = {backend}
+    if backend in ("cuda", "nvidia"):
+        aliases.update({"cuda", "nvidia"})
+    kept = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        text = " ".join(str(row.get(key) or "") for key in ("label", "configuration", "result"))
+        named = hardware_backend(text) or alias_backend(text)
+        if named is None or named in aliases:
+            kept.append(row)
+    return kept
 
 
 def _row_status(line: str, *, table_result: bool = False) -> str | None:
@@ -271,7 +296,7 @@ def public_acceptance_tables(blocks):
     return result
 
 
-def acceptance_summary(pr, pr_data, records, gate, *, branch: str, head: str) -> dict:
+def acceptance_summary(pr, pr_data, records, gate, *, branch: str, head: str, backend: str | None = None) -> dict:
     """Choose one display result while preserving independent raw Gate evidence."""
     pr = pr if isinstance(pr, dict) else {}
     number, url = pr.get("number"), pr.get("url")
@@ -282,8 +307,36 @@ def acceptance_summary(pr, pr_data, records, gate, *, branch: str, head: str) ->
         base["description_blocks"] = description_blocks(data.get("body"))
         description = parse_pr_description(data.get("body"))
         if description:
-            # The parser only exports bounded and sanitized result cells.
-            return {**base, **description}
+            # Narrow the parsed rows to this backend before computing the
+            # aggregate. Rows that clearly belong to a different hardware backend
+            # must not make this backend look accepted when it was not tested.
+            rows = _backend_scope(description.get("rows") or [], backend)
+            if not rows:
+                # No rows survive the filter — fall through to records / gate.
+                pass
+            else:
+                scoped_counts = {key: 0 for key in ("passed", "partial", "failed", "pending")}
+                for row in rows:
+                    s = row.get("status")
+                    if s in scoped_counts:
+                        scoped_counts[s] += 1
+                positive = scoped_counts["passed"] + scoped_counts["partial"]
+                if scoped_counts["partial"] or (positive and (scoped_counts["failed"] or scoped_counts["pending"])):
+                    scoped_status = "partial"
+                elif scoped_counts["failed"]:
+                    scoped_status = "failed"
+                elif scoped_counts["passed"]:
+                    scoped_status = "passed"
+                else:
+                    scoped_status = "pending"
+                parts = [f"{count} 条{label}" for key, label in (("passed", "通过"), ("partial", "部分通过"),
+                                                                   ("failed", "失败"), ("pending", "未完成"))
+                         if (count := scoped_counts[key])]
+                return {**base, **{k: v for k, v in description.items() if k not in ("rows", "status", "counts", "rows_total", "rows_truncated", "summary")},
+                        "status": scoped_status, "counts": scoped_counts, "rows": rows,
+                        "rows_total": sum(scoped_counts.values()),
+                        "rows_truncated": bool(description.get("rows_truncated")),
+                        "summary": "PR 描述报告：" + "，".join(parts) + "；测试范围见验收表格"}
     eligible = [record for record in records if isinstance(record, dict)
                 and record.get("status") in ("passed", "partial", "failed")
                 and (number is None or record.get("pr_number") == number)]

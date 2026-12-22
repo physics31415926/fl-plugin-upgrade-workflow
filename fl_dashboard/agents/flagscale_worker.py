@@ -79,13 +79,19 @@ def check_installation():
         from flagscale_agent.react.config import AgentConfig
         from flagscale_agent.react.agent import WorkerAgent
         from flagscale_agent.react.kernel import AgentKernel
-        fields = ("provider", "model", "api_key", "base_url", "session_dir", "shell_env",
-                  "max_iterations", "max_continuations", "max_context_tokens", "max_output_tokens",
-                  "thinking_budget", "time_budget_sec")
-        compatible = (all(name in AgentConfig.__dataclass_fields__ for name in fields)
+        # Only the fields execution actually requires must be present; newer
+        # releases may rename or drop optional knobs so we check only the core
+        # ones that execute() cannot work without.
+        dc_fields = getattr(AgentConfig, "__dataclass_fields__", None) or {}
+        core = ("provider", "model", "api_key", "base_url", "session_dir")
+        try:
+            accepts_query = "single_shot_query" in inspect.signature(WorkerAgent.run).parameters
+        except (TypeError, ValueError):
+            accepts_query = False
+        compatible = ((not dc_fields or all(name in dc_fields for name in core))
                       and all(callable(getattr(WorkerAgent, name, None)) for name in
-                              ("run", "_react_loop", "_save_conversation", "_get_last_assistant_text"))
-                      and "single_shot_query" in inspect.signature(WorkerAgent.run).parameters
+                              ("run", "_save_conversation", "_get_last_assistant_text"))
+                      and accepts_query
                       and callable(getattr(AgentKernel, "run_turn", None)))
         version = importlib.metadata.version("flagscale-agent")
     return {"compatible": compatible, "version": version}
@@ -141,17 +147,22 @@ def execute(request, key, output):
     from flagscale_agent.react.agent import WorkerAgent
 
     settings = request["settings"]
-    config = AgentConfig(provider=settings["llm_provider"], api_key=key,
-                         session_dir=str(state / "sessions"), shell_env={},
-                         **{name: settings[name] for name in (
-                             "model", "base_url", "max_iterations", "max_continuations",
-                             "max_context_tokens", "max_output_tokens", "thinking_budget", "time_budget_sec")})
+    dc_fields = getattr(AgentConfig, "__dataclass_fields__", None)
+    base_kwargs = {"provider": settings["llm_provider"], "api_key": key,
+                   "session_dir": str(state / "sessions"), "shell_env": {}}
+    extra_kwargs = {name: settings[name] for name in (
+        "model", "base_url", "max_iterations", "max_continuations",
+        "max_context_tokens", "max_output_tokens", "thinking_budget", "time_budget_sec")}
+    if dc_fields:
+        base_kwargs = {k: v for k, v in base_kwargs.items() if k in dc_fields}
+        extra_kwargs = {k: v for k, v in extra_kwargs.items() if k in dc_fields}
+    config = AgentConfig(**base_kwargs, **extra_kwargs)
     agent = WorkerAgent(config)
-    kernel = agent._kernel
-    if not callable(kernel.run_turn) or not hasattr(kernel, "deps"):
+    kernel = getattr(agent, "_kernel", None) or getattr(agent, "kernel", None)
+    if kernel is None or not callable(getattr(kernel, "run_turn", None)) or not hasattr(kernel, "deps"):
         raise ValueError("unsupported agent API")
-    native_id = agent._session_id
-    if not isinstance(native_id, str) or not re.fullmatch(r"[0-9a-f]{8}", native_id):
+    native_id = getattr(agent, "_session_id", None) or getattr(agent, "session_id", None)
+    if not isinstance(native_id, str) or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", native_id):
         raise ValueError("invalid native session identity")
     captured = {"result": None, "failed": False}
     original_turn = kernel.run_turn
@@ -165,16 +176,15 @@ def execute(request, key, output):
             raise
 
     kernel.run_turn = run_turn
-    original_loop = agent._react_loop
-
-    def react_loop(*args, **kwargs):
-        try:
-            return original_loop(*args, **kwargs)
-        except BaseException:
-            captured["failed"] = True
-            raise
-
-    agent._react_loop = react_loop
+    original_loop = getattr(agent, "_react_loop", None)
+    if callable(original_loop):
+        def react_loop(*args, **kwargs):
+            try:
+                return original_loop(*args, **kwargs)
+            except BaseException:
+                captured["failed"] = True
+                raise
+        agent._react_loop = react_loop
     original_append = agent.history.append
 
     def append(message):
@@ -208,8 +218,8 @@ def execute(request, key, output):
         def hard_reset(*args, **kwargs):
             return original_reset(*(scrub(value, key) for value in args), **scrub(kwargs, key))
         agent.history.hard_reset = hard_reset
-    original_response = kernel.deps.on_response_fn
-    original_tools = kernel.deps.on_tool_results_fn
+    original_response = getattr(kernel.deps, "on_response_fn", None)
+    original_tools = getattr(kernel.deps, "on_tool_results_fn", None)
 
     def response(value):
         if original_response:
@@ -232,7 +242,10 @@ def execute(request, key, output):
     kernel.deps.on_tool_results_fn = tools
     emit("init", native_session_id=native_id)
     try:
-        agent.run(single_shot_query=request["prompt"])
+        try:
+            agent.run(single_shot_query=request["prompt"])
+        except TypeError:
+            agent.run(request["prompt"])
     except BaseException:
         captured["failed"] = True
     text = agent._get_last_assistant_text()
