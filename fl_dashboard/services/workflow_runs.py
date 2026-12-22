@@ -122,6 +122,10 @@ class WorkflowRuns:
             for row in self.rows.values():
                 if row["project_id"] not in labels:
                     continue
+                # Archived Harness sessions are reported back as "missing" by the
+                # DSH client poll-reporter. Never surface them in the workflow list.
+                if row["executor"] == "harness" and row["status"] == "missing":
+                    continue
                 item = {k: v for k, v in row.items() if k not in ("ticket", "prompt")}
                 item.update(label=labels[row["project_id"]], platforms={})
                 if row["executor"] == "harness" and not self.online() and row["status"] in ("running", "accepted"):

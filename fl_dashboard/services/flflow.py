@@ -1369,7 +1369,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         if meta is not None and (not isinstance(meta, dict) or body.get("provider") != "flagscale"
                                                  or body.get("start") is not True):
                             raise WorkflowError("Workflow tasks require an explicit FlagScale launch")
-                        if not self._session_owner_rpc():
+                        if not self._session_owner_rpc() and body.get("profile_id"):
                             active_jumpserver_profile(project, body.get("profile_id"))
                         from fl_dashboard.tasks.automatic_tasks import normalize_automatic_task
                         task_body = normalize_automatic_task(
@@ -1379,7 +1379,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         else:
                             result = sessions.create(task_body)
                             if body.get("start") is True:
-                                if not self._session_owner_rpc():
+                                if not self._session_owner_rpc() and task_body.get("profile_id"):
                                     active_jumpserver_profile(project, task_body.get("profile_id"))
                                 result = sessions.start(result["id"])
                     else:

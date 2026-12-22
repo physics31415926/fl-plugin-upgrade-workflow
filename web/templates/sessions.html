@@ -989,7 +989,7 @@
     try {
       if (!branch || /\s/.test(branch) || branch.startsWith('-')) throw new Error('请选择有效的目标分支。');
       if (kind==='backend_adapt' && !backendHint) throw new Error('单后端适配需要选择一个目标后端。');
-      if (executor==='flagscale' && !profileId) throw new Error('请选择可用的 FlagScale 机器。');
+      if (executor==='harness' && !profileId) throw new Error('Harness 执行需要选择可用的目标机器。');
       if (dryRun) { res.textContent='表单检查通过，未启动运行。';return; }
       btn.disabled=true;res.textContent='正在提交…';
       const head=$('nwf-head').value;
