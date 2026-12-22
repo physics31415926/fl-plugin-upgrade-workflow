@@ -37,7 +37,20 @@ def find_flagscale_python(config=None, settings_python=""):
     return shutil.which(str(candidate)) or (str(candidate) if Path(str(candidate)).is_file() else None)
 
 
-def flagscale_availability(python, executable=None, *, runner=subprocess.run):
+def worker_environment(agent_path=""):
+    env = process_environment()
+    # Only trust the explicit checkout. Never add a task's worktree or
+    # inherit arbitrary PYTHONPATH entries in the private worker.
+    configured = agent_path or os.environ.get("FL_FLAGSCALE_AGENT_PATH", "").strip()
+    if configured:
+        root = Path(configured).expanduser()
+        if not root.is_absolute():
+            raise SessionError("FlagScale Agent path must be absolute")
+        env["FL_FLAGSCALE_AGENT_PATH"] = str(root.resolve())
+    return env
+
+
+def flagscale_availability(python, executable=None, *, runner=subprocess.run, agent_path=""):
     """Import/version probes only: no credential loading, agent construction or API calls."""
     result = {"provider": "flagscale", "available": False, "version": None, "error": None, **CAPABILITIES}
     if not python:
@@ -52,7 +65,7 @@ def flagscale_availability(python, executable=None, *, runner=subprocess.run):
             if cli.returncode != 0:
                 raise ValueError()
         checked = runner([python, "-B", str(worker), "--check"], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace", timeout=25, creationflags=flags, env=process_environment())
+                         encoding="utf-8", errors="replace", timeout=25, creationflags=flags, env=worker_environment(agent_path))
         value = json.loads(checked.stdout or "")
         result["available"] = checked.returncode == 0 and value.get("compatible") is True
         version = value.get("version")
@@ -155,7 +168,7 @@ class FlagScaleClient:
         if state == cwd or state.is_relative_to(cwd):
             raise SessionError("FlagScale private state must be outside the task worktree")
         state.mkdir(parents=True, exist_ok=True)
-        env = process_environment()
+        env = worker_environment(self._settings.get("agent_path"))
         env[KEY_ENV] = self._settings["api_key"]
         # Windows pipe defaults can differ from the dashboard's UTF-8 writer.
         env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
@@ -289,7 +302,29 @@ class FlagScaleSessionManager(CodexSessionManager):
                 session["error"] = "Dashboard restarted; follow up starts a fresh FlagScale run with stored task context."
             session.update(provider="flagscale", **CAPABILITIES)
 
+    def _machine(self, payload, require_ready=True):
+        if payload.get("local_only") is not True:
+            return super()._machine(payload, require_ready)
+        if any(payload.get(k) for k in ("profile_id", "ssh_alias", "ssh_connection", "remote_workspace",
+                                        "require_preflight", "automatic", "model_paths")):
+            raise SessionError("Local workflows cannot include a remote machine")
+        backend = payload.get("backend") or "local"
+        if backend == "nvidia":
+            backend = "cuda"
+        if not isinstance(backend, str) or (backend != "local" and backend not in self.backends):
+            raise SessionError("Choose a configured backend")
+        return dict(local_only=True, machine_reserved=False, backend=backend, role="development",
+                    ssh_alias="", ssh_connection=None, remote_workspace="", model_paths={})
+
+    def _require_free_machine(self, machine, excluding=None, message=None):
+        if not machine.get("local_only"):
+            super()._require_free_machine(machine, excluding, message)
+
     def _prompt(self, session):
+        if session.get("local_only"):
+            return ("本次为 FlagScale Agent 本地工作流，仅使用当前项目的独立 worktree。"
+                    "没有分配远程机器，禁止 SSH、GPU 和远程执行。需要设备时记录未测项并停止。"
+                    "不得读取或输出密钥。\n" + session["goal"])
         return super()._prompt(session) + (
             "\n本任务由 FlagScale Agent single-shot API 执行。主动读取 worktree 中的 AGENTS.md 和相关技能，持续写 .flflow-progress.json。"
             "不得读取或输出 API Key、其他 agent 认证文件或本机密钥。不得把执行轮次结束当作 Gate 验收通过，必须保存实际测试证据。"
@@ -317,9 +352,14 @@ class FlagScaleSessionManager(CodexSessionManager):
             self._save(session)
             return self._session_view(session)
 
+    def _availability(self, public):
+        self.executable = find_flagscale_python(self.config, settings_python=public.get("python_path", ""))
+        options = {"agent_path": public.get("agent_path", "")} if self.availability_checker is flagscale_availability else {}
+        return self.availability_checker(self.executable, self.flagscale_executable, **options)
+
     def health(self):
-        result = self.availability_checker(self.executable, self.flagscale_executable)
         public = self.agent_settings.snapshot()
+        result = self._availability(public)
         result.update(configured=public["configured"], authenticated=None, account_type="api_key")
         if not result.get("error") and not public["configured"]:
             result["error"] = "Configure a local FlagScale API key; no API request has been made"
@@ -338,11 +378,11 @@ class FlagScaleSessionManager(CodexSessionManager):
         prior = self._clients.get(session["id"])
         if prior and prior.active:
             return prior
-        if not self.executable or not self.availability_checker(self.executable, self.flagscale_executable)["available"]:
+        runtime = self.agent_settings.runtime()
+        if not self._availability(runtime)["available"]:
             raise SessionError("The configured Python must have a compatible FlagScale Agent installation")
         if prior:
             prior.close()
-        runtime = self.agent_settings.runtime()
         client = self.flagscale_client_factory(self.executable, session["worktree"],
                    lambda value: self._event(session["id"], value), settings=runtime,
                    state_dir=self.root / "native" / session["id"])
@@ -385,8 +425,9 @@ class FlagScaleSessionManager(CodexSessionManager):
                 history = [event.get("params", {}).get("text", "") for event in session.get("events", [])
                            if event.get("method") == "dashboard/message"][-8:]
                 prior = str(session.get("last_agent_message", ""))[:12000]
-                text = (session["prompt"] + "\n\nFlagScale 跟进说明：以下是已有任务上下文，本轮为新的原生执行，不是原生会话续接。"
-                        "先核对工作目录、进展文件、远程 tmux 状态和证据，避免重复执行已完成工作。"
+                checks = ("仅核对本地进展，不使用远程机器或 GPU。" if session.get("local_only") else
+                          "先核对工作目录、进展文件、远程 tmux 状态和证据，避免重复执行已完成工作。")
+                text = (session["prompt"] + "\n\nFlagScale 跟进说明：以下是已有任务上下文，本轮为新的原生执行，不是原生会话续接。" + checks
                         + "\n此前用户补充：\n" + "\n".join(history)[:12000]
                         + "\n上一轮结果：\n" + prior + "\n本轮用户要求：\n" + text)
         return super()._launch(session_id, text)

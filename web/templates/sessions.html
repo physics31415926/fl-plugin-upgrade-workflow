@@ -233,7 +233,11 @@
       <span class="mark" aria-hidden="true">FL</span>
       <span>Plugin-Workflow</span>
     </div>
+    <div class="topright">
+      <button type="button" class="btn small" id="check-update">检查更新</button>
+    </div>
   </header>
+  <div id="update-info" class="notice" role="status" hidden></div>
 
   <!-- ── Unified site navigation ────────────────────────────────────────── -->
   <nav class="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions" class="current" aria-current="page">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
@@ -300,7 +304,7 @@
           </select>
         </div>
         <div class="field">
-          <label for="nwf-machine">执行机器 <span class="hint">（原生会话可选，FlagScale 必选）</span></label>
+          <label for="nwf-machine">执行机器 <span class="hint">（可选，留空不分配远程设备）</span></label>
           <select id="nwf-machine" disabled>
             <option value="">— 先选择 Backend —</option>
           </select>
@@ -308,6 +312,7 @@
         <div class="field">
           <label for="nwf-executor">执行方式</label>
           <select id="nwf-executor"><option value="harness">Harness 原生会话</option><option value="flagscale">FlagScale</option></select>
+          <span class="hint" id="nwf-executor-hint"></span>
         </div>
         <div class="field">
           <label>运行模式</label>
@@ -493,7 +498,7 @@
   function runKey(run) { return JSON.stringify([run.project_id,run.executor,run.run_id]); }
 
   async function post(path, project, body) {
-    const response = await fetch(path + '?project=' + encodeURIComponent(project), {
+    const response = await fetch(project ? path + '?project=' + encodeURIComponent(project) : path, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
@@ -501,6 +506,64 @@
     if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
     return data;
   }
+
+  const updateBox = $('update-info');
+  const checkUpdate = $('check-update');
+  function updateAction(label, action) {
+    const btn = el('button','btn small',label);
+    btn.type='button';
+    btn.onclick=async () => {
+      btn.disabled=true;
+      checkUpdate.disabled=true;
+      try { await action(); }
+      catch (e) { updateBox.textContent=e.message; }
+      finally { checkUpdate.disabled=false;btn.disabled=false; }
+    };
+    updateBox.append(' ',btn);
+  }
+  function offerRestart() {
+    updateAction('重启看板',async () => {
+      if (!confirm('重启会中断正在执行的看板任务。确认已保存进度并重启？')) return;
+      const {pid}=await post('/api/restart',null,{});
+      updateBox.textContent='正在重启看板…';
+      for (let i=0;i<30;i++) {
+        await new Promise(resolve=>setTimeout(resolve,1000));
+        try {
+          const fresh=await req('/api/code-version');
+          if (fresh.pid && fresh.pid!==pid) { location.reload();return; }
+        } catch (_) { /* The old process has released its socket. */ }
+      }
+      updateBox.textContent='看板尚未就绪，请稍后刷新。';
+    });
+  }
+  checkUpdate.onclick=async () => {
+    checkUpdate.disabled=true;
+    updateBox.hidden=false;
+    updateBox.textContent='正在检查网页版更新…';
+    try {
+      const state=await req('/api/code-version');
+      const info=await post('/api/dashboard-update',null,{});
+      updateBox.textContent='本地看板 v'+info.current+(info.available?'，可更新至 v'+info.latest:'，暂无更新版本')+' · ';
+      const link=el('a','','发布说明');
+      link.href=info.url; link.target='_blank'; link.rel='noopener noreferrer';
+      updateBox.append(link);
+      if (info.available) {
+        updateAction('更新网页版',async () => {
+          if (!confirm('将本地看板仓库快进到正式版 v'+info.latest+'。请先结束运行中的任务。确认更新？')) return;
+          const result=await post('/api/dashboard-update',null,{install:info.latest});
+          if (!result.installed) throw new Error('更新未完成，请重新检查。');
+          updateBox.textContent='已更新到 v'+info.latest+'，重启看板后生效。';
+          offerRestart();
+        });
+      } else if (state.stale) {
+        updateBox.append(' · 本地代码已变化，重启后生效。');
+        offerRestart();
+      }
+    } catch (e) {
+      updateBox.textContent=e.message==='Not found'?'当前看板进程尚未加载更新功能。':e.message;
+      try { if ((await req('/api/code-version')).stale) offerRestart(); } catch (_) {}
+    } finally { checkUpdate.disabled=false; }
+  };
 
   function agentDetail(run) {
     const drawer = $('wf-drawer');
@@ -535,7 +598,7 @@
       else status.textContent=({unavailable:'会话不存在、已归档或不属于该项目。',opened:'已在 Harness 打开原会话。',pending:'正在打开…',expired:'打开请求已过期。'})[run.open_result] || '会话空闲不代表验收通过。';
     } else if (run.task_id) {
       const a=el('a','btn small','查看 FlagScale 任务');
-      a.href='/tasks?project='+encodeURIComponent(run.project_id)+'#session-'+encodeURIComponent(run.task_id);
+      a.href='/tasks?project='+encodeURIComponent(run.project_id)+'&session='+encodeURIComponent(run.task_id);
       drawer.append(a);
     }
     drawer.append(status);
@@ -640,6 +703,7 @@
       }
       prFormat=data.pr_format||'';
       harnessOnline=data.harness_online===true;
+      showExecutorHint();
       plans=data.plans||{};
       updatePlan();
       let running=0, passed=0, failed=0, integ=0;
@@ -739,7 +803,7 @@
       ${prog ? `<p style="font-size:12px;color:var(--muted);margin:0 0 8px">${esc(prog)}</p>` : ''}
       ${planHtml}
       <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
-        <a href="${projectUrl('/tasks')}#session-${session.id}" class="btn small">在任务工作台中查看</a>
+        <a href="${projectUrl('/tasks?session='+encodeURIComponent(session.id))}" class="btn small">在任务工作台中查看</a>
       </div>`;
   }
 
@@ -759,8 +823,16 @@
   let nwfProjects = [];
   let nwfSelectedId = '';
   let nwfDevices = [];
+  let branchBackends = [];
 
   let plans={};
+  function showExecutorHint() {
+    $('nwf-executor-hint').textContent=$('nwf-executor').value==='flagscale'
+      ? '独立创建 FlagScale 任务，需要配置 Agent 和 API。未选择机器时仅在本地执行。'
+      : harnessOnline ? 'Harness 已连接，可直接在网页创建项目会话。'
+      : 'Harness 未连接。请启动桌面端，或选择 FlagScale 独立运行。';
+  }
+  $('nwf-executor').addEventListener('change',showExecutorHint);
   function updatePlan() {
     const type=$('nwf-wf-type').value;
     const steps=plans[type]||[];
@@ -862,6 +934,8 @@
       let suggested = upstreamInput.value;
       branchSel.onchange = async () => {
         const branch = branchSel.value;
+        branchBackends = [];
+        nwfRenderBackends();
         setVal('nwf-head', '—');
         if (upstreamInput.value === suggested) upstreamInput.value = '';
         suggested = '';
@@ -871,6 +945,9 @@
             '&branch=' + encodeURIComponent(branch));
           if (id !== nwfSelectedId || branch !== branchSel.value || current.branch !== branch) return;
           setVal('nwf-head', current.head?.slice(0,12));
+          branchBackends = (Array.isArray(current.backends) ? current.backends : [])
+            .map(b=>typeof b==='string'?b:b?.id).filter(Boolean);
+          nwfRenderBackends();
           suggested = current.upstream_version || '';
           if (!upstreamInput.value) upstreamInput.value = suggested;
         } catch (_) { /* A cold cache should not prevent manual version entry. */ }
@@ -907,7 +984,8 @@
   function nwfRenderBackends() {
     const bs = $('nwf-backend'); if (!bs) return;
     const ms = $('nwf-machine'); if (!ms) return;
-    const seen = new Set(); const backends = [];
+    const previous=bs.value;
+    const seen = new Set(branchBackends); const backends = [...seen];
     nwfDevices.forEach(h => { if (h.backend && !seen.has(h.backend)) { seen.add(h.backend); backends.push(h.backend); } });
     backends.sort();
     bs.innerHTML = '<option value="">— 选择 Backend（可选）—</option>';
@@ -915,10 +993,11 @@
       const total = nwfDevices.filter(h => h.backend === b).length;
       const free  = nwfDevices.filter(h => h.backend === b && h.verdict === 'free' && !h.stale).length;
       const o = document.createElement('option');
-      o.value = b; o.textContent = b + '  (' + free + '/' + total + ' 空闲)';
+      o.value = b; o.textContent = total ? b + '  (' + free + '/' + total + ' 空闲)' : b + '（本地）';
       bs.append(o);
     });
     bs.disabled = false;
+    if (previous && seen.has(previous)) { bs.value=previous;return; }
     ms.innerHTML = '<option value="">— 先选择 Backend —</option>';
     ms.disabled = true;
   }
@@ -989,7 +1068,6 @@
     try {
       if (!branch || /\s/.test(branch) || branch.startsWith('-')) throw new Error('请选择有效的目标分支。');
       if (kind==='backend_adapt' && !backendHint) throw new Error('单后端适配需要选择一个目标后端。');
-      if (executor==='harness' && !profileId) throw new Error('Harness 执行需要选择可用的目标机器。');
       if (dryRun) { res.textContent='表单检查通过，未启动运行。';return; }
       btn.disabled=true;res.textContent='正在提交…';
       const head=$('nwf-head').value;

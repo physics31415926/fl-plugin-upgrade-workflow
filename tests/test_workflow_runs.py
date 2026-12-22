@@ -101,6 +101,27 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(restored.view([self.project])[0]["status"], "idle")
         self.assertIsNone(restored.poll()["command"])
 
+    def test_archiving_idle_session_hides_and_restores_without_resending(self):
+        cmd = self.create(direct=True)["command"]
+        self.report(cmd, "created", session=self.session)
+        self.report(cmd, "accepted", session=self.session)
+        self.report(cmd, "idle", session=self.session)
+        poll = self.send("poll")
+        self.assertFalse(poll["watch"])
+        self.assertEqual(poll["tracked"][0]["session"], self.session)
+        with self.assertRaises(ValueError):
+            self.report(cmd, "archived", session="other")
+        self.report(cmd, "archived", session=self.session)
+        self.assertFalse(self.runs.view([self.project]))
+        with self.assertRaises(ValueError):
+            self.send("open")
+        self.runs = WorkflowRuns(self.root, atomic_json)
+        self.assertTrue(self.send("poll")["tracked"][0]["archived"])
+        self.report(cmd, "restored", session=self.session)
+        row, = self.runs.view([self.project])
+        self.assertEqual(row["status"], "waiting_approval")
+        self.assertIsNone(self.send("poll")["command"])
+
     def test_direct_and_interrupted(self):
         for kind in ([], "invalid", "backend_adapt"):
             with self.assertRaises(ValueError):

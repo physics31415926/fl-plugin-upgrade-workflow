@@ -122,9 +122,7 @@ class WorkflowRuns:
             for row in self.rows.values():
                 if row["project_id"] not in labels:
                     continue
-                # Archived Harness sessions are reported back as "missing" by the
-                # DSH client poll-reporter. Never surface them in the workflow list.
-                if row["executor"] == "harness" and row["status"] == "missing":
+                if row["executor"] == "harness" and (row.get("archived") or row["status"] == "missing"):
                     continue
                 item = {k: v for k, v in row.items() if k not in ("ticket", "prompt")}
                 item.update(label=labels[row["project_id"]], platforms={})
@@ -185,7 +183,11 @@ class WorkflowRuns:
             self.persist()
         watch = [dict(run_id=r["run_id"], project=r["project_id"], session=r["session"], ticket=r["ticket"])
                  for r in self.rows.values() if r.get("session") and r["status"] in ("accepted", "running")]
-        return {"ok": True, "command": command, "watch": watch}
+        # Archive changes can happen long after the last turn went idle.
+        tracked = [dict(run_id=r["run_id"], project=r["project_id"], session=r["session"],
+                        ticket=r["ticket"], archived=bool(r.get("archived")), missing=r["status"] == "missing")
+                   for r in self.rows.values() if r["executor"] == "harness" and r.get("session")]
+        return {"ok": True, "command": command, "watch": watch, "tracked": tracked}
 
     def report(self, row, body):
         key, state = row["run_id"], body.get("state")
@@ -193,7 +195,13 @@ class WorkflowRuns:
                     else row.get("ticket", ""))
         if not secrets.compare_digest(field(body, "ticket", required=True).encode(), expected.encode()):
             raise ValueError("Stale delivery")
-        if state in ("running", "idle", "missing"):
+        if state in ("archived", "restored"):
+            if not row.get("session") or row["session"] != body.get("session"):
+                raise ValueError("Unexpected archive state")
+            row["archived"] = state == "archived"
+            if state == "restored" and row["status"] == "missing":
+                row["status"] = "accepted"
+        elif state in ("running", "idle", "missing"):
             if row["status"] not in ("accepted", "running") or row.get("session") != body.get("session"):
                 raise ValueError("Unexpected session state")
             if state == "idle" and row["kind"] == "version_upgrade" and not row.get("approval"):
@@ -252,6 +260,8 @@ class WorkflowRuns:
                 return {"ok": True, "run_id": row["run_id"]}
             if op == "report":
                 return self.report(row, body)
+            if row.get("archived") or row["status"] == "missing":
+                raise ValueError("会话已归档或不可用")
             if not row.get("session") or not self.online() or row["run_id"] in self.pending:
                 raise ValueError("原会话未就绪或 Harness 未连接")
             if op == "open":
@@ -282,6 +292,8 @@ class WorkflowRuns:
             row["status"] = "starting"
             payload = {**payload, "goal": row.pop("prompt")}
             payload.pop("start", None)
+            if not payload.get("profile_id"):
+                payload.update(local_only=True, backend=row["backend"])
             self.persist()
         try:
             result = create(payload)

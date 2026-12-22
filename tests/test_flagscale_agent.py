@@ -336,6 +336,9 @@ class WorkerIntegrationTest(unittest.TestCase):
         self.assertEqual(self.commands,[])
 
     def test_availability_imports_only_without_agent_or_api(self):
+        explicit = flagscale_availability(sys.executable, agent_path=str(self.package))
+        self.assertTrue(explicit["available"])
+        self.assertEqual(explicit["version"], "0.0.1")
         calls=[]
         def runner(command,**kwargs):
             calls.append((command,kwargs))
@@ -511,6 +514,57 @@ class ManagerTest(unittest.TestCase):
         self.manager._workers[session_id].join(6)
         self.manager._clients[session_id]._reader.join(6)
         return self.manager._copy(session_id)
+
+    def test_standalone_workflow_local_session_without_machine(self):
+        with self.assertRaises(SessionError):
+            self.manager.create({**self.payload, "local_only": True})
+        payload = dict(provider="flagscale", local_only=True, branch="main", goal="Review the local plan")
+        session = self.manager.create(payload)
+        self.assertFalse(session["machine_reserved"])
+        self.assertFalse(session["ssh_alias"])
+        self.assertFalse(session["preflight_required"])
+        self.assertIn(payload["goal"], session["prompt"])
+        self.assertTrue(Path(session["worktree"]).is_dir())
+        self.manager.start(session["id"])
+        done = self.settle(session["id"])
+        self.assertEqual(done["status"], "completed")
+        self.assertTrue(done["flagscale_session_id"])
+        self.assertEqual(len(self.prompts), 1)
+
+    def test_web_only_workflow_without_harness_or_device(self):
+        from http.client import HTTPConnection
+        from fl_dashboard.projects.project_registry import ProjectContext, ProjectRegistry
+        from fl_dashboard.services.flflow import make_server
+        path = self.root / "flagscale_agent/skills/infer-sglang-plugin-upgrade/SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("test skill", encoding="utf-8")
+        project = ProjectContext("sglang", "SGLang", engine_name="sglang", sessions=self.manager)
+        server = make_server(None, "127.0.0.1", 0, registry=ProjectRegistry([project]))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def request(endpoint, payload=None):
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=15)
+            try:
+                conn.request("POST" if payload else "GET", endpoint + "?project=sglang",
+                             json.dumps(payload) if payload else None, {"Content-Type": "application/json"})
+                res = conn.getresponse()
+                data = json.loads(res.read())
+                self.assertEqual(res.status, 200, data.get("error"))
+                return data
+            finally:
+                conn.close()
+        self.assertFalse(request("/api/workflow-runs")["harness_online"])
+        with patch.dict(os.environ, {"FL_FLAGSCALE_AGENT_PATH": str(self.root)}):
+            session = request("/api/codex-sessions", dict(provider="flagscale", branch="main",
+                profile_id="", start=True, goal="Review the local plan",
+                workflow=dict(request_id="a"*32, kind="version_upgrade")))
+        self.assertEqual(self.settle(session["id"])["status"], "completed")
+        row, = request("/api/workflow-runs")["runs"]
+        self.assertEqual(row["task_id"], session["id"])
+        self.assertEqual(row["status"], "waiting_approval")
+        self.assertIn(str(path.resolve()), self.prompts[0])
 
     def test_distinct_provider_store_policy_and_no_secret_in_persistence(self):
         for payload in ({**self.payload,"provider":"codex"},{**self.payload,"api_key":DUMMY_KEY},

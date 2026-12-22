@@ -288,6 +288,9 @@ def main():
 
 
 if __name__ == "__main__":
+    checkout = os.environ.pop("FL_FLAGSCALE_AGENT_PATH", "")
+    if checkout and Path(checkout).is_absolute() and (Path(checkout) / "flagscale_agent/react/agent.py").is_file():
+        sys.path.insert(0, checkout)
     if sys.argv[1:] == ["--check"]:
         try:
             print(json.dumps(check_installation()))

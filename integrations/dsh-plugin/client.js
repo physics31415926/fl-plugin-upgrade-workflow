@@ -3798,13 +3798,24 @@ window.__ModuleLoader__.load({
           const sessions = ctx.get('sessions')
           if (!sessions?.list || !sessions.create || !sessions.using || !ctx.get('workspaces')?.list ||
               !ctx.get('uiWorkspace')?.openSession) return
-          const { command, watch } = await workflowControl({ op: 'poll' })
+          const { command, watch, tracked } = await workflowControl({ op: 'poll' })
           if (!live) return
           if (command) await deliver(ctx, command)
           const rows = sessions.list.getSnapshot().byId
+          const workspaces = ctx.get('workspaces').list.getSnapshot()
+          const archived = new Set(workspaces.archivedSessionIds)
+          for (const run of tracked || []) {
+            if (archived.has(run.session)) {
+              if (!run.archived) await reportDelivery(run, 'archived')
+            } else if ((run.archived || run.missing) && rows[run.session] &&
+                workspaces.items.some(w => w.sessionIds?.includes(run.session))) {
+              await reportDelivery(run, 'restored')
+            }
+          }
           const active = new Set()
           for (const run of watch || []) {
             const id = run.session
+            if (archived.has(id)) continue
             const last = seen.get(id)
             const row = rows[id]
             active.add(id)
@@ -3999,12 +4010,17 @@ window.__ModuleLoader__.load({
     }
 
     function WorkflowRuns({ projects, t }) {
-      const [runs, setRuns] = React.useState(null)
+      const [received, setRuns] = React.useState(null)
       const [observed, setObserved] = React.useState(null)
       const [repos, setRepos] = React.useState([])
       const [error, setError] = React.useState(null)
       const [detail, setDetail] = React.useState(null)
       const [task, setTask] = React.useState(null)
+      const workspaces = React.useContext(PluginContext)?.get('workspaces')?.list
+      const [, refreshArchives] = React.useState(0)
+      React.useEffect(() => workspaces?.subscribe(() => refreshArchives(n => n + 1)), [workspaces])
+      const archived = new Set(workspaces?.getSnapshot()?.archivedSessionIds)
+      const runs = received?.filter(run => !run.session || !archived.has(run.session))
       const ids = JSON.stringify(projects.map(project => project.id))
       React.useEffect(() => {
         let live = true

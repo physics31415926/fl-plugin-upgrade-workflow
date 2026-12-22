@@ -1248,6 +1248,10 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                                     {"digest": hashlib.sha256(raw.encode()).hexdigest()})
                     self._json(200, reply)
                     return
+                if target == "/api/dashboard-update":
+                    from fl_dashboard.services.dashboard_update import update
+                    self._json(200, update(body))
+                    return
                 if target == "/api/restart":
                     # Local control only: the share gateway does not forward this route.
                     if body:

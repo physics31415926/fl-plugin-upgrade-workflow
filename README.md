@@ -11,7 +11,7 @@
 从 [Releases](../../releases) 下载最新 `.tgz`，在侧边栏 **插件 → 添加插件** 里填绝对路径安装，或命令行：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.13.1.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.13.2.tgz
 ```
 
 依赖：本机有 **Python 3.11+** 和 **Git**（纯标准库，无需 pip 依赖，无需 GPU）。

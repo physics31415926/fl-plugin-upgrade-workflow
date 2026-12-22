@@ -826,6 +826,20 @@ test('reopening uses the exact workspace member and excludes archived or unrelat
   assert.deepEqual(opened, ['s1'])
 })
 
+test('archived idle sessions disappear from the workflow cards and counters immediately', t => {
+  const state = { archivedSessionIds: ['s1'] }
+  t.mock.method(React, 'useContext', () => ({ get: () => ({ list: { getSnapshot: () => state } }) }))
+  const props = { projects: [{ id: 'vllm' }], t: probe.dictFor('en') }
+  const rows = ['s1', 's2'].map(session => ({ project: 'vllm', key: session, session,
+    id: session, executor: 'harness', status: 'waiting_approval', platforms: [] }))
+  const renderRuns = () => render(probe.WorkflowRuns, props, [rows, '12:00', []])
+  const tree = renderRuns()
+  assert.equal(find(tree, probe.PipelineBar).length, 1)
+  assert.equal(text(find(tree, 'div').find(row => row.props.className === 'stat-val')).trim(), '1')
+  state.archivedSessionIds = []
+  assert.equal(find(renderRuns(), probe.PipelineBar).length, 2)
+})
+
 test('linking an existing task workspace session sends only a reference', async t => {
   const calls = []
   const id = 'session-00000000-1111-2222-3333-444444444444'
