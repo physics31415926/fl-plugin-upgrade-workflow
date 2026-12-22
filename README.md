@@ -99,16 +99,14 @@ Codex 和 Harness 插件各自连接这个看板，不会重复拉起。
 
 ## FlagScale Agent（可选）
 
-若要在任务页使用 `provider=flagscale`，需在运行看板的 Python 环境单独安装上游：
+### 安装
+
+在运行看板的 Python 环境单独安装上游包：
 
 ```sh
 python -m pip install "flagscale-agent @ git+https://github.com/flagos-ai/FlagScale-Agent.git"
 python -B fl_dashboard/agents/flagscale_worker.py --check   # 验证兼容性，不调用模型 API
 ```
-
-在看板的 `/sessions` 页配置 Anthropic 或 OpenAI 兼容接口的 API key、模型和 Base URL。
-
-Windows 下 worker 自动为上游的 Unix `fcntl.flock` 会话锁提供真实文件锁兼容；不改安装包，不禁用并发锁。
 
 **也可仅同步技能和知识库**（不安装原生 agent）：
 
@@ -116,6 +114,21 @@ Windows 下 worker 自动为上游的 Unix `fcntl.flock` 会话锁提供真实�
 python scripts/setup_flagscale_agent.py                     # 同步技能，可选 clone
 python scripts/setup_flagscale_agent.py --install-schedule  # 注册每日自动更新
 ```
+
+### 配置
+
+在看板的任务页（`/sessions`）打开 **FlagScale Agent 本机 API 配置**，填写 API key、模型、Base URL 和 API 协议（Anthropic / OpenAI 兼容）。Key 由 Windows DPAPI 加密保存在本机，不回填、不落日志。
+
+**仅网页 + 仅大模型 API 部署**（不需要 Harness 或 Codex CLI）：展开面板内的「本地路径」折叠项，分别填写：
+
+| 字段 | 说明 | 留空行为 |
+| --- | --- | --- |
+| Python 解释器路径 | 安装了 `flagscale-agent` 的 Python 解释器绝对路径 | 优先用运行时配置的 `flagscale_python`，再退回 `sys.executable` |
+| FlagScale-Agent 仓库路径 | 含 `flagscale_agent/skills/` 的本地 checkout 根目录，或设置环境变量 `FL_FLAGSCALE_AGENT_PATH` | 自动在兄弟目录、`~/GitHub`、`~/.agents/skills` 下搜索 |
+
+这两个字段为空时不影响标准 Harness/Codex 部署，只在独立 Web 部署中才需要填写。
+
+Windows 下 worker 自动为上游的 Unix `fcntl.flock` 会话锁提供真实文件锁兼容；不改安装包，不禁用并发锁。
 
 ---
 

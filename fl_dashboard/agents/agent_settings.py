@@ -105,6 +105,10 @@ FLAGSCALE_DEFAULTS = {
     "max_output_tokens": 8192,
     "thinking_budget": 0,
     "time_budget_sec": 0,
+    # Optional local paths for standalone (web-only) deployments.
+    # Empty string means auto-detect from monitor config or PATH.
+    "python_path": "",
+    "agent_path": "",
 }
 
 
@@ -125,6 +129,11 @@ def validate_flagscale_settings(value):
     thinking = settings["thinking_budget"]
     if thinking and (settings["llm_provider"] != "anthropic" or thinking < 1024 or thinking >= settings["max_output_tokens"]):
         raise SessionError("FlagScale thinking_budget requires Anthropic and 1024 <= budget < max_output_tokens")
+    for path_key in ("python_path", "agent_path"):
+        path_val = settings[path_key]
+        if not isinstance(path_val, str) or len(path_val) > 1000 or any(ord(c) < 32 for c in path_val):
+            raise SessionError(f"FlagScale {path_key} must be a plain path string (empty to auto-detect)")
+        settings[path_key] = path_val.strip()
     return {key: settings[key] for key in FLAGSCALE_DEFAULTS}
 
 

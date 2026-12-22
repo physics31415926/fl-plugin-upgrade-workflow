@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -110,6 +110,10 @@ Grep</textarea><small class="hint">SSH 命令可显式配置 Bash(ssh *)。未�
             <div class="field"><label for="flagscale-thinking-budget">思考 tokens 预算</label><input id="flagscale-thinking-budget" type="number" min="0"></div>
             <div class="field"><label for="flagscale-time-budget-sec">每轮时间预算（秒，0 表示不设预算）</label><input id="flagscale-time-budget-sec" type="number" min="0"></div>
           </details>
+          <details class="subtle-details"><summary>本地路径（独立部署 / 仅 API 模式）</summary>
+            <div class="field"><label for="flagscale-python-path">Python 解释器路径 <span style="font-weight:400;color:var(--muted)">（可选）</span></label><input id="flagscale-python-path" autocomplete="off" spellcheck="false" placeholder="留空自动检测，或填绝对路径，例如 /usr/bin/python3"><small class="hint">指向安装了 flagscale-agent 的 Python 解释器。留空时优先使用运行时配置，再退回 sys.executable。</small></div>
+            <div class="field"><label for="flagscale-agent-path">FlagScale-Agent 仓库路径 <span style="font-weight:400;color:var(--muted)">（可选）</span></label><input id="flagscale-agent-path" autocomplete="off" spellcheck="false" placeholder="留空自动检测，或填 FlagScale-Agent 的绝对路径"><small class="hint">包含 flagscale_agent/skills/ 的本地 checkout 根目录。留空时依次在兄弟目录、HOME/GitHub 和 HOME/.agents/skills 下搜索。</small></div>
+          </details>
           <p class="hint">跟进继续使用同一工作目录。执行中请等待本轮结束或先中断。</p>
           <div class="actions"><button id="save-flagscale-settings" type="button" class="button small">保存本机配置</button><button id="delete-flagscale-key" type="button" class="button small danger">移除 Key</button></div>
           <div id="flagscale-settings-notice" class="notice" role="status"></div>
@@ -190,6 +194,7 @@ Grep</textarea><small class="hint">SSH 命令可显式配置 Bash(ssh *)。未�
       $('flagscale-llm-provider').value = ['anthropic','openai'].includes(settings.llm_provider) ? settings.llm_provider : 'anthropic';
       $('flagscale-base-url').value = settings.base_url || '';$('flagscale-model').value = settings.model || '';
       for (const name of ['max_iterations','max_continuations','max_output_tokens','thinking_budget','time_budget_sec']) $('flagscale-'+name.replaceAll('_','-')).value = settings[name] ?? '';
+      $('flagscale-python-path').value = settings.python_path || '';$('flagscale-agent-path').value = settings.agent_path || '';
       state.flagscaleSettingsInitialized = true;
     }
   }
@@ -198,6 +203,9 @@ Grep</textarea><small class="hint">SSH 命令可显式配置 Bash(ssh *)。未�
     state.flagscaleSettingsBusy = true;$('save-flagscale-settings').disabled = true;$('delete-flagscale-key').disabled = true;
     try {
       const body = {provider:'flagscale',base_url:$('flagscale-base-url').value.trim(),model:$('flagscale-model').value.trim(),llm_provider:$('flagscale-llm-provider').value};
+      const pythonPath = $('flagscale-python-path').value.trim(), agentPath = $('flagscale-agent-path').value.trim();
+      if (pythonPath.length > 1000 || agentPath.length > 1000) throw new Error('本地路径过长，请填写不超过 1000 字符的路径。');
+      body.python_path = pythonPath;body.agent_path = agentPath;
       for (const name of ['max_iterations','max_continuations','max_output_tokens','thinking_budget','time_budget_sec']) {
         const text = $('flagscale-'+name.replaceAll('_','-')).value, value = Number(text);
         const ranges = {max_iterations:[1,5000],max_continuations:[0,1000],max_output_tokens:[1,131072],thinking_budget:[0,131071],time_budget_sec:[0,604800]}, [minimum,maximum] = ranges[name];

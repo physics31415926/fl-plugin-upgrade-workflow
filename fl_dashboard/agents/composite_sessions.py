@@ -11,7 +11,8 @@ from fl_dashboard.agents.codex_sessions import SessionError
 PUBLIC_SETTINGS_FIELDS = {"provider", "base_url", "model", "permission_mode", "allowed_tools", "max_turns",
                           "configured", "key_storage", "api_protocol", "llm_provider",
                           "max_iterations", "max_continuations", "max_output_tokens",
-                          "thinking_budget", "time_budget_sec", "max_context_tokens"}
+                          "thinking_budget", "time_budget_sec", "max_context_tokens",
+                          "python_path", "agent_path"}
 
 FLAGSCALE_CAPABILITIES = {"follow_up_mode": "fresh_turn_with_context", "supports_resume": False,
                           "supports_mid_turn_steer": False}

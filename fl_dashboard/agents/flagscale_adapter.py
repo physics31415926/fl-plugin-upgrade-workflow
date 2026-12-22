@@ -22,10 +22,18 @@ SAFE_REASONS = {"native_error", "missing_kernel_result", "llm_error", "task_comp
                 "need_user_input", "unverified_completion_signal", "max_continuations",
                 "context_pressure", "completion_gate_livelock", "blocked_by_guard_at_max_iter",
                 "empty_output_max_retries", "iteration_limit", "unrecognized_stop", "worker_unavailable", "interrupted"}
+# Keys sent to the worker subprocess (local path config stays out of the agent payload).
+FLAGSCALE_AGENT_KEYS = {k for k in FLAGSCALE_DEFAULTS if k not in ("python_path", "agent_path")}
 
 
-def find_flagscale_python(config=None):
-    candidate = (config or {}).get("flagscale_python") or sys.executable
+def find_flagscale_python(config=None, settings_python=""):
+    """Resolve the Python interpreter for the FlagScale worker.
+
+    Priority: settings-panel path → monitor config flagscale_python → sys.executable.
+    """
+    candidate = (settings_python.strip()
+                 or (config or {}).get("flagscale_python")
+                 or sys.executable)
     return shutil.which(str(candidate)) or (str(candidate) if Path(str(candidate)).is_file() else None)
 
 
@@ -153,7 +161,7 @@ class FlagScaleClient:
         env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
         turn_id = uuid.uuid4().hex
         payload = {"schema_version": 1, "thread_id": self._thread_id, "turn_id": turn_id,
-                   "prompt": prompt, "settings": {name: self._settings[name] for name in FLAGSCALE_DEFAULTS}, "state_dir": str(state)}
+                   "prompt": prompt, "settings": {name: self._settings[name] for name in FLAGSCALE_AGENT_KEYS}, "state_dir": str(state)}
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         try:
             child = self._popen([self.python, "-B", str(self.worker_path.resolve())], cwd=self.cwd, env=env,
@@ -274,7 +282,8 @@ class FlagScaleSessionManager(CodexSessionManager):
         self.flagscale_client_factory, self.availability_checker = flagscale_client_factory, availability_checker
         self.flagscale_executable = config.get("flagscale_executable")
         super().__init__(config, base_dir)
-        self.executable = find_flagscale_python(config)
+        settings_python = self.agent_settings.snapshot().get("python_path", "")
+        self.executable = find_flagscale_python(config, settings_python=settings_python)
         for session in self._sessions.values():
             if session.get("status") == "disconnected":
                 session["error"] = "Dashboard restarted; follow up starts a fresh FlagScale run with stored task context."
