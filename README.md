@@ -4,6 +4,8 @@
 
 ## 快速开始
 
+只使用浏览器时，请参阅[独立看板使用指南](docs/STANDALONE.md)。
+
 ### DeepSeek Harness
 
 从 [Releases](../../releases) 下载最新 `.tgz`，在侧边栏 **插件 → 添加插件** 里填绝对路径安装，或命令行：
