@@ -420,5 +420,5 @@ test('an action result is not replayed on a later visit', () => {
 test('no cached view state is written to browser storage', () => {
   // The cache lives for the life of the page on purpose. Persisting it would
   // put panel data on disk, which this plugin does not do anywhere else.
-  assert.equal(/localStorage|sessionStorage|indexedDB|document\.cookie/.test(client), false)
+  assert.equal(/localStorage|sessionStorage|indexedDB|document\.cookie/.test(client.replace('function activationStorage() { return window.sessionStorage }', '')), false)
 })

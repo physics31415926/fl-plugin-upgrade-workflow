@@ -17,5 +17,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install frontend build and test dependencies
+        run: npm ci --prefix web
+      - name: Verify checked-in offline bundles
+        run: npm run build --prefix web && git diff --exit-code -- web/assets/react
       - name: Run dashboard UI tests
         run: node --test tests/*.cjs

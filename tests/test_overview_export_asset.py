@@ -90,6 +90,23 @@ class OverviewExportAssetTests(unittest.TestCase):
         self.assertEqual(self.request(public)[0], 401)
         self.assertEqual(self.monitor.calls, [])
 
+    def test_offline_page_bundles_are_available_only_on_their_own_surface(self):
+        local = self.serve(local_server(None, "127.0.0.1", 0, monitor=self.monitor))
+        public = self.serve(public_server(self.cache, "127.0.0.1", 0, base_path="/team"))
+        for page in ("project", "devices", "tasks", "runs", "sessions", "workflow", "overview", "access_shares"):
+            with self.subTest(page=page):
+                path = f"/assets/react/{page}.js"
+                code, headers, script = self.request(local, path)
+                self.assertEqual(code, 200)
+                self.assertEqual(script, (ASSETS / "react" / f"{page}.js").read_bytes())
+                self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+                public_response = self.request(public, "/team" + path)
+                if page in {"devices", "project"}:
+                    self.assertEqual(public_response[2], script)
+                else:
+                    self.assertEqual(public_response[0], 404)
+        self.assertEqual(self.monitor.calls, [])
+
     def test_valid_and_revoked_management_shares_can_load_only_the_public_asset(self):
         local = self.serve(local_server(None, "127.0.0.1", 0, monitor=self.monitor))
         store = AccessShareStore(self.root / "shares.json", "https://localhost")
@@ -103,8 +120,17 @@ class OverviewExportAssetTests(unittest.TestCase):
                             access_shares=store, control_url=f"http://127.0.0.1:{local.server_port}"))
         headers = {"Host": "localhost", "Cookie": f"{COOKIE_NAME}={grant['token']}"}
         self.assert_asset(self.request(public, headers=headers, tls=client_tls))
+        landing_script = "/assets/react/access.js"
+        for landing_headers in ({"Host": "localhost"}, headers):
+            status, _, content = self.request(public, landing_script, headers=landing_headers, tls=client_tls)
+            self.assertEqual(status, 200)
+            self.assertEqual(content, (ASSETS / "react/access.js").read_bytes())
+        self.assertEqual(self.request(public, "/assets/react/sessions.js", headers=headers, tls=client_tls)[0], 200)
+        self.assertEqual(self.request(public, "/assets/react/access_shares.js", headers=headers, tls=client_tls)[0], 403)
         self.assertEqual(self.request(public, "/assets/private.json", headers=headers, tls=client_tls)[0], 403)
         store.revoke(grant["id"])
+        self.assertEqual(self.request(public, landing_script, headers=headers, tls=client_tls)[0], 200)
+        self.assertEqual(self.request(public, "/assets/react/sessions.js", headers=headers, tls=client_tls)[0], 401)
         response = self.request(public, headers=headers, tls=client_tls)
         self.assert_asset(response)
         self.assertIn("Max-Age=0", response[1]["Set-Cookie"])

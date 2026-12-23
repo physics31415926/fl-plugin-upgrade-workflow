@@ -229,11 +229,11 @@ test('a copy install is unpacked over its directory; a git checkout is refused',
   assert(mode.includes("return 'copy'"), 'a plain linked directory is a copy');
   const run = host.slice(host.indexOf('async function runUpdate'), host.indexOf('function reportInstall'));
   assert(run.includes("installMode === 'copy'"), 'copies take the unpack path');
-  const copy = host.slice(host.indexOf('async function installCopy'), host.indexOf('async function linkedBundleName'));
+  const copy = host.slice(host.indexOf('async function installCopy'), host.indexOf('async function linkedPluginEntry'));
   assert(copy.includes('readReleaseTarball'), 'unpacks the verified bytes');
   assert(copy.includes('manifest.version !== done.to'), 'checks the archive is the advertised version');
   assert(copy.includes('rename('), 'replaces files atomically');
-  assert(copy.includes('setBundleEnabled'), 'reloads the bundle');
+  assert(copy.includes('setPluginEnabled(entryId, true)'), 'recomposes the active row without disabling the bundle');
 });
 
 const { readReleaseTarball } = (() => {
@@ -268,6 +268,86 @@ function tarball(rows) {
   blocks.push(Buffer.alloc(1024));
   return require('node:zlib').gzipSync(Buffer.concat(blocks));
 }
+
+test('linked self-update verifies row ownership and waits for the manager verdict', async t => {
+  const pkg = '@physics31415926/fl-upgrade-workflow';
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fl-update-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const profile = path.join(tmp, 'profile');
+  const dir = path.join(tmp, 'release copy');
+  fs.mkdirSync(profile);
+  fs.mkdirSync(dir);
+  const previousProfile = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = profile;
+  t.after(() => { if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR; else process.env.DSH_PROFILE_DIR = previousProfile; });
+  const manifest = version => JSON.stringify({ name: pkg, version, type: 'module' });
+  fs.writeFileSync(path.join(dir, 'package.json'), manifest('0.1.0'));
+  fs.writeFileSync(path.join(dir, 'index.js'), host);
+  const moduleUrl = require('node:url').pathToFileURL(path.join(dir, 'index.js')).href;
+  const module = await import(moduleUrl);
+  const entryId = 'include:fl-upgrade-workflow';
+  const row = { rowId: 'fl-upgrade-workflow', entryId, moduleName: pkg };
+  const name = '@local/workbench';
+  const bundle = { name, installed: true, enabled: true, source: `${name}@link:../release copy`, rows: [row] };
+  let bundles = [bundle], active = true, application = 'applied';
+  const calls = [];
+  const manager = {
+    listBundles: async () => bundles,
+    listPlugins: async () => [{ ...row, patchId: row.rowId, enabled: active, fiberPhase: 'active' }],
+    setPluginEnabled: async (...args) => { calls.push(args); return { application, changed: false }; },
+  };
+  let route;
+  const activate = (loaded = module) => loaded.apply({
+    webServer: { register: ({ handler }) => { route = handler; return () => {}; } },
+    tools: { register: () => () => {} }, effect() {}, get: () => manager,
+  }, { repoPath: tmp, autoClone: false, autoStart: false });
+  activate();
+  const request = async (method, action) => {
+    let result;
+    await route({ method, url: `/fl-upgrade/${action}` }, { writeHead() {}, end(data) { result = JSON.parse(data); } });
+    return result;
+  };
+  let fetches = 0;
+  const oldFetch = global.fetch;
+  t.after(() => { global.fetch = oldFetch; });
+  global.fetch = async url => {
+    fetches++;
+    if (url.includes('api.github.com')) return { ok: true, json: async () => [release({ assets: [asset({ digest: null })] })] };
+    return { ok: true, arrayBuffer: async () => tarball([
+      ['package/package.json', manifest('0.2.0')], ['package/index.js', host], ['package/client.js', '// updated'],
+    ]) };
+  };
+  assert.deepEqual(await request('GET', 'update-state?runtime=1&refresh=1'), { installed: '0.1.0' });
+  assert.equal(fetches, 0);
+
+  for (const invalid of [[{ ...bundle, source: `${name}@link:../somewhere-else` }], [bundle, bundle],
+    [{ ...bundle, enabled: false }], [{ ...bundle, rows: [{ ...row, moduleName: 'other' }] }]]) {
+    bundles = invalid;
+    assert.equal((await request('POST', 'self-update')).ok, false);
+    assert.equal(fs.existsSync(path.join(dir, 'client.js')), false);
+  }
+  bundles = [bundle]; active = false;
+  assert.equal((await request('POST', 'self-update')).ok, false);
+  assert.equal(calls.length, 0);
+  active = true;
+  for (const verdict of ['applied', 'restart-required', 'failed', 'overridden', 'cancelled']) {
+    application = verdict;
+    const reply = await request('POST', 'self-update');
+    assert.equal(reply.application, verdict);
+    assert.equal(reply.changed, true, 'the release files have been written');
+    assert.equal(reply.ok, ['applied', 'restart-required'].includes(verdict));
+    if (reply.ok) assert.equal(reply.restart, verdict === 'restart-required');
+    assert.deepEqual(calls.pop(), [entryId, true]);
+    bundle.source = `${name}@link:${dir}`; // Actual Host spelling, alias + absolute path.
+  }
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'package.json'))).version, '0.2.0');
+  activate(); // Applying a still-cached module must not claim the new host is live.
+  const before = fetches;
+  assert.deepEqual(await request('GET', 'update-state?runtime=1'), { installed: '0.1.0' });
+  activate(await import(`${moduleUrl}?fresh-activation`));
+  assert.deepEqual(await request('GET', 'update-state?runtime=1'), { installed: '0.2.0' });
+  assert.equal(fetches, before);
+});
 
 test('the release reader returns the package files', () => {
   const files = readReleaseTarball(tarball([
@@ -329,11 +409,9 @@ test('checking for updates is user-initiated, never automatic', () => {
    */
   assert.equal(/useEffect\(\(\)\s*=>\s*\{?\s*check/.test(block), false,
     'no mount-time check');
-  assert.equal(block.includes('React.useEffect'), false,
-    'the component runs no effect at all');
-  // Every read of update-state is inside a click handler.
-  const reads = [...block.matchAll(/update-state/g)];
-  assert.equal(reads.length, 1, 'exactly one place reads update-state');
+  // A local runtime probe after installation is not a release check.
+  const reads = [...block.matchAll(/update-state\?refresh=1/g)];
+  assert.equal(reads.length, 1, 'exactly one place forces a release check');
   assert(/onClick: check/.test(block), 'the check is bound to a click');
 });
 
@@ -406,8 +484,6 @@ test('a version it cannot install is still reported', () => {
   assert(block.includes('if (!state.installable)'), 'reports it as text');
   assert(block.includes('t.updateLinkedHint'), 'explains a linked checkout');
   assert(block.includes('t.updateUnsupportedHint'), 'explains a build without the manager');
-  // The new module is on disk but this page still runs the old one.
-  assert(block.includes('t.updateRestart'), 'asks for a reload after installing');
 });
 
 test('both locales describe every update string', () => {

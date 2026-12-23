@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -10,18 +10,25 @@
   </style>
 </head>
 <body>
-  <main class="card"><div class="mark" aria-hidden="true">FL</div><h1 id="title">正在打开工作台</h1><p id="message" role="status" aria-live="polite">正在验证分享链接…</p><a href="./">查看只读看板</a></main>
-  <script>
-  (async () => {
-    'use strict';
-    const fragment=location.hash;
-    history.replaceState(null,'',location.pathname+location.search);
-    const token=new URLSearchParams(fragment.slice(1)).get('token');
-    const fail=()=>{document.getElementById('title').textContent='分享链接不可用';document.getElementById('message').textContent='链接可能已到期、被撤销或不完整。请联系分享者重新创建链接。';};
-    if(!/^[A-Za-z0-9_-]{43}$/.test(token||'')){fail();return;}
-    try{const response=await fetch(new URL('./api/share-login',location.href),{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(!response.ok){fail();return;}location.replace(new URL('./tasks',location.href).href);}
-    catch(_){document.getElementById('title').textContent='暂时无法连接';document.getElementById('message').textContent='请确认能够访问局域网服务，然后重新打开分享者提供的完整链接。';}
+<main id="root" class="card"><div class="mark" aria-hidden="true">FL</div><h1>正在打开工作台</h1><p role="status">正在验证分享链接…</p><a href="./">查看只读看板</a></main>
+<script>
+  // Remove the credential before loading the application. Only the result is exposed to React.
+  window.shareLoginResult = (async () => {
+    const token = new URLSearchParams(location.hash.slice(1)).get('token');
+    history.replaceState(null, '', location.pathname + location.search);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token || '')) return 'invalid';
+    try {
+      const response = await fetch(new URL('./api/share-login', location.href), {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+        referrerPolicy: 'no-referrer', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token})
+      });
+      if (!response.ok) return 'invalid';
+      location.replace(new URL('./devices', location.href).href);
+      return 'pending';
+    } catch { return 'offline'; }
   })();
-  </script>
+</script>
+<script defer src="/assets/react/access.js"></script>
 </body>
 </html>

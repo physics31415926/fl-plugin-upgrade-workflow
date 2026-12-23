@@ -15,7 +15,7 @@
 
 ## 快速部署
 
-准备 **Python 3.11+、Git**，下载本项目，并 clone 需要监控的插件仓库：
+准备 **Python 3.11+、Git**，下载本项目。可以使用下方工作目录自动下载源码，也可以自行 clone 需要监控的插件仓库：
 [vLLM-Plugin-FL](https://github.com/flagos-ai/vllm-plugin-FL)、
 [SGLang-Plugin-FL](https://github.com/flagos-ai/sglang-plugin-FL)。插件 checkout 需包含
 所选 remote 的目标分支；首次 clone 后通常已有，缺少时先执行 `git fetch <remote>`。
@@ -41,14 +41,38 @@ python -B dashboard.py start
 局域网部署沿用这份项目配置，单独启动免登录只读 HTTPS 服务。证书、防火墙、非交互配置及
 Windows 登录后常驻的可复制步骤见 [部署指南](DEPLOYMENT.md)。
 
+### 单独试一次新用户配置
+
+**离线回归**（在项目根目录运行，无需提供任何账号）：
+
+```sh
+python -B -m unittest discover -s tests -p test_new_user_offline.py -v
+```
+
+测试使用临时用户目录和本地 Git 仓库，分别走已登录 gh、API token、JumpServer 密码恢复登录、三套已有 checkout / 缺失时首次 clone 的路径。它不会验证你的真实账号权限或实际连接设备。
+
+**手动验收**：用一个新的操作系统用户或一次性虚拟机，从独立的干净应用目录运行本次版本。不要复制原用户的 `runs/`、SSH、gh 或浏览器配置。只换端口或 `--output-dir` 不等于隔离账号和所有运行状态。
+
+1. **GitHub**：在测试用户终端执行 `gh auth login`、`gh auth status`，再用 `gh api repos/flagos-ai/vllm-plugin-FL/pulls --jq length` 和对应的 `sglang-plugin-FL` 路径检查读取权限。也可在启动看板的进程环境安全注入 `GH_TOKEN` 或 `GITHUB_TOKEN`，不要写进仓库、命令历史或 URL。SSH 私钥只管 Git 传输，不能代替 GitHub API token。读 PR 和检查状态不需要授予推送权限。
+2. **工作目录**：下列命令使用相对路径，均在独立应用目录下执行。优先复用工作目录中的 `vllm-plugin-FL`、`sglang-plugin-FL`、`FlagScale-Agent`；`--clone-missing` 仅从官方仓库克隆缺少的目录，不拉取或覆盖已有 checkout。不希望联网就去掉此开关。已有目录不在一起时可分别指定 `--vllm-repo`、`--sglang-repo`、`--flagscale-repo`。
+
+   ```sh
+   python -B dashboard.py configure --non-interactive --workspace ../trial-checkouts --clone-missing --output-dir runs/trial --port 8876
+   python -B dashboard.py start --config runs/trial/launch.json --check-only
+   python -B dashboard.py start --config runs/trial/launch.json
+   ```
+
+   如果已安装 FlagScale Agent，可在 configure 时加 `--flagscale-python <解释器路径>`。**克隆源码不等于安装可执行 Agent**；配置检查不调用模型。使用说明见[参考手册](REFERENCE.md)。
+3. **JumpServer**：在测试实例的 [本机设备页](http://127.0.0.1:8876/devices) 输入授权测试账号、HTTPS 平台地址与密码，勾选「在本机加密记住密码，自动登录」，同步资产；停止并重启**测试实例**，确认不再输入密码仍可刷新授权资产。持久记密依赖 Windows 当前用户 DPAPI；不支持安全存储的平台请测试仅本次登录。不要将密码发给他人，也不要为了自动登录而关闭服务端 MFA。资产授权不等于 SSH 已可用，本步骤无需创建任务。
+
 ## 页面入口
 
 | 页面 | 用途 |
 | --- | --- |
-| `/` | 双仓库适配总览 |
+| `/` | 设备资源首页 |
 | `/monitor?project=vllm` | 分支、PR、CI 和逐项验收详情 |
 | `/sessions?project=vllm` | 查看工作流、创建会话、检查网页版更新 |
-| `/tasks?project=vllm` | 验证机器、配置 Agent、查看任务和继续对话 |
+| `/tasks?project=vllm` | 旧地址，转到工作流；带会话编号的历史详情链接仍可用 |
 | `/devices?project=vllm` | 设备资源、每卡状态与可用性（局域网免登录查看、手动刷新） |
 | `/access-shares` | 本机创建、查看和撤销完整权限分享链接（需启用） |
 

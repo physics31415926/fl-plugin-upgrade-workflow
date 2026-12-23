@@ -298,6 +298,10 @@ def write_configs(output: Path, documents: dict[str, dict], *, overwrite: bool) 
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
+    result.add_argument("--workspace", type=Path, help="Use plugin and FlagScale-Agent checkouts under this directory.")
+    result.add_argument("--clone-missing", action="store_true", help="With --workspace, clone missing checkouts from flagos-ai. Existing directories are never pulled or overwritten.")
+    result.add_argument("--flagscale-repo", type=Path, help="Existing FlagScale-Agent source checkout, or destination with --workspace --clone-missing.")
+    result.add_argument("--flagscale-python", type=Path, help="Python interpreter with flagscale-agent installed; cloning source alone does not install the agent.")
     result.add_argument("--non-interactive", action="store_true", help="Never prompt; require any ambiguous values explicitly.")
     result.add_argument("--projects", nargs="+", choices=tuple(PROJECTS), help="Selected projects (default: both).")
     result.add_argument("--output-dir", type=Path, help="Private output directory (default: runs/configured under this app).")
@@ -312,6 +316,38 @@ def parser() -> argparse.ArgumentParser:
         result.add_argument(f"--{project_id}-models", nargs="+", help="Override model names from example defaults.")
         result.add_argument(f"--{project_id}-modes", nargs="+", choices=("eager", "graph"), help="Override inference modes.")
     return result
+
+
+def prepare_workspace(args, selected):
+    if args.clone_missing and not args.workspace:
+        raise ConfigurationError("--clone-missing requires --workspace.")
+    if not args.workspace and not args.flagscale_repo:
+        return None
+    targets = {}
+    for key in ([*selected, 'flagscale'] if args.workspace else ['flagscale']):
+        name = 'FlagScale-Agent' if key == 'flagscale' else PROJECTS[key][1]
+        dest = Path(getattr(args, key + '_repo') or args.workspace / name).expanduser().absolute()
+        if dest.is_symlink() and not dest.exists():
+            raise ConfigurationError(f"Broken checkout link for {name}.")
+        dest = dest.resolve()
+        if any(dest == p or dest in p.parents or p in dest.parents for _, p in targets.values()):
+            raise ConfigurationError("Each repository requires a separate, non-nested checkout.")
+        if dest.exists():
+            if checkout(dest) != dest:
+                raise ConfigurationError(f"{name} must be a checkout root, not a subdirectory.")
+        elif not args.clone_missing:
+            raise ConfigurationError(f"Missing checkout for {name}; provide its path or opt in to --workspace --clone-missing.")
+        targets[key] = (name, dest)
+    for key, (name, dest) in targets.items():
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                subprocess.run(['git', 'clone', '--', f'https://github.com/flagos-ai/{name}.git', str(dest)],
+                               check=True, capture_output=True, timeout=600)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ConfigurationError(f"Cannot clone {name}; check repository access and destination before retrying.") from exc
+        setattr(args, key + '_repo', dest)
+    return targets['flagscale'][1]
 
 
 def configure(args, *, app_root: Path = APP_ROOT) -> tuple[list[Path], int]:
@@ -338,9 +374,17 @@ def configure(args, *, app_root: Path = APP_ROOT) -> tuple[list[Path], int]:
     executable = cli_path(args.codex_executable) if args.codex_executable else None
     documents = {}
     rows = []
+    agent_python = args.flagscale_python.expanduser().resolve() if args.flagscale_python else None
+    if agent_python and not agent_python.is_file():
+        raise ConfigurationError("--flagscale-python must identify an existing interpreter file.")
+    agent_repo = prepare_workspace(args, selected)
     for project_id in selected:
         label, _, _, name = PROJECTS[project_id]
         documents[name] = build_project(project_id, args, interactive=interactive, app_root=app_root, executable=executable)
+        if agent_repo:
+            documents[name]['flagscale_repo'] = str(agent_repo)
+        if agent_python:
+            documents[name]['flagscale_python'] = str(agent_python)
         rows.append({"id": project_id, "label": label, "monitor_config": name})
     documents["projects.json"] = {"projects": rows}
     documents["launch.json"] = {
@@ -370,7 +414,8 @@ def main(argv=None) -> int:
     print("Created private configuration:")
     for path in paths:
         print(f"  {path}")
-    print("No Git fetch, service, GPU command, or agent task was started.")
+    print("No service, GPU command, or agent task was started." if args.clone_missing else
+          "No Git fetch, service, GPU command, or agent task was started.")
     output = paths[0].parent
     default_output = APP_ROOT / "runs" / "configured"
     launch = output / "launch.json"

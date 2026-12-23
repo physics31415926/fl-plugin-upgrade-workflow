@@ -712,7 +712,8 @@ const FLEET_BODY = { host_count: 3, updated_at: '2026-01-01T00:00:00Z', hosts: F
 }
 
 // --- invariants ---
-check('no browser storage anywhere', !/localStorage|sessionStorage|document\.cookie/.test(src))
+check('browser storage is reserved for the update-version handoff',
+  !/localStorage|sessionStorage|document\.cookie/.test(src.replace('function activationStorage() { return window.sessionStorage }', '')))
 
 test('the web navigation retains update and web actions and a global Workflow page', t => {
   const locale = { getSnapshot: () => ({ active: 'zh-CN' }) }

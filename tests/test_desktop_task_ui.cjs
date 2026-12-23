@@ -1,5 +1,6 @@
 ﻿const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),test=require('node:test');
-const html=fs.readFileSync(path.join(__dirname,'..','web/templates/tasks.html'),'utf8'),source=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)][0][1];
+const html=fs.readFileSync(path.join(__dirname,'../web/react/task-session.jsx'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../web/react/task-controller.js'),'utf8');
 const thread='00000000-1111-2222-3333-444444444444';
 function between(start,end){const a=source.indexOf(start),b=source.indexOf(end,a);assert(a>=0&&b>a,`source exists: ${start}`);return source.slice(a,b);}
 class Element{

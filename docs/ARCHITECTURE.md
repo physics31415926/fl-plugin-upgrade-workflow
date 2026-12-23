@@ -13,7 +13,9 @@
 | fl_dashboard/services/ | 本机控制、LAN 只读投影与授权代理、分享凭证及工作流编排 |
 | fl_dashboard/deployment/ | 配置向导、启动器实现 |
 | fl_dashboard/paths.py | 应用根目录、页面和示例资源路径 |
-| web/templates/ | 总览、分支详情、任务和工作流页面 |
+| web/templates/ | 各原有 URL 的 HTML 入口与页面样式 |
+| web/react/ | 独立网页版 React 页面源码；项目状态页共享实现 |
+| web/assets/react/ | 随仓库交付的浏览器脚本，Python 服务按固定路径提供 |
 | examples/ | 可复制的示例配置，不存运行数据 |
 | tests/ | Python 契约测试、浏览器脚本回归 |
 | runs/ | Git 忽略的本机状态、凭据与日志 |
@@ -50,6 +52,13 @@
 采集器至少提供 branch、github_repo、config 属性和 status、refresh_branch 方法。状态使用共同字段：engine、branch、branches、head、observed_at、upstream_version、backends、errors；backends 中每项有 id、label、pr、integration、ci、acceptance。可没有 backend，但不能伪造测试通过。高级证据接口 read_evidence、acceptance_record 在不支持时应抛出 ValueError 并说明原因。公开服务仍只展示白名单字段。
 
 ## 验证修改
+
+修改独立网页版时，在仓库根目录用 Node 22 或更新版本执行：
+
+    npm ci --prefix web
+    npm run build --prefix web
+
+将修改过的源码和重新生成的浏览器脚本一并交付。部署端只运行 Python；浏览器不从 CDN 加载 React，不需要在看板主机上安装 npm。独立网页的构建不替换 Harness 插件的客户端模块或宿主提供的 React。
 
     python -B -m unittest discover -s tests -p "test_*.py" -v
     node --test tests/*.cjs

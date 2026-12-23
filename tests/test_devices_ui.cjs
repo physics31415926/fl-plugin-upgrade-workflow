@@ -1,50 +1,50 @@
-﻿const assert=require('node:assert/strict');
+const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const vm=require('node:vm');
 const test=require('node:test');
-const file=name=>fs.readFileSync(path.join(__dirname,'..','web/templates',name),'utf8');
-const source=file('devices.html').match(/<script>([\s\S]*?)<\/script>/)[1];
+const {createRequire}=require('node:module');
+const web=path.join(__dirname,'../web'), frontend=createRequire(path.join(web,'package.json'));
+const {JSDOM}=frontend('jsdom'), esbuild=frontend('esbuild');
+const file=name=>fs.readFileSync(path.join(web,'templates',name),'utf8');
+const bundle=esbuild.buildSync({stdin:{contents:`
+ import React from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
+ import {createFleet} from './react/devices-model';import {FleetPage} from './react/devices-page';import {Host} from './react/devices-table';
+ const root=createRoot(document.getElementById('devices-root')),passwordInput={current:null};
+ const api=createFleet(()=>flushSync(()=>root.render(<FleetPage f={api} passwordInput={passwordInput}/>)),passwordInput);
+ const table=document.createElement('tbody'), rowRoot=createRoot(table);
+ window.api=api;window.renderHost=host=>{flushSync(()=>rowRoot.render(<Host {...{host,f:api}}/>));return table.firstChild;};api.render();`,loader:'jsx',resolveDir:web},bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'}}).outputFiles[0].text;
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-class Element{
- constructor(tag='div'){this.tag=tag;this.children=[];this.listeners={};this.attributes={};this.value='';this.hidden=false;this.disabled=false;this.checked=true;this._text='';}
- set textContent(value){this._text=String(value);this.children=[];}
- get textContent(){return this._text+this.children.map(child=>child.textContent).join('');}
- append(...nodes){for(const node of nodes)node.tag==='#fragment'?this.children.push(...node.children):this.children.push(node);}
- replaceChildren(...nodes){this.children=[];this._text='';this.append(...nodes);}
- addEventListener(name,handler){this.listeners[name]=handler;}
- setAttribute(name,value){this.attributes[name]=value;}
-}
 function harness(handler,options={}){
- const nodes=new Map(),calls=[],events={},history=[];
- const node=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
- const context={URL,URLSearchParams,JSON,Math,Number,Date,Set,localStorage:options.storage,location:{href:'http://127.0.0.1:8766/devices?project=vllm',search:'?project=vllm'},history:{replaceState:(_a,_b,url)=>history.push(url)},document:{hidden:false,getElementById:node,createElement:tag=>new Element(tag),createDocumentFragment:()=>new Element('#fragment'),addEventListener:(name,fn)=>events[name]=fn},fetch:async(url,options)=>{calls.push({url,options});const result=await(handler?handler(url,options):{});return{ok:result.code===undefined||result.code<400,status:result.code||200,json:async()=>result.data||result};}};
- vm.createContext(context);vm.runInContext(source.replace('initialize();setInterval(tick,3000);','globalThis.api={state,number,percent,memory,age,stale,verdict,cardState,cardSymbol,taskUrl,shownHosts,summarize,render,renderHost,renderDetail,readSnapshot,refreshResources,tick,selectProject,initialize,jumpserver,readJumpserver,jumpserverAction,loginJumpserver,acceptJumpserver,renderJumpserver,refreshSyncedResources,hasJumpserverCredential,saveJumpserverSettings,resumeJumpserver};'),context);
- return{context,api:context.api,node,calls,events,history};
+ const dom=new JSDOM(file('devices.html'),{url:'http://127.0.0.1:8766/devices?project=vllm',pretendToBeVisual:true,runScripts:'outside-only'}),context=dom.window,calls=[];
+ Object.defineProperty(context.document,'hidden',{value:false,writable:true});
+ if(options.storage)Object.defineProperty(context,'localStorage',{value:options.storage});
+ context.fetch=async(url,options)=>{calls.push({url,options});const result=await(handler?handler(url,options):{});return {ok:result.code===undefined||result.code<400,status:result.code||200,json:async()=>result.data||result};};
+ context.eval(bundle);const api=context.api,node=id=>context.document.getElementById(id);
+ return {context,api,node,calls,renderHost:context.renderHost,events:{visibilitychange:()=>{if(!context.document.hidden)api.tick(true);}},change(id,value){node(id).value=value;node(id).dispatchEvent(new context.Event('change',{bubbles:true}));}};
 }
 const fresh=id=>({id,label:'Host '+id,ssh_alias:'host_'+id,backend:'cuda',backend_label:'NVIDIA / 英伟达',verdict:'free',reachable:true,updated_at:new Date().toISOString(),age_seconds:0,accel:{total:1,free:1,busy:0,unknown:0,residual:0,card_name:'Demo',cards:[{index:0,busy:false,residual:false,mem_used:0,mem_total:81920,util:0,procs:[]}]},node:{cpu_pct:0,mem_pct:2}});
 const snapshot=(hosts=[fresh('a')],extra={})=>({project_id:'vllm',refreshing:false,refresh_interval:300,updated_at:new Date().toISOString(),hosts,...extra});
 const put=(ui,data)=>{ui.api.state.readable=true;ui.api.state.allowed=true;ui.api.state.canRefresh=true;ui.api.state.data=data;ui.api.state.receivedAt=Date.now();};
 
-test('device script parses and uses text rendering without external scripts',()=>{new vm.Script(source);assert.doesNotMatch(source,/innerHTML|insertAdjacentHTML/);assert.doesNotMatch(file('devices.html'),/<script[^>]+src=/);});
+test('device page loads its React bundle locally',()=>{assert.match(file('devices.html'),/src="\/assets\/react\/devices.js"/);assert.doesNotMatch(file('devices.html'),/<script[^>]*src="https?:/);});
 test('missing values stay unknown and true zero remains visible',()=>{const {api}=harness();assert.equal(api.percent(null),'—');assert.equal(api.memory(undefined),'—');assert.equal(api.number(NaN),'—');assert.equal(api.percent(0),'0%');assert.equal(api.memory(0),'0 GiB');assert.equal(api.cardSymbol({busy:null}),'?');assert.equal(api.cardSymbol({busy:false}),'F');assert.equal(api.cardSymbol({busy:true}),'B');assert.equal(api.cardSymbol({busy:true,residual:true}),'~');});
-test('stale hosts never contribute free capacity or render free card badges',()=>{const ui=harness(),old=fresh('old');old.age_seconds=601;put(ui,snapshot([fresh('new'),old]));assert.equal(ui.api.verdict(old),'stale');assert.equal(ui.api.cardSymbol(old.accel.cards[0],ui.api.stale(old)),'?');assert.equal(ui.api.summarize().free,1);assert.equal(ui.api.summarize().freeHosts,1);ui.api.state.status='free';assert.equal(ui.api.shownHosts().length,1);const row=ui.api.renderHost(old);assert.match(row.textContent,/读数已过期/);assert.doesNotMatch(row.children[3].textContent,/1 \/ 1 可用/);});
+test('stale hosts never contribute free capacity or render free card badges',()=>{const ui=harness(),old=fresh('old');old.age_seconds=601;put(ui,snapshot([fresh('new'),old]));assert.equal(ui.api.verdict(old),'stale');assert.equal(ui.api.cardSymbol(old.accel.cards[0],ui.api.stale(old)),'?');assert.equal(ui.api.summarize().free,1);assert.equal(ui.api.summarize().freeHosts,1);ui.api.state.status='free';assert.equal(ui.api.shownHosts().length,1);const row=ui.renderHost(old);assert.match(row.textContent,/读数已过期/);assert.doesNotMatch(row.children[3].textContent,/1 \/ 1 可用/);});
 test('latest completed check stays separate from stale metric age in rows and details',()=>{
  const ui=harness(),host=fresh('failed');host.verdict='down';host.reachable=false;host.stale=true;host.age_seconds=7200;host.checked_at=new Date().toISOString();put(ui,snapshot([host]));
- const row=ui.api.renderHost(host);assert.match(row.children[6].textContent,/读数 2 小时前/);assert.match(row.children[6].textContent,/检查 0 秒前/);assert.match(row.children[6].textContent,/历史读数/);
- ui.api.state.selected=host.id;ui.api.renderDetail();assert.match(ui.node('detail-summary').textContent,/读数 2 小时前/);assert.match(ui.node('detail-note').textContent,/最近检查：/);assert.match(ui.node('detail-note').textContent,/以下为上次读数/);assert.equal(ui.api.summarize().free,0);
- for(const value of [undefined,null,'invalid']){host.checked_at=value;assert.match(ui.api.renderHost(host).children[6].textContent,/检查 尚未检查/);ui.api.renderDetail();assert.match(ui.node('detail-note').textContent,/最近检查：尚未检查/);}
+ const row=ui.renderHost(host);assert.match(row.children[6].textContent,/读数 2 小时前/);assert.match(row.children[6].textContent,/检查 0 秒前/);assert.match(row.children[6].textContent,/历史读数/);
+ ui.api.state.selected=host.id;ui.api.render();assert.match(ui.node('detail-summary').textContent,/读数 2 小时前/);assert.match(ui.node('detail-note').textContent,/最近检查：/);assert.match(ui.node('detail-note').textContent,/以下为上次读数/);assert.equal(ui.api.summarize().free,0);
+ for(const value of [undefined,null,'invalid']){host.checked_at=value;assert.match(ui.renderHost(host).children[6].textContent,/检查 尚未检查/);ui.api.render();assert.match(ui.node('detail-note').textContent,/最近检查：尚未检查/);}
 });
 test('connection failure stays visible over historical readings and shows the diagnostic inline',()=>{
  const ui=harness(),host=fresh('failed');host.verdict='down';host.reachable=false;host.stale=true;host.age_seconds=700;host.error='SSH 认证失败，请检查已保存的连接。';put(ui,snapshot([host]));
- assert.equal(ui.api.verdict(host),'down');const row=ui.api.renderHost(host);assert.match(row.children[2].textContent,/连接失败.*SSH 认证失败/);assert.doesNotMatch(row.children[2].textContent,/读数已过期/);assert.match(row.children[6].textContent,/历史读数.*不计入可用资源/);assert.equal(ui.api.summarize().free,0);ui.api.state.status='down';assert.equal(ui.api.shownHosts().length,1);
+ assert.equal(ui.api.verdict(host),'down');const row=ui.renderHost(host);assert.match(row.children[2].textContent,/连接失败.*SSH 认证失败/);assert.doesNotMatch(row.children[2].textContent,/读数已过期/);assert.match(row.children[6].textContent,/历史读数.*不计入可用资源/);assert.equal(ui.api.summarize().free,0);ui.api.state.status='down';assert.equal(ui.api.shownHosts().length,1);
 });
 test('identified hardware keeps its model while unknown availability explains host and card evidence as text',()=>{
  const ui=harness(),host=fresh('identified');host.verdict='unknown';host.error='SMI 已识别设备，进程信息不完整';host.accel.free=0;host.accel.unknown=1;host.accel.cards[0].busy=null;host.accel.cards[0].reason='进程归属待确认 <diagnostic>';put(ui,snapshot([host]));ui.api.state.selected=host.id;ui.api.render();
  const row=ui.node('hosts').children[0];assert.match(row.children[1].textContent,/NVIDIA.*Demo/);assert.match(row.children[2].textContent,/可用性待确认.*SMI 已识别设备/);assert.match(row.children[3].children[0].children[0].title,/进程归属待确认 <diagnostic>/);const card=ui.node('card-details').children[0];assert.match(card.children[1].textContent,/可用性待确认.*进程归属待确认 <diagnostic>/);assert.equal(card.children[1].children[1].title,host.accel.cards[0].reason);assert.equal(card.children[1].children[1].children.length,0);assert.equal(ui.api.summarize().free,0);
 });
 test('unknown inventory does not present zero utilization or zero available cards',()=>{const ui=harness();put(ui,snapshot([{id:'pending',verdict:'pending',accel:{cards:[]}}],{updated_at:null}));ui.api.render();assert.equal(ui.node('stat-free').textContent,'—');assert.match(ui.node('hosts').textContent,/尚未采集/);assert.match(ui.node('hosts').textContent,/未报告卡数/);});
-test('task navigation preserves project and encodes profile as data',()=>{const ui=harness();ui.api.state.project='sglang';const url=new URL(ui.api.taskUrl({id:'one / & two'}));assert.equal(url.pathname,'/tasks');assert.equal(url.searchParams.get('project'),'sglang');assert.equal(url.searchParams.get('profile'),'one / & two');assert.equal(url.hash,'#new-task');});
+test('device page has no task-workbench or task-creation entry, including for managers',()=>{const ui=harness();put(ui,snapshot());ui.api.render();assert.equal(ui.context.document.querySelector('a[href*="/tasks"], a[href*="#new-task"]'),null);assert.equal(ui.node('hosts').children[0].children.length,7);});
 test('device and process metadata are rendered as text, shared processes are deduplicated',()=>{const ui=harness(),host=fresh('one');host.label='<img src=x onerror=bad()>';const proc={pid:123,user:'<user>',name:'<script>bad()</script>',mem_mib:1024};host.accel.cards=[{index:0,card:0,busy:true,procs_shared:true,procs:[proc]},{index:1,card:0,busy:true,procs_shared:true,procs:[proc]}];host.accel.physical_cards=1;host.accel.chips_per_card=2;put(ui,snapshot([host]));ui.api.state.selected='one';ui.api.render();assert.equal(ui.node('detail-title').textContent,host.label);assert.equal(ui.node('process-details').children.length,1);assert.match(ui.node('process-details').textContent,/整机进程/);assert.match(ui.node('process-note').textContent,/无法确认归属/);assert.match(ui.node('hosts').textContent,/1 板 × 2 芯片/);});
 test('refresh starts one JSON request and exposes progressive sweep state',async()=>{let finish;const ui=harness(()=>new Promise(resolve=>finish=resolve));put(ui,snapshot([],{updated_at:null}));const run=ui.api.refreshResources();await settle();await ui.api.refreshResources();assert.equal(ui.calls.length,1);assert.equal(new URL(ui.calls[0].url).pathname,'/api/devices/refresh');assert.deepEqual(JSON.parse(ui.calls[0].options.body),{});assert.equal(ui.calls[0].options.credentials,'same-origin');assert.equal(ui.node('refresh-devices').disabled,true);finish(snapshot([],{refreshing:true,progress:{done:2,total:8}}));await run;assert.match(ui.node('refresh-status').textContent,/2 \/ 8/);assert.equal(ui.node('refresh-devices').disabled,true);});
 test('old GET snapshot cannot replace a newer POST refresh snapshot',async()=>{let oldRead;const ui=harness((_url,options)=>options.method==='POST'?snapshot([fresh('new')],{refreshing:true}):new Promise(resolve=>oldRead=resolve));put(ui,snapshot([fresh('old')]));const pending=ui.api.readSnapshot();await settle();await ui.api.refreshResources();oldRead(snapshot([fresh('late')]));await pending;assert.equal(ui.api.state.data.hosts[0].id,'new');});
@@ -65,23 +65,15 @@ test('a failed manual refresh is not retried by snapshot polling',async()=>{
 test('expired grant disables manual collection and clears private resource data',async()=>{const ui=harness(()=>({code:401,data:{error:'expired'}}));put(ui,snapshot([fresh('private')]));await ui.api.tick();assert.equal(ui.api.state.allowed,false);assert.equal(ui.api.state.data,null);assert.equal(ui.node('refresh-devices').disabled,true);assert.doesNotMatch(ui.node('hosts').textContent,/private/);assert.match(ui.node('error').textContent,/授权已失效/);});
 test('ordinary read-only capability never starts a resource scan',async()=>{const ui=harness(()=>({devices:false,read_only:true}));await ui.api.selectProject('vllm');assert.equal(ui.calls.length,1);assert.equal(ui.api.state.allowed,false);assert.equal(ui.node('refresh-devices').disabled,true);});
 
-function profileHarness({requested='wanted',profiles=[{id:'wanted',role:'compute'}],readOnly=false}={}){
- const content=file('tasks.html'),start=content.indexOf('  function applyRequestedProfile(){'),end=content.indexOf("  $('profile').addEventListener",start);assert.ok(start>=0&&end>start);
- const nodes=new Map(),notices=[];let applied=0;const context={state:{profiles,readOnly},requestedProfile:requested,profileLinkHandled:false,$:id=>{if(!nodes.has(id))nodes.set(id,{value:'',open:false});return nodes.get(id);},isCompute:profile=>(profile.role||'compute')==='compute',notice:(_id,message)=>notices.push(message),applyProfileSelection:()=>applied++};vm.createContext(context);vm.runInContext(content.slice(content.indexOf('  function pickerProfiles('),content.indexOf('  function profileBackendLabel('))+content.slice(start,end),context);return{context,nodes,notices,applied:()=>applied};
-}
-test('device deep link selects a known compute profile once without changing branch',()=>{const ui=profileHarness();ui.context.$('branch').value='chosen';ui.context.applyRequestedProfile();assert.equal(ui.nodes.get('profile').value,'wanted');assert.equal(ui.nodes.get('new-task').open,true);assert.equal(ui.nodes.get('branch').value,'chosen');ui.nodes.get('profile').value='manual';ui.context.applyRequestedProfile();assert.equal(ui.nodes.get('profile').value,'manual');assert.equal(ui.applied(),1);});
-test('invalid, noncompute and manual selections are not overwritten by a deep link',()=>{for(const profiles of [[],[{id:'wanted',role:'jump'}]]){const ui=profileHarness({profiles});ui.context.applyRequestedProfile();assert.equal(ui.applied(),0);assert.match(ui.notices[0],/已不可用/);}const manual=profileHarness();manual.context.profileLinkHandled=true;manual.context.applyRequestedProfile();assert.equal(manual.applied(),0);const readonly=profileHarness({readOnly:true});readonly.context.applyRequestedProfile();assert.equal(readonly.applied(),0);});
-
-
 const jms=(extra={})=>({enabled:true,base_url:'https://jump.example.test',username:'fixture-user',ssh_host:'',ssh_port:2222,identity_file:'',default_account:'',task_account:'',authenticated:true,refreshing:false,updated_at:'2026-10-22T10:00:00Z',error:null,asset_count:1,assets:[{id:'fixture',accounts:['operator']}],...extra});
-const localJms=(ui,data=jms())=>{put(ui,snapshot());ui.api.state.jumpserverSettings=true;ui.api.state.machineSource='jumpserver';ui.api.jumpserver.data=data;ui.api.renderJumpserver();};
+const localJms=(ui,data=jms())=>{put(ui,snapshot());ui.api.state.jumpserverSettings=true;ui.api.state.machineSource='jumpserver';ui.api.acceptJumpserver(data);};
 test('sharing grants can view resources but never load or mutate JumpServer configuration',async()=>{
  const ui=harness(url=>new URL(url).pathname==='/api/capabilities'?{devices:true,shared_access:true,jumpserver_settings:false,machine_source:'jumpserver'}:snapshot());await ui.api.selectProject('vllm');
  await ui.api.readJumpserver();await ui.api.jumpserverAction('refresh');await ui.api.jumpserverAction('settings',{enabled:false});
  assert.equal(ui.node('machine-source-panel').hidden,true);assert.equal(ui.calls.some(call=>new URL(call.url).pathname.startsWith('/api/jumpserver')),false);assert.equal(ui.api.state.allowed,true);
 });
 test('login clears the password immediately and does not issue duplicate requests or save it in UI state',async()=>{
- let finish;const ui=harness(()=>new Promise(resolve=>finish=resolve));localJms(ui,jms({enabled:false,authenticated:false,updated_at:null}));ui.node('jumpserver-url').value='https://jump.example.test';ui.node('jumpserver-username').value='fixture-user';ui.node('jumpserver-password').value='fixture-only-password';ui.node('jumpserver-ssh-port').value='2222';
+ let finish;const ui=harness(()=>new Promise(resolve=>finish=resolve));localJms(ui,jms({enabled:false,authenticated:false,updated_at:null}));ui.api.choose("url",'https://jump.example.test');ui.api.choose("username",'fixture-user');ui.node('jumpserver-password').value='fixture-only-password';ui.api.choose("sshPort",'2222');
  const login=ui.api.loginJumpserver({preventDefault(){}});assert.equal(ui.node('jumpserver-password').value,'');await ui.api.loginJumpserver({preventDefault(){}});assert.equal(ui.calls.length,1);const body=JSON.parse(ui.calls[0].options.body);assert.equal(body.password,'fixture-only-password');assert.equal(body.remember_password,false);assert.equal(body.ssh_port,2222);assert.equal(JSON.stringify(ui.api.jumpserver).includes('fixture-only-password'),false);assert.equal(ui.node('refresh-devices').disabled,true);
  finish(jms({refreshing:true}));await login;assert.equal(ui.api.jumpserver.data.authenticated,true);assert.equal(ui.node('jumpserver-settings').open,false);assert.equal(ui.node('jumpserver-password').value,'');
 });
@@ -100,7 +92,7 @@ test('a stale JumpServer status request cannot overwrite a newer login response'
  let old;const ui=harness((url,options)=>options.method==='POST'?jms({username:'new-user',refreshing:true}):new Promise(resolve=>old=resolve));localJms(ui);const pending=ui.api.readJumpserver();await settle();await ui.api.jumpserverAction('login',{username:'new-user',password:'fixture'});old(jms({username:'old-user',enabled:false}));await pending;assert.equal(ui.api.jumpserver.data.username,'new-user');assert.equal(ui.api.state.machineSource,'jumpserver');
 });
 test('switching projects ignores old platform responses and preserves edits made during polling',async()=>{
- let old;const ui=harness(url=>{const u=new URL(url);if(u.pathname==='/api/capabilities')return{devices:true,jumpserver_settings:true,machine_source:'jumpserver'};if(u.pathname==='/api/jumpserver'&&u.searchParams.get('project')==='vllm')return new Promise(resolve=>old=resolve);if(u.pathname==='/api/jumpserver')return jms({username:'current-user'});return snapshot([fresh('sg')],{project_id:'sglang'});});localJms(ui);const pending=ui.api.readJumpserver();await settle();await ui.api.selectProject('sglang');old(jms({username:'old-user'}));await pending;assert.equal(ui.api.jumpserver.data.username,'current-user');assert.equal(ui.node('jumpserver-username').value,'current-user');ui.node('jumpserver-username').value='draft-user';ui.api.jumpserver.dirty=true;await ui.api.readJumpserver();assert.equal(ui.node('jumpserver-username').value,'draft-user');
+ let old;const ui=harness(url=>{const u=new URL(url);if(u.pathname==='/api/capabilities')return{devices:true,jumpserver_settings:true,machine_source:'jumpserver'};if(u.pathname==='/api/jumpserver'&&u.searchParams.get('project')==='vllm')return new Promise(resolve=>old=resolve);if(u.pathname==='/api/jumpserver')return jms({username:'current-user'});return snapshot([fresh('sg')],{project_id:'sglang'});});localJms(ui);const pending=ui.api.readJumpserver();await settle();await ui.api.selectProject('sglang');old(jms({username:'old-user'}));await pending;assert.equal(ui.api.jumpserver.data.username,'current-user');assert.equal(ui.node('jumpserver-username').value,'current-user');ui.api.choose("username",'draft-user');ui.api.jumpserver.dirty=true;await ui.api.readJumpserver();assert.equal(ui.node('jumpserver-username').value,'draft-user');
 });
 test('hidden pages pause machine polling and defer queued resource collection until visible',async()=>{
  const ui=harness(url=>new URL(url).pathname==='/api/jumpserver'?jms({updated_at:'2026-10-22T10:02:00Z'}):snapshot());localJms(ui,jms({refreshing:true}));ui.api.jumpserver.awaitedUpdate='2026-10-22T10:00:00Z';ui.context.document.hidden=true;await ui.api.tick();assert.equal(ui.calls.length,0);ui.context.document.hidden=false;await ui.api.tick();assert.equal(ui.calls.some(call=>new URL(call.url).pathname==='/api/devices/refresh'),true);
@@ -109,7 +101,7 @@ test('switching back to SSH sends only the public source setting and refreshes r
  const ui=harness(url=>new URL(url).pathname==='/api/jumpserver/settings'?jms({enabled:false}):snapshot());localJms(ui);await ui.api.jumpserverAction('settings',{enabled:false});assert.deepEqual(JSON.parse(ui.calls[0].options.body),{enabled:false});assert.equal(ui.api.state.machineSource,'ssh_config');assert.equal(new URL(ui.calls[1].url).pathname,'/api/devices/refresh');
 });
 test('multiple asset accounts require an authorized selection and missing accounts never default to root',()=>{
- const ui=harness();localJms(ui,jms({assets:[{accounts:['operator','reader']},{accounts:[]}]}));assert.match(ui.node('jumpserver-account-hint').textContent,/1 台机器有多个授权账号/);assert.match(ui.node('jumpserver-account-hint').textContent,/1 台机器：平台未返回可自动连接账号/);assert.equal(ui.node('jumpserver-account').value,'');ui.node('jumpserver-account').value='operator';ui.api.renderJumpserver();assert.doesNotMatch(ui.node('jumpserver-account-hint').textContent,/多个授权账号/);
+ const ui=harness();localJms(ui,jms({assets:[{accounts:['operator','reader']},{accounts:[]}]}));assert.match(ui.node('jumpserver-account-hint').textContent,/1 台机器有多个授权账号/);assert.match(ui.node('jumpserver-account-hint').textContent,/1 台机器：平台未返回可自动连接账号/);assert.equal(ui.node('jumpserver-account').value,'');ui.api.choose("account",'operator');ui.api.render();assert.doesNotMatch(ui.node('jumpserver-account-hint').textContent,/多个授权账号/);
 });
 
 test('a failed resource restart cannot make historical machines available again on the next cached read',async()=>{
@@ -227,8 +219,8 @@ test('an in-flight snapshot read finishes without starting a scan after the page
 
 test('anonymous visitors read cached details and filters but cannot collect or create tasks',async()=>{
  const ui=harness(url=>new URL(url).pathname==='/api/capabilities'?{devices:true,read_only:true,jumpserver_settings:false}:snapshot([fresh('public')]));
- await ui.api.selectProject('vllm');assert.equal(ui.api.state.readable,true);assert.equal(ui.api.state.allowed,false);assert.match(ui.node('hosts').textContent,/Host public/);assert.equal(ui.node('collection-actions').hidden,true);assert.equal(ui.node('machine-source-panel').hidden,true);assert.equal(ui.node('sessions-link').hidden,true);assert.match(ui.node('shared-mode').textContent,/只读/);assert.doesNotMatch(ui.node('hosts').textContent,/新建任务/);
- ui.api.state.selected='public';ui.api.renderDetail();assert.equal(ui.node('card-details').children.length,1);ui.api.state.search='public';assert.equal(ui.api.shownHosts().length,1);
+ await ui.api.selectProject('vllm');assert.equal(ui.api.state.readable,true);assert.equal(ui.api.state.allowed,false);assert.match(ui.node('hosts').textContent,/Host public/);assert.equal(ui.node('collection-actions').hidden,true);assert.equal(ui.node('machine-source-panel').hidden,true);assert.equal(ui.node('sessions-link'),null);assert.match(ui.node('shared-mode').textContent,/只读/);assert.doesNotMatch(ui.node('hosts').textContent,/新建任务/);
+ ui.api.state.selected='public';ui.api.render();assert.equal(ui.node('card-details').children.length,1);ui.api.state.search='public';assert.equal(ui.api.shownHosts().length,1);
  await ui.api.tick();await ui.api.refreshResources();await ui.api.jumpserverAction('refresh');assert.ok(ui.calls.filter(call=>new URL(call.url).pathname==='/api/devices').length>=2);assert.equal(ui.calls.some(call=>call.options.method==='POST'),false);assert.equal(ui.calls.some(call=>new URL(call.url).pathname.startsWith('/api/jumpserver')),false);assert.match(ui.node('refresh-status').textContent,/只读查看/);
 });
 
@@ -248,21 +240,21 @@ test('inventory failure with a saved credential can retry without another passwo
  await ui.api.jumpserverAction('refresh');
  assert.equal(new URL(ui.calls[0].url).pathname,'/api/jumpserver/refresh');
  assert.equal(JSON.parse(ui.calls[0].options.body).password,undefined);
- ui.api.jumpserver.data=jms({authenticated:false,can_refresh:false});ui.api.renderJumpserver();
+ ui.api.acceptJumpserver(jms({authenticated:false,can_refresh:false}));
  assert.equal(ui.node('refresh-machines').disabled,true);
  assert.equal(ui.node('jumpserver-logout').hidden,true);
 });
 
 test('saved platform credentials hide login inputs, clear passwords and restore login only after expiry',()=>{
  const ui=harness();localJms(ui,jms({authenticated:false,can_refresh:true}));
- ui.node('jumpserver-password').value='fixture-only-unsent-password';ui.api.renderJumpserver();
+ ui.node('jumpserver-password').value='fixture-only-unsent-password';ui.api.acceptJumpserver(ui.api.jumpserver.data);
  assert.equal(ui.api.hasJumpserverCredential(ui.api.jumpserver.data),true);
  assert.equal(ui.node('jumpserver-login-fields').hidden,true);
  assert.equal(ui.node('jumpserver-connection-status').hidden,false);
  assert.match(ui.node('jumpserver-connected-url').textContent,/jump\.example\.test/);
  assert.match(ui.node('jumpserver-connected-user').textContent,/fixture-user/);
  assert.equal(ui.node('jumpserver-password').disabled,true);assert.equal(ui.node('jumpserver-password').value,'');
- ui.api.jumpserver.data=jms({authenticated:false,can_refresh:false});ui.api.renderJumpserver();
+ ui.api.acceptJumpserver(jms({authenticated:false,can_refresh:false}));
  assert.equal(ui.api.hasJumpserverCredential(ui.api.jumpserver.data),false);
  assert.equal(ui.node('jumpserver-login-fields').hidden,false);
  assert.equal(ui.node('jumpserver-connection-status').hidden,true);
@@ -277,21 +269,21 @@ test('asset account choices use authorized SSH accounts and coverage counts with
   {id:'three',ssh_supported:true,accounts:[]},
   {id:'four',ssh_supported:false,accounts:['desktop-only']}
  ]});ui.api.acceptJumpserver(data,{initial:true});
- const select=ui.node('jumpserver-account'),choices=select.children.filter(option=>option.value);
+ const select=ui.node('jumpserver-account'),choices=Array.from(select.children).filter(option=>option.value);
  assert.deepEqual(choices.map(option=>option.value).sort(),['operator','reader']);
  assert.equal(select.value,'');
  assert.match(choices.find(option=>option.value==='operator').textContent,/2/);
  assert.match(choices.find(option=>option.value==='reader').textContent,/1/);
  assert.equal(ui.node('jumpserver-settings').open,true);
- assert.match(file('devices.html'),/<select\b[^>]*id="jumpserver-account"/);
+ assert.match(ui.node('machine-source-panel').outerHTML,/<select\b[^>]*id="jumpserver-account"/);
 });
 
 test('an account choice is kept as a draft while platform polling returns the previous saved choice',async()=>{
  const data=jms({assets:[{id:'one',accounts:['operator','reader']},{id:'two',accounts:['operator']}]});
- const ui=harness(()=>data);localJms(ui);ui.api.acceptJumpserver(data,{initial:true});
- ui.node('jumpserver-account').value='reader';
- assert.equal(typeof ui.node('jumpserver-account').listeners.change,'function');
- ui.node('jumpserver-account').listeners.change({target:ui.node('jumpserver-account')});
+ const ui=harness(()=>data);localJms(ui,data);ui.api.acceptJumpserver(data,{initial:true});
+ ui.api.choose("account",'reader');
+
+ ui.change('jumpserver-account','reader');
  assert.equal(ui.api.jumpserver.dirty,true);await ui.api.readJumpserver();
  assert.equal(ui.node('jumpserver-account').value,'reader');assert.equal(ui.api.jumpserver.dirty,true);
  assert.equal(ui.calls.some(call=>call.options.method==='POST'),false);
@@ -301,12 +293,12 @@ test('saving SSH account settings sends only connection fields and recollects af
  const data=jms({can_refresh:true,assets:[{id:'one',accounts:['secure','root']}]});
  const ui=harness(url=>new URL(url).pathname==='/api/jumpserver/settings'?{...data,default_account:'secure',task_account:'root'}:snapshot());
  localJms(ui);ui.api.acceptJumpserver(data,{initial:true});
- ui.node('jumpserver-url').value='https://unsent.example.test';ui.node('jumpserver-username').value='unsent-user';
+ ui.api.choose("url",'https://unsent.example.test');ui.api.choose("username",'unsent-user');
  ui.node('jumpserver-password').value='fixture-only-unsent-password';
- ui.node('jumpserver-ssh-host').value='ssh-gateway.example.test';ui.node('jumpserver-ssh-port').value='2224';
- ui.node('jumpserver-identity').value='D:/fixture/test-key';ui.node('jumpserver-account').value='secure';ui.node('jumpserver-task-account').value='root';
+ ui.api.choose("sshHost",'ssh-gateway.example.test');ui.api.choose("sshPort",'2224');
+ ui.api.choose("identity",'D:/fixture/test-key');ui.api.choose("account",'secure');ui.api.choose("taskAccount",'root');
  ui.api.jumpserver.dirty=true;
- assert.equal(typeof ui.node('jumpserver-account-save').listeners.click,'function');
+ assert.equal(ui.node('jumpserver-account-save').type,'button');
  await ui.api.saveJumpserverSettings();
  assert.equal(new URL(ui.calls[0].url).pathname,'/api/jumpserver/settings');
  assert.deepEqual(JSON.parse(ui.calls[0].options.body),{ssh_host:'ssh-gateway.example.test',ssh_port:2224,identity_file:'D:/fixture/test-key',default_account:'secure',task_account:'root'});
@@ -339,17 +331,17 @@ test('public visitors cannot save SSH settings or resume a platform source throu
 });
 test('monitoring and task account choices stay independent while polling preserves both drafts',async()=>{
  const data=jms({default_account:'root',task_account:'secure',assets:[{id:'one',accounts:['secure','root']}]});
- const ui=harness(()=>data);localJms(ui);ui.api.acceptJumpserver(data,{initial:true});
+ const ui=harness(()=>data);localJms(ui,data);ui.api.acceptJumpserver(data,{initial:true});
  const monitor=ui.node('jumpserver-account'),task=ui.node('jumpserver-task-account');
- assert.deepEqual(monitor.children.filter(option=>option.value).map(option=>option.value).sort(),['root','secure']);
- assert.deepEqual(task.children.filter(option=>option.value).map(option=>option.value).sort(),['root','secure']);
- monitor.value='secure';monitor.listeners.change({target:monitor});
+ assert.deepEqual(Array.from(monitor.children).filter(option=>option.value).map(option=>option.value).sort(),['root','secure']);
+ assert.deepEqual(Array.from(task.children).filter(option=>option.value).map(option=>option.value).sort(),['root','secure']);
+ ui.change('jumpserver-account','secure');
  assert.equal(task.value,'secure');
- task.value='root';assert.equal(typeof task.listeners.change,'function');task.listeners.change({target:task});
+ ui.change('jumpserver-task-account','root');
  assert.equal(monitor.value,'secure');await ui.api.readJumpserver();
  assert.equal(monitor.value,'secure');assert.equal(task.value,'root');assert.equal(ui.api.jumpserver.dirty,true);
  assert.equal(ui.calls.some(call=>call.options.method==='POST'),false);
- assert.match(file('devices.html'),/<select\b[^>]*id="jumpserver-task-account"/);
+ assert.match(ui.node('machine-source-panel').outerHTML,/<select\b[^>]*id="jumpserver-task-account"/);
 });
 test('inactive asset records never affect account coverage, pending choices or missing-account diagnostics',()=>{
  const ui=harness();localJms(ui);
@@ -359,13 +351,13 @@ test('inactive asset records never affect account coverage, pending choices or m
   {id:'retired-multiple',is_active:false,ssh_supported:true,accounts:['secure','retired-account']},
   {id:'retired-empty',is_active:false,ssh_supported:true,accounts:[]}
  ]}),{initial:true});
- const choices=ui.node('jumpserver-account').children.filter(option=>option.value);
+ const choices=Array.from(ui.node('jumpserver-account').children).filter(option=>option.value);
  assert.deepEqual(choices.map(option=>option.value).sort(),['root','secure']);
  assert.match(choices.find(option=>option.value==='secure').textContent,/1 台/);
  assert.match(choices.find(option=>option.value==='root').textContent,/1 台/);
  assert.equal(ui.node('jumpserver-settings').open,false);
  assert.doesNotMatch(ui.node('jumpserver-account-hint').textContent,/多个授权账号|需选择任务执行账号|未返回可自动连接账号/);
- ui.node('jumpserver-account').value='secure';ui.node('jumpserver-task-account').value='root';ui.api.renderJumpserver();
+ ui.api.choose("account",'secure');ui.api.choose("taskAccount",'root');ui.api.render();
  assert.match(ui.node('jumpserver-account-hint').textContent,/1 台机器：平台未返回所选采集账号/);
  assert.match(ui.node('jumpserver-account-hint').textContent,/1 台机器：平台未返回所选任务账号/);
  assert.doesNotMatch(ui.node('jumpserver-account-hint').textContent,/未授权|尚未获得|未返回可自动连接账号/);
@@ -376,11 +368,11 @@ test('AMD resources are named and filterable without enabling task creation',asy
  const amd={...fresh('amd'),backend:'rocm',backend_label:''};amd.accel.card_name='AMD Radeon PRO W7900D';amd.accel.family='amd';
  const ui=harness(url=>{const route=new URL(url).pathname;if(route==='/api/projects')return{projects:[{id:'vllm',label:'vLLM'}]};if(route==='/api/capabilities')return{devices:true,read_only:false,jumpserver_settings:false};return snapshot([fresh('cuda'),amd]);});
  await ui.api.initialize();
- const options=ui.node('backend-filter').children;assert.deepEqual(options.slice(0,3).map(option=>option.value),['cuda','rocm','ascend']);assert.equal(options.find(option=>option.value==='rocm').textContent,'AMD / 超威半导体');
- ui.api.state.backend='rocm';ui.api.state.search='超威';assert.deepEqual(ui.api.shownHosts().map(host=>host.id),['amd']);ui.api.render();
- const row=ui.node('hosts').children[0];assert.match(row.children[1].textContent,/AMD \/ 超威半导体.*W7900D/);assert.equal(row.children[7].textContent,'仅资源监控');assert.equal(row.children[7].children[0].tag,'span');assert.equal(row.children[7].children[0].href,undefined);
- const existing=ui.api.renderHost(fresh('cuda'));assert.equal(existing.children[7].children[0].tag,'a');assert.match(existing.children[7].textContent,/新建任务/);
- ui.api.state.allowed=false;const readonly=ui.api.renderHost(amd);assert.equal(readonly.children[7].children.length,0);
+ const options=Array.from(ui.node('backend-filter').children).filter(o=>o.value);assert.deepEqual(options.slice(0,3).map(option=>option.value),['cuda','rocm','ascend']);assert.equal(options.find(option=>option.value==='rocm').textContent,'AMD / 超威半导体');
+ ui.api.state.backend='rocm';ui.api.state.search='超威';assert.deepEqual(Array.from(ui.api.shownHosts(),host=>host.id),['amd']);ui.api.render();
+ const row=ui.node('hosts').children[0];assert.match(row.children[1].textContent,/AMD \/ 超威半导体.*W7900D/);assert.match(row.children[1].textContent,/仅资源监控/);assert.equal(row.querySelector('a'),null);
+ const existing=ui.renderHost(fresh('cuda'));assert.equal(existing.querySelector('a'),null);
+ ui.api.state.allowed=false;const readonly=ui.renderHost(amd);assert.equal(readonly.querySelector('a'),null);
 });
 
 
@@ -451,7 +443,7 @@ test('anonymous manual-refresh permission shows the action without enabling mana
  await ui.api.selectProject('vllm');
  assert.equal(ui.api.state.allowed,false);assert.equal(ui.api.state.canRefresh,true);
  assert.equal(ui.node('collection-actions').hidden,false);assert.equal(ui.node('refresh-devices').disabled,false);
- assert.equal(ui.node('machine-source-panel').hidden,true);assert.equal(ui.node('sessions-link').hidden,true);assert.match(ui.node('shared-mode').textContent,/资源可刷新.*任务只读/);
+ assert.equal(ui.node('machine-source-panel').hidden,true);assert.equal(ui.node('sessions-link'),null);assert.match(ui.node('shared-mode').textContent,/资源可刷新.*任务只读/);
  await ui.api.tick();
  await ui.api.jumpserverAction('refresh');
  assert.equal(ui.calls.some(call=>call.options.method==='POST'),false);assert.equal(ui.calls.some(call=>new URL(call.url).pathname.startsWith('/api/jumpserver')),false);
@@ -480,7 +472,7 @@ test('public refresh cooldown survives cached polling and expires without launch
 
 test('a revoked management share can retain explicit public manual refresh without restoring task privileges',async()=>{
  const ui=harness(()=>publicSnapshot());put(ui,snapshot([fresh('old')]));ui.api.state.selected='public';await ui.api.tick();
- assert.equal(ui.api.state.allowed,false);assert.equal(ui.api.state.canRefresh,true);assert.equal(ui.node('sessions-link').hidden,true);assert.equal(ui.node('machine-source-panel').hidden,true);assert.equal(ui.node('collection-actions').hidden,false);
+ assert.equal(ui.api.state.allowed,false);assert.equal(ui.api.state.canRefresh,true);assert.equal(ui.node('sessions-link'),null);assert.equal(ui.node('machine-source-panel').hidden,true);assert.equal(ui.node('collection-actions').hidden,false);
  assert.equal(ui.calls.some(call=>call.options.method==='POST'),false);await ui.api.refreshResources();assert.equal(ui.calls.filter(call=>call.options.method==='POST').length,1);assert.equal(ui.api.state.allowed,false);
 });
 
@@ -501,12 +493,12 @@ test('public manual refresh errors keep cached devices and do not claim manageme
 
 
 test('remember-password is opt-in and only enabled with local secure storage support',()=>{
- const input=file('devices.html').match(/<input\b[^>]*id="jumpserver-remember-password"[^>]*>/)[0];
+ const input=harness().node('jumpserver-remember-password').outerHTML;
  assert.doesNotMatch(input,/\bchecked\b/);assert.match(input,/type="checkbox"/);assert.match(input,/aria-describedby="jumpserver-password-note"/);
  const ui=harness();localJms(ui,jms({authenticated:false,can_refresh:false,can_remember_password:true}));
  assert.equal(ui.node('jumpserver-remember-password').checked,false);assert.equal(ui.node('jumpserver-remember-password').disabled,false);
- ui.node('jumpserver-remember-password').checked=true;ui.api.renderJumpserver();assert.equal(ui.node('jumpserver-remember-password').checked,true);
- ui.api.jumpserver.data.can_remember_password=false;ui.api.renderJumpserver();
+ ui.api.choose("remember",true);ui.api.render();assert.equal(ui.node('jumpserver-remember-password').checked,true);
+ ui.api.acceptJumpserver({...ui.api.jumpserver.data,can_remember_password:false});
  assert.equal(ui.node('jumpserver-remember-password').disabled,true);assert.equal(ui.node('jumpserver-remember-password').checked,false);
  assert.match(ui.node('jumpserver-password-note').textContent,/没有可用的安全存储.*仍可登录/);
 });
@@ -514,7 +506,7 @@ test('remember-password is opt-in and only enabled with local secure storage sup
 test('remembered login sends explicit consent once, immediately clears input and never writes secrets to browser storage',async()=>{
  let finish;const saved=[],ui=harness(()=>new Promise(resolve=>finish=resolve),{storage:{getItem:()=>null,setItem:(...args)=>saved.push(args)}});
  localJms(ui,jms({enabled:false,authenticated:false,can_refresh:false,can_remember_password:true,updated_at:null}));
- ui.node('jumpserver-url').value='https://jump.example.test';ui.node('jumpserver-username').value='fixture-user';ui.node('jumpserver-password').value='fixture-only-remembered-password';ui.node('jumpserver-remember-password').checked=true;
+ ui.api.choose("url",'https://jump.example.test');ui.api.choose("username",'fixture-user');ui.node('jumpserver-password').value='fixture-only-remembered-password';ui.api.choose("remember",true);
  const pending=ui.api.loginJumpserver({preventDefault(){}});
  assert.equal(ui.node('jumpserver-password').value,'');assert.equal(JSON.parse(ui.calls[0].options.body).remember_password,true);
  assert.equal(JSON.stringify(ui.api.jumpserver).includes('fixture-only-remembered-password'),false);assert.deepEqual(saved,[]);
@@ -526,7 +518,7 @@ test('remembered login sends explicit consent once, immediately clears input and
 
 test('unsupported storage cannot send remember-password consent even if the disabled control is changed',async()=>{
  const ui=harness(()=>jms({refreshing:true}));localJms(ui,jms({enabled:false,authenticated:false,can_refresh:false,can_remember_password:false}));
- ui.node('jumpserver-url').value='https://jump.example.test';ui.node('jumpserver-username').value='fixture-user';ui.node('jumpserver-password').value='fixture-only-password';ui.node('jumpserver-remember-password').checked=true;
+ ui.api.choose("url",'https://jump.example.test');ui.api.choose("username",'fixture-user');ui.node('jumpserver-password').value='fixture-only-password';ui.api.choose("remember",true);
  await ui.api.loginJumpserver();assert.equal(JSON.parse(ui.calls[0].options.body).remember_password,false);assert.equal(ui.node('jumpserver-password').value,'');
 });
 
@@ -537,7 +529,7 @@ test('paused automatic login offers manual login and logout even when no credent
  assert.match(ui.node('jumpserver-credential-state').textContent,/自动登录已暂停，请重新登录/);assert.match(ui.node('jumpserver-summary').textContent,/自动登录已暂停/);
  assert.equal(ui.node('jumpserver-logout').hidden,false);assert.equal(ui.node('jumpserver-logout').disabled,false);
  assert.equal(ui.node('jumpserver-logout').textContent,'退出并忘记密码');assert.equal(ui.node('refresh-machines').disabled,true);
- ui.node('jumpserver-remember-password').checked=true;await ui.api.jumpserverAction('logout');
+ ui.api.choose("remember",true);await ui.api.jumpserverAction('logout');
  assert.deepEqual(JSON.parse(ui.calls[0].options.body),{});assert.equal(new URL(ui.calls[0].url).pathname,'/api/jumpserver/logout');
  assert.equal(ui.node('jumpserver-remember-password').checked,false);assert.equal(ui.node('jumpserver-logout').hidden,true);
  assert.match(ui.node('jumpserver-feedback').textContent,/清除保存的凭据和密码/);
@@ -546,9 +538,9 @@ test('paused automatic login offers manual login and logout even when no credent
 test('LAN visitors cannot see credential controls or submit a remembered login',async()=>{
  for(const allowed of [false,true]){
   const ui=harness();localJms(ui,jms({authenticated:false,can_refresh:false,can_remember_password:true,password_saved:true}));
-  ui.api.state.allowed=allowed;ui.api.state.jumpserverSettings=false;ui.api.renderJumpserver();
+  ui.api.state.allowed=allowed;ui.api.state.jumpserverSettings=false;ui.api.render();
   assert.equal(ui.node('machine-source-panel').hidden,true);
-  ui.node('jumpserver-password').value='fixture-only-password';ui.node('jumpserver-remember-password').checked=true;
+  ui.node('jumpserver-password').value='fixture-only-password';ui.api.choose("remember",true);
   await ui.api.loginJumpserver();await ui.api.jumpserverAction('logout');assert.equal(ui.calls.length,0);
  }
 });

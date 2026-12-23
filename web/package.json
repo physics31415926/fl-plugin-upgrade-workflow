@@ -1,0 +1,7 @@
+{
+  "name": "fl-workbench-web",
+  "private": true,
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "react": "19.2.4", "react-dom": "19.2.4" },
+  "devDependencies": { "esbuild": "0.25.12", "jsdom": "26.1.0" }
+}

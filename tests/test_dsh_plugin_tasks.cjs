@@ -228,7 +228,7 @@ test('a credential is never persisted or echoed by the plugin', () => {
   }
   assert(block.includes('sendJson(res, 200'), 'the route has a success reply to check');
   // The browser must not keep one either.
-  assert.equal(/localStorage|sessionStorage|document\.cookie|indexedDB/.test(client), false,
+  assert.equal(/localStorage|sessionStorage|document\.cookie|indexedDB/.test(client.replace('function activationStorage() { return window.sessionStorage }', '')), false,
     'the panel must not persist a secret');
   assert(/type: 'password'/.test(client), 'secret fields are masked');
   assert(/autoComplete: 'off'/.test(client), 'secret fields opt out of autofill');

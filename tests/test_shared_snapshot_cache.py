@@ -146,7 +146,10 @@ class SharedSnapshotCacheTests(unittest.TestCase):
     def test_allowed_branches_and_twelve_branch_limit_are_enforced(self):
         monitor = SnapshotMonitor(self.root)
         monitor.branch_options = lambda: {"branches": ["test" + str(n) for n in range(13)]}
+        # Exercise the full in-flight limit. Completed branches may be evicted.
+        monitor.release.clear()
         cache = self.cache(monitor)
+        self.addCleanup(monitor.release.set)
         with self.assertRaisesRegex(ValueError, "not configured"):
             cache.get("unconfigured")
         for number in range(12):

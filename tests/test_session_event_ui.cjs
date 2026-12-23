@@ -8,8 +8,7 @@ const vm = require('node:vm');
 const test = require('node:test');
 
 const repository = path.resolve(__dirname, '..');
-const html = fs.readFileSync(path.join(repository, 'web/templates/tasks.html'), 'utf8');
-const source = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)][0][1];
+const source=fs.readFileSync(path.join(__dirname,'../web/react/task-controller.js'),'utf8');
 const sourceBetween = (start, end) => {
   const first = source.indexOf(start), last = source.indexOf(end, first);
   assert(first >= 0 && last > first, `renderer source exists: ${start}`);
@@ -114,47 +113,6 @@ test('history corruption and ended pagination are visible without offering task 
   assert.equal(nodes.get('older-events').disabled,true);
   assert.match(nodes.get('history-note').textContent,/损坏、不完整或超出读取上限/);
   assert.doesNotMatch(nodes.get('history-events').textContent,/继续此任务|下一轮指令/);
-});
-
-test('both inline page scripts compile without executing their startup code', () => {
-  for (const name of ['web/templates/index.html', 'web/templates/tasks.html']) {
-    const text = fs.readFileSync(path.join(repository, name), 'utf8');
-    for (const match of text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)) new vm.Script(match[1], {filename: name});
-  }
-});
-
-test('homepage requests compact cards and pauses automatic polling while hidden', () => {
-  const page = fs.readFileSync(path.join(repository, 'web/templates/index.html'), 'utf8');
-  const script = [...page.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)][0][1].replace(/\r\n/g, '\n');
-  assert.match(script, /fetch\(appUrl\("api\/codex-sessions\?view=cards"\)/);
-  assert.doesNotMatch(script, /session\.(?:events|prompt)\b/);
-
-  const start = script.indexOf('    setInterval(() => { if (!document.hidden) loadBranch');
-  const end = script.indexOf('\n  }\n\n  /* ── Home device grid', start);
-  assert(start >= 0 && end > start, 'homepage polling source exists');
-  const timers = new Map(), listeners = new Map(), calls = [];
-  let hidden = true;
-  vm.runInNewContext(script.slice(start, end), {
-    document: {
-      get hidden() { return hidden; },
-      addEventListener(name, callback) { listeners.set(name, callback); }
-    },
-    setInterval(callback, milliseconds) { timers.set(milliseconds, callback); },
-    sessionsEnabled: true,
-    initialBranch: 'initial-branch',
-    byId() { return {value: 'selected-branch'}; },
-    loadBranch(branch) { calls.push(['branch', branch]); },
-    loadTasks() { calls.push(['tasks']); }
-  }, {filename: 'index.html polling'});
-  assert.equal(timers.size, 2);
-  timers.get(15000)(); timers.get(3000)();
-  listeners.get('visibilitychange')();
-  assert.deepEqual(calls, [], 'hidden tab does not poll');
-  hidden = false;
-  listeners.get('visibilitychange')();
-  assert.deepEqual(calls, [['branch', 'selected-branch'], ['tasks']], 'visible tab refreshes immediately');
-  timers.get(15000)(); timers.get(3000)();
-  assert.deepEqual(calls.slice(2), [['branch', 'selected-branch'], ['tasks']], 'visible tab keeps polling');
 });
 
 test('parallel root and child completion remain distinct and preserve input state and raw event', () => {

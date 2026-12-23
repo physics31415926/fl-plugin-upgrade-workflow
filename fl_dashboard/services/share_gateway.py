@@ -11,16 +11,16 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from fl_dashboard.paths import TEMPLATES
+from fl_dashboard.paths import PUBLIC_SCRIPTS, TEMPLATES, installed_script, react_script
 from fl_dashboard.services.access_shares import validate_public_url
 
 COOKIE_NAME = "__Host-fl_access"
 PERMANENT_COOKIE_SECONDS = 24 * 60 * 60
 MAX_BODY = 1_000_000
 MAX_RESPONSE = 16 * 1024 * 1024
-PUBLIC_DEVICE_GET_ROUTES = frozenset({"/devices", "/devices.html", "/api/devices", "/api/capabilities", "/api/projects", "/assets/overview-export.js", "/assets/topbar-actions.js"})
+PUBLIC_DEVICE_GET_ROUTES = frozenset({"/devices", "/devices.html", "/api/devices", "/api/capabilities", "/api/projects"}) | PUBLIC_SCRIPTS
 GET_ROUTES = frozenset({
-    "/assets/overview-export.js", "/assets/topbar-actions.js",
+    react_script("sessions"), react_script("workflow"),
     "/", "/index.html", "/monitor", "/monitor.html", "/workflow", "/workflow.html",
     "/sessions", "/sessions.html", "/devices", "/devices.html", "/api/devices",
     "/api/projects", "/api/projects-status",
@@ -28,7 +28,7 @@ GET_ROUTES = frozenset({
     "/api/adaptation-tasks", "/api/codex-sessions", "/api/codex-health",
     "/api/branches", "/api/branch-status", "/api/acceptance-record",
     "/api/branch-evidence", "/api/status", "/api/logs",
-})
+}) | PUBLIC_SCRIPTS
 POST_ROUTES = frozenset({
     "/api/agent-settings", "/api/codex-machines/sync-ssh", "/api/codex-machines",
     "/api/codex-machines/check", "/api/codex-sessions", "/api/branch-refresh", "/api/devices/refresh",
@@ -127,7 +127,7 @@ class ShareGateway:
         parsed = urlsplit(handler.path)
         path = parsed.path
         has_cookie, token = self._cookie(handler)
-        special = path in ("/access", "/api/share-login", "/api/share-logout")
+        special = path in ("/access", react_script("access"), "/api/share-login", "/api/share-logout")
         if not special and not has_cookie:
             return False
         if not self._trusted(handler, post=handler.command == "POST",
@@ -136,6 +136,16 @@ class ShareGateway:
         if (parsed.scheme or parsed.netloc or parsed.fragment or "\\" in handler.path
                 or len(handler.path) > 8192 or any(ord(c) < 32 for c in handler.path)):
             handler._send(400, {"error": "Invalid dashboard path"})
+            return True
+        if path == react_script("access"):
+            if handler.command not in ("GET", "HEAD") or parsed.query:
+                handler._send(400, {"error": "Invalid access script request"})
+            else:
+                asset = installed_script(path)
+                if asset.is_file():
+                    handler._send(200, asset.read_bytes(), content_type="application/javascript; charset=utf-8")
+                else:
+                    handler._send(404, {"error": "Script is not installed"})
             return True
         if path == "/access" and handler.command in ("GET", "HEAD"):
             if parsed.query:

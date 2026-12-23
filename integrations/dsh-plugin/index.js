@@ -121,6 +121,18 @@ const UPSTREAM_TIMEOUT_MS = 30_000
 const RELEASE_OWNER = 'physics31415926'
 const RELEASE_REPO = 'fl-plugin-upgrade-workflow'
 const RELEASE_API = `https://api.github.com/repos/${RELEASE_OWNER}/${RELEASE_REPO}/releases`
+const PLUGIN_PACKAGE = '@physics31415926/fl-upgrade-workflow'
+
+// Capture the version when this host module loads. Reapplying a cached module
+// after its files change on disk must not make it advertise the new version.
+const installedVersion = (() => {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+    return typeof manifest.version === 'string' ? manifest.version : null
+  } catch {
+    return null
+  }
+})()
 
 /** Tag shape this plugin publishes under, so unrelated repo tags are ignored. */
 const RELEASE_TAG_PREFIX = 'dsh-plugin-v'
@@ -1176,20 +1188,6 @@ export function apply(ctx, rawConfig) {
   }
 
   /*
-   * The installed version of this plugin, read from the manifest beside this
-   * module rather than hardcoded, so a build cannot disagree with its own
-   * package.json. Read once: the file does not change under a running plugin.
-   */
-  const installedVersion = (() => {
-    try {
-      const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
-      return typeof manifest?.version === 'string' ? manifest.version : null
-    } catch {
-      return null
-    }
-  })()
-
-  /*
    * How this plugin is installed, which decides how an update is applied.
    *
    *   - `store`: a tarball or registry install inside the profile's
@@ -1206,7 +1204,7 @@ export function apply(ctx, rawConfig) {
    */
   const pluginDir = (() => {
     try {
-      return realpathSync(new URL('.', import.meta.url))
+      return realpathSync.native(new URL('.', import.meta.url))
     } catch {
       return null
     }
@@ -1430,7 +1428,7 @@ export function apply(ctx, rawConfig) {
       // never what the manifest points at.
       await writeFile(`${target}.part`, body, { mode: 0o600 })
       await rename(`${target}.part`, target)
-      const result = await manager.installBundle(target)
+      const result = await manager.installBundle(target, { expected: { name: PLUGIN_PACKAGE, version: release.version } })
       return reportInstall(result, done)
     } catch (failure) {
       await rm(`${target}.part`, { force: true }).catch(() => {})
@@ -1447,10 +1445,13 @@ export function apply(ctx, rawConfig) {
    */
   function reportInstall(result, done) {
     const application = typeof result?.application === 'string' ? result.application : 'failed'
-    if (application === 'applied') return { ok: true, changed: true, restart: false, ...done }
-    if (application === 'restart-required') return { ok: true, changed: true, restart: true, ...done }
+    // With a linked copy the release files changed even when enablement didn't.
+    const changed = done.mode === 'copy' || result?.changed === true
+    if (application === 'applied') return { ok: true, changed, restart: false, application, ...done }
+    if (application === 'restart-required') return { ok: true, changed, restart: true, application, ...done }
     const diagnostic = result?.error?.diagnostic ?? result?.error?.code ?? application
-    return { ok: false, changed: false, error: redactText(String(diagnostic), 300) ?? 'the install did not complete' }
+    return { ok: false, changed, application, ...done,
+      error: redactText(String(diagnostic), 300) ?? 'the install did not complete' }
   }
 
   /**
@@ -1458,9 +1459,8 @@ export function apply(ctx, rawConfig) {
    * directory, then reload the bundle so the Harness runs the new files.
    *
    * Every file is written beside its target and renamed over it, so a failure
-   * part-way leaves each file either old or new, never truncated. The bundle
-   * reload is scheduled after the reply is sent, because disabling this
-   * bundle stops the plugin that is answering the request.
+   * part-way leaves each file either old or new, never truncated. An already
+   * enabled row can request recomposition without ever disabling the bundle.
    */
   async function installCopy(manager, body, done) {
     let files
@@ -1475,10 +1475,11 @@ export function apply(ctx, rawConfig) {
     } catch {
       manifest = null
     }
-    if (!manifest || manifest.version !== done.to || !files.has('index.js') || !files.has('client.js')) {
+    if (manifest?.name !== PLUGIN_PACKAGE || manifest.version !== done.to || !files.has('index.js') || !files.has('client.js')) {
       return { ok: false, error: 'the release archive does not contain this plugin' }
     }
-    const bundle = await linkedBundleName(manager)
+    const entryId = await linkedPluginEntry(manager)
+    if (!entryId) return { ok: false, changed: false, error: 'cannot identify the active linked plugin row; no files were changed' }
     try {
       for (const [relative, bytes] of files) {
         const destination = join(pluginDir, ...relative.split('/'))
@@ -1489,32 +1490,37 @@ export function apply(ctx, rawConfig) {
     } catch (failure) {
       return { ok: false, error: redactText(failure?.message, 300) ?? 'the files could not be written' }
     }
-    if (!bundle) return { ok: true, changed: true, restart: true, ...done }
-    setTimeout(() => {
-      void (async () => {
-        try {
-          await manager.setBundleEnabled(bundle, false)
-        } finally {
-          await manager.setBundleEnabled(bundle, true)
-        }
-      })().catch(() => {})
-    }, 500)
-    return { ok: true, changed: true, restart: false, reloading: true, ...done }
+    try {
+      return reportInstall(await manager.setPluginEnabled(entryId, true), done)
+    } catch (failure) {
+      return { ok: false, changed: true, ...done, error: redactText(failure?.message, 300) ?? 'files updated but reload failed' }
+    }
   }
 
   /**
-   * The profile bundle whose `link:` source is this plugin's directory.
-   *
-   * The profile may install the plugin under an alias, so the name is looked
-   * up by source rather than assumed from package.json.
+   * DSH may return a full install spec (alias@link:path). Match the running
+   * module's real directory, not a guessed package or a basename. Only ask
+   * to recompose an enabled, active, writable row of that exact bundle.
    */
-  async function linkedBundleName(manager) {
+  async function linkedPluginEntry(manager) {
     try {
-      const normalize = value => String(value).replace(/^link:/, '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-      const own = normalize(pluginDir)
-      const bundles = await manager.listBundles()
-      const match = bundles.find(item => item?.installed && typeof item.source === 'string' && normalize(item.source) === own)
-      return match?.name ?? null
+      if (typeof manager.setPluginEnabled !== 'function') return null
+      const candidates = []
+      for (const bundle of await manager.listBundles()) {
+        if (!bundle.installed || !bundle.enabled || bundle.error || typeof bundle.source !== 'string') continue
+        const prefix = `${bundle.name}@`
+        const spec = bundle.source.startsWith(prefix) ? bundle.source.slice(prefix.length) : bundle.source
+        if (!spec.startsWith('link:') && !isAbsolute(spec)) continue
+        const path = spec.replace(/^link:/, '')
+        if (!path || (!isAbsolute(path) && !isAbsolute(process.env.DSH_PROFILE_DIR ?? ''))) continue
+        const target = isAbsolute(path) ? path : resolvePath(process.env.DSH_PROFILE_DIR, path)
+        if (await realpath(target).catch(() => null) !== pluginDir) continue
+        candidates.push(...bundle.rows.filter(row => row.rowId === 'fl-upgrade-workflow' && row.moduleName === PLUGIN_PACKAGE && row.entryId))
+      }
+      if (candidates.length !== 1) return null
+      const { entryId } = candidates[0]
+      const row = (await manager.listPlugins()).find(item => item.entryId === entryId)
+      return row?.enabled && row.fiberPhase === 'active' && row.patchId && row.moduleName === PLUGIN_PACKAGE ? entryId : null
     } catch {
       return null
     }
@@ -2424,7 +2430,7 @@ export function apply(ctx, rawConfig) {
           if (req.method === 'POST') {
             const data = JSON.parse(await readBody(req))
             if (typeof data?.id !== 'string' || !/^[a-f0-9]{32}$/.test(data.id) ||
-                !['archive', 'restore', 'rename', 'delete'].includes(data.op) ||
+                !['archive', 'restore', 'rename'].includes(data.op) ||
                 (data.op === 'rename' && (typeof data.title !== 'string' || data.title.length > 80))) {
               sendJson(res, 400, { error: 'Invalid session operation' }); return
             }
@@ -2443,7 +2449,7 @@ export function apply(ctx, rawConfig) {
             .map(row => ({ id: row.id, title: redactText(row.title, 80), branch: redactText(row.branch, 200),
               model: redactText(row.session_model || row.model, 200), status: scalar(row.status),
               archived: row.archived === true, canArchive: row.can_archive === true,
-              canDelete: row.can_delete === true, activity: redactText(row.activity, 160),
+               activity: redactText(row.activity, 160),
               updated: scalar(row.updated_at) }))
           sendJson(res, 200, { sessions })
           return
@@ -2690,6 +2696,10 @@ export function apply(ctx, rawConfig) {
          * forces a new check for the explicit "check now" action.
          */
         if (req.method === 'GET' && action === 'update-state') {
+          if (url.searchParams.get('runtime') === '1') {
+            sendJson(res, 200, { installed: installedVersion })
+            return
+          }
           sendJson(res, 200, await updateState({ refresh: scalar(url.searchParams.get('refresh')) === '1' }))
           return
         }

@@ -23,7 +23,7 @@ import ssl
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from fl_dashboard.paths import ASSETS, TEMPLATES
+from fl_dashboard.paths import PUBLIC_SCRIPTS, TEMPLATES, installed_script
 from fl_dashboard.monitoring.branch_monitor import BranchMonitor
 from fl_dashboard.monitoring.snapshot_cache import MonitorSnapshotCache
 from fl_dashboard.projects.project_registry import ProjectRegistry
@@ -464,8 +464,8 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
                 self._send(200, vllm_page, content_type="text/html; charset=utf-8")
             elif path in ("/sglang", "/sglang.html"):
                 self._send(200, sglang_page, content_type="text/html; charset=utf-8")
-            elif path in ("/assets/overview-export.js", "/assets/topbar-actions.js"):
-                asset = ASSETS / path.split("/")[-1]
+            elif path in PUBLIC_SCRIPTS:
+                asset = installed_script(path)
                 if not asset.is_file():
                     self._send(404, {"error": "Script is not installed"})
                     return

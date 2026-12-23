@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from fl_dashboard.paths import APP_ROOT, ASSETS, TEMPLATES
+from fl_dashboard.paths import APP_ROOT, LOCAL_SCRIPTS, TEMPLATES, installed_script
 from fl_dashboard.monitoring.branch_monitor import MonitorError
 from fl_dashboard.projects.project_registry import ProjectRegistry, ProjectError
 
@@ -895,11 +895,10 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 if conversation:
                     self._json(404, {"error": "当前项目中找不到此 FlagScale 会话"})
                     return
-            if target.path in ("/assets/overview-export.js", "/assets/topbar-actions.js"):
-                name = target.path.split("/")[-1]
-                asset = ASSETS / name
+            if target.path in LOCAL_SCRIPTS:
+                asset = installed_script(target.path)
                 if not asset.is_file():
-                    self._json(404, {"error": f"{name} is not installed"})
+                    self._json(404, {"error": f"{asset.name} is not installed"})
                     return
                 data = asset.read_bytes()
                 self.send_response(200)

@@ -18,7 +18,7 @@ test('FlagScale management proxy scopes metadata and permits only reversible act
     callUpstream(port, method, path, body) {
       requests.push({ path, body })
       return { status: 200, text: JSON.stringify({ sessions: [
-        { id, project_id: 'demo', archived: true, messages: ['secret'], worktree: 'private' },
+        { id, project_id: 'demo', archived: true, can_delete: true, messages: ['secret'], worktree: 'private' },
         { id, project_id: 'other' },
       ] }) }
     },
@@ -27,6 +27,7 @@ test('FlagScale management proxy scopes metadata and permits only reversible act
   await handle({ method: 'GET' }, list)
   assert.equal(list.data.sessions.length, 1)
   assert.equal(list.data.sessions[0].archived, true)
+  assert.equal(Object.hasOwn(list.data.sessions[0], 'canDelete'), false)
   assert.doesNotMatch(JSON.stringify(list.data), /secret|private/)
   for (const op of ['archive', 'restore', 'rename', 'delete', 'message']) {
     const reply = {}

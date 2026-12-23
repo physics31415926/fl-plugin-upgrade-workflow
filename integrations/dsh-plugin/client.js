@@ -95,8 +95,12 @@ window.__ModuleLoader__.load({
         updateInstalling: 'Updating',
         updateCurrent: 'Up to date',
         updateCheck: 'Check for updates',
-        updateDone: 'Updated to',
-        updateRestart: 'Reload the window to run the new version.',
+        updateActivating: 'Waiting for the plugin host to switch to',
+        updateDone: 'Plugin host is running',
+        updatePanelHint: 'If the panel still looks out of date, close and reopen it.',
+        updateUnconfirmed: version => `Installed ${version}, but could not confirm it is running. Restart Harness if the old version persists.`,
+        updateVerifyAgain: 'Check running version again',
+        updateInstallFailed: 'Update failed',
         updateSaved: 'Installed; restart the Harness to run',
         updateNeedsRestart: 'The new version is installed and starts with the next Harness restart.',
         updateLinkedHint: 'This plugin runs from a local checkout, so a release cannot be installed over it. Update it with git.',
@@ -104,6 +108,7 @@ window.__ModuleLoader__.load({
         updateCheckFailed: 'The update check failed',
         updateRateLimited: 'GitHub rate-limited the update check. Try again later.',
         updateNotes: 'Release notes',
+        updateInterruption: 'If this plugin started the dashboard, updating can interrupt dashboard tasks. Wait for them to finish before updating.',
         updateInstalledIs: 'Installed version',
         noProjects: 'No project is configured.',
         branch: 'Branch',
@@ -306,7 +311,6 @@ window.__ModuleLoader__.load({
         fsRestore: 'Restore',
         fsSave: 'Save',
         fsCancel: 'Cancel',
-        fsDelete: 'Delete',
         fsSearch: 'Search name, project, branch or ID',
         fsEmpty: 'No matching sessions',
         launchOpen: 'New workflow',
@@ -480,8 +484,12 @@ window.__ModuleLoader__.load({
         updateInstalling: '更新中',
         updateCurrent: '已是最新',
         updateCheck: '检查更新',
-        updateDone: '已更新到',
-        updateRestart: '重新加载窗口即可运行新版本。',
+        updateActivating: '正在等待插件宿主切换到',
+        updateDone: '插件宿主正在运行',
+        updatePanelHint: '如果面板看起来仍是旧版，请关闭后重新打开面板。',
+        updateUnconfirmed: version => `已安装 ${version}，但尚未确认生效。如果仍是旧版，请手动重启 DSH。`,
+        updateVerifyAgain: '重新核验运行版本',
+        updateInstallFailed: '更新失败',
         updateSaved: '已安装，需重启 DSH 后运行',
         updateNeedsRestart: '新版本已经装好，下次重启 DSH 时生效。',
         updateLinkedHint: '当前插件是从本地检出加载的，不能用发布包覆盖。请用 git 更新。',
@@ -489,6 +497,7 @@ window.__ModuleLoader__.load({
         updateCheckFailed: '检查更新失败',
         updateRateLimited: 'GitHub 限流了更新检查，稍后再试。',
         updateNotes: '更新说明',
+        updateInterruption: '如果看板由本插件启动，更新可能中断看板任务。请等任务结束后再更新。',
         updateInstalledIs: '当前版本',
         noProjects: '尚未配置项目。',
         branch: '分支',
@@ -690,7 +699,6 @@ window.__ModuleLoader__.load({
         fsRestore: '恢复',
         fsSave: '保存',
         fsCancel: '取消',
-        fsDelete: '删除',
         fsSearch: '搜索名称、项目、分支或会话编号',
         fsEmpty: '暂无匹配会话',
         launchOpen: '新建 Workflow',
@@ -2039,19 +2047,62 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /**
-     * Update control for the plugin itself.
-     *
-     * Only present when there is something to do: with no newer release this
-     * renders nothing rather than a permanently greyed-out button, because the
-     * header is shared with the controls that run the dashboard and a dead
-     * control there reads as a broken one.
-     *
-     * The states that cannot install (a linked checkout, a build without the
-     * plugin manager) still surface the available version as plain text, so
-     * the information is not hidden from someone who can act on it another
-     * way.
-     */
+    // Only this non-secret handoff crosses client module replacements. Never
+    // store release metadata, diagnostics, session data or dashboard state.
+    const UPDATE_HANDOFF = '@physics31415926/fl-upgrade-workflow:update-activation'
+    const UPDATE_WAIT_MS = 15_000
+    function activationStorage() { return window.sessionStorage }
+    function recoverActivation() {
+      try {
+        const storage = activationStorage()
+        const raw = storage.getItem(UPDATE_HANDOFF)
+        if (!raw) return null
+        let record
+        try { record = JSON.parse(raw) } catch { /* discard malformed handoffs below */ }
+        const remaining = record?.until - Date.now()
+        if (typeof record?.to === 'string' && record.to && Number.isFinite(record.until)
+          && remaining > 0 && remaining <= UPDATE_WAIT_MS) {
+          return { changed: true, to: record.to, until: record.until }
+        }
+        storage.removeItem(UPDATE_HANDOFF)
+      } catch { /* Browser storage can be disabled or contain stale data. */ }
+      return null
+    }
+    function activationHandoff(to) {
+      const until = Date.now() + UPDATE_WAIT_MS
+      try { activationStorage().setItem(UPDATE_HANDOFF, JSON.stringify({ to, until })) } catch { /* optional */ }
+      return { changed: true, to, until }
+    }
+
+    // The installer response can precede the new host registering its routes.
+    // Read only the local runtime version; even a hung request is bounded.
+    function watchUpdateHost(expected, until, report) {
+      const controller = new AbortController()
+      let retry
+      function stop() {
+        controller.abort()
+        clearTimeout(retry)
+        clearTimeout(deadline)
+      }
+      function finish(status) {
+        stop()
+        report(status)
+      }
+      const deadline = setTimeout(() => finish('unconfirmed'), Math.max(0, until - Date.now()))
+      async function probe() {
+        let runtime
+        try {
+          runtime = await callJson(`${BASE}update-state?runtime=1`, { signal: controller.signal })
+        } catch { /* The route can briefly disappear during activation. */ }
+        if (controller.signal.aborted) return
+        if (expected && runtime?.installed === expected) finish('active')
+        else retry = setTimeout(probe, 1000)
+      }
+      void probe()
+      return stop
+    }
+
+    /** User-initiated update checks and installs for the plugin itself. */
     function UpdateButton({ t }) {
       /*
        * Nothing happens until the user asks.
@@ -2069,8 +2120,26 @@ window.__ModuleLoader__.load({
       const [state, setState] = React.useState(null)
       const [checking, setChecking] = React.useState(false)
       const [busy, setBusy] = React.useState(false)
-      const [done, setDone] = React.useState(null)
+      const [done, setDone] = React.useState(recoverActivation)
       const [failed, setFailed] = React.useState(null)
+      const [activation, setActivation] = React.useState('pending')
+
+      // The previous instance's POST may settle *after* its replacement
+      // mounted. Cover both orders without ever issuing a second install.
+      React.useEffect(() => {
+        const receive = () => {
+          const next = recoverActivation()
+          if (next) setDone(previous => previous?.until === next.until && previous?.to === next.to ? previous : next)
+        }
+        window.addEventListener(UPDATE_HANDOFF, receive)
+        receive()
+        return () => window.removeEventListener(UPDATE_HANDOFF, receive)
+      }, [])
+
+      // Normal DSH remount disposes this watcher. Never reload the whole page.
+      React.useEffect(() => {
+        if (done?.changed && !done.restart) return watchUpdateHost(done.to, done.until, setActivation)
+      }, [done])
 
       /*
        * `refresh=1` bypasses the Host's cache.
@@ -2098,7 +2167,11 @@ window.__ModuleLoader__.load({
         setFailed(null)
         try {
           const result = await callJson(`${BASE}self-update`, { method: 'POST' })
-          setDone(result)
+          if (result?.changed && !result.restart) {
+            setDone(activationHandoff(result.to))
+            window.dispatchEvent(new Event(UPDATE_HANDOFF))
+          } else setDone(result)
+          if (result?.changed === false) setState({ newer: false, installed: result.installed })
         } catch (failure) {
           setFailed(failure.message)
         } finally {
@@ -2107,24 +2180,31 @@ window.__ModuleLoader__.load({
       }, [])
 
       if (done && done.changed) {
-        // Saved but waiting for a Harness restart is reported as such; a live
-        // install only needs this page to pick up the new client module.
-        const restart = Boolean(done.restart)
-        return h('span', { className: 'flup-state', title: restart ? t.updateNeedsRestart : t.updateRestart },
-          h(Dot, { status: restart ? 'unknown' : 'online' }),
-          restart ? `${t.updateSaved} ${done.to}` : `${t.updateDone} ${done.to}`,
-        )
+        const props = { className: 'flup-state', role: 'status' }
+        if (done.restart) return h('span', { ...props, title: t.updateNeedsRestart },
+          h(Dot, { status: 'unknown' }), `${t.updateSaved} ${done.to}`)
+        if (activation === 'active') return h('span', { ...props, title: t.updatePanelHint },
+          h(Dot, { status: 'online' }), `${t.updateDone} ${done.to}`)
+        if (activation === 'unconfirmed') return h('span', props,
+          h(Dot, { status: 'unknown' }), t.updateUnconfirmed(done.to),
+          h('button', { className: 'flup-btn', type: 'button', onClick: () => {
+            setActivation('pending')
+            setDone(activationHandoff(done.to))
+          } }, t.updateVerifyAgain))
+        return h('span', props, h(Pending, { label: `${t.updateActivating} ${done.to}` }))
       }
 
       // Before the first click, and while one is in flight.
       if (!state) {
-        return h('button', {
+        const button = h('button', {
           className: 'flup-btn',
           type: 'button',
           disabled: checking,
           title: failed ? `${t.updateCheckFailed}: ${failed}` : undefined,
           onClick: check,
         }, checking ? h(Pending, { label: t.updateCheck }) : t.updateCheck)
+        return failed ? h('span', { className: 'flup-state' }, button,
+          h('span', { role: 'alert' }, `${t.updateCheckFailed}: ${failed}`)) : button
       }
 
       /*
@@ -2136,13 +2216,13 @@ window.__ModuleLoader__.load({
         const reason = state.checkError === 'rate-limited'
           ? t.updateRateLimited
           : `${t.updateCheckFailed} (${state.checkError})`
-        return h('button', {
+        return h('span', { className: 'flup-state' }, h('button', {
           className: 'flup-btn',
           type: 'button',
           disabled: checking,
           title: reason,
           onClick: check,
-        }, checking ? h(Pending, { label: t.updateCheck }) : t.updateCheck)
+        }, checking ? h(Pending, { label: t.updateCheck }) : t.updateCheck), h('span', { role: 'alert' }, reason))
       }
 
       // Checked, and already current. Clickable again, because a release can
@@ -2172,18 +2252,18 @@ window.__ModuleLoader__.load({
           `${t.updateAvailable} ${version}`,
         )
       }
-      return h('button', {
+      const action = h('button', {
         className: 'flup-btn flup-btn-primary',
         type: 'button',
         disabled: busy,
         // The release notes are the only description of what the update
         // changes, so they ride along as the button's tooltip.
-        title: failed
-          ? failed
-          : [state.latest && state.latest.notes ? `${t.updateNotes}:\n${state.latest.notes}` : null]
-            .filter(Boolean).join('\n\n') || undefined,
+        title: [failed, t.updateInterruption, state.latest?.notes ? `${t.updateNotes}:\n${state.latest.notes}` : null]
+          .filter(Boolean).join('\n\n'),
         onClick: install,
       }, busy ? h(Pending, { label: t.updateInstalling }) : `${t.updateAvailable} ${version}`)
+      return failed ? h('span', { className: 'flup-state' }, action,
+        h('span', { role: 'alert' }, `${t.updateInstallFailed}: ${failed}`)) : action
     }
 
     async function callJson(path, init) {
@@ -4064,11 +4144,7 @@ window.__ModuleLoader__.load({
               editing ? button(t.fsSave, () => manage(row, 'rename'), !edit.title.trim()) :
                 !archived ? button(t.fsRename, () => setEdit({ key: row.key, title: row.title || '' })) : null,
               editing ? button(t.fsCancel, () => setEdit(null)) : button(archived ? t.fsRestore : t.fsArchive,
-                () => manage(row, archived ? 'restore' : 'archive'), !archived && !row.canArchive),
-              !editing && !archived && row.canDelete ? button(t.fsDelete, async () => {
-                if (!confirm('确认删除该会话？此操作不可恢复。')) return
-                await manage(row, 'delete')
-              }, ['running', 'starting'].includes(row.status)) : null)
+                () => manage(row, archived ? 'restore' : 'archive'), !archived && !row.canArchive))
           })))
     }
 
