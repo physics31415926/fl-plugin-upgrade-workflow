@@ -1300,13 +1300,13 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                     self._json(200, manager.list_models(body) if target.endswith("/models")
                                else manager.check_connection(body))
                     return
-                chat_action = re.fullmatch(r"/api/flagscale-sessions/([a-f0-9]{32})/(message|interrupt|model|archive|restore|rename)", target)
+                chat_action = re.fullmatch(r"/api/flagscale-sessions/([a-f0-9]{32})/(message|interrupt|model|archive|restore|rename|delete)", target)
                 if chat_action:
                     manager = flagscale_manager(sessions)
                     if not manager:
                         raise WorkflowError("当前项目未配置 FlagScale Agent")
                     sid, action = chat_action.groups()
-                    if action in ("archive", "restore", "rename"):
+                    if action in ("archive", "restore", "rename", "delete"):
                         with workflows.lock:
                             item = manager.manage_conversation(sid, action, body)
                             workflows.observe_tasks(project, [item])

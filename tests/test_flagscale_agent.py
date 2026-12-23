@@ -644,6 +644,16 @@ def get_provider(provider, model, key, base, tokens):
         reopened.manage_conversation(sid, "restore", {})
         self.assertTrue(reopened.conversation(sid)["can_send"])
         self.assertFalse(self.prompts)
+        with patch.dict(reopened._get(sid, include_deleted=True), {"status": "running"}):
+            with self.assertRaises(SessionError):
+                reopened.manage_conversation(sid, "delete", {})
+        reopened.manage_conversation(sid, "delete", {})
+        self.assertEqual(reopened.conversations(), [])
+        self.assertTrue(reopened.workflow_statuses()[0]["archived"])
+        reopened.manage_conversation(sid, "delete", {})
+        purged = FlagScaleSessionManager(self.config, self.root, self.store)
+        self.addCleanup(purged.close)
+        self.assertEqual(purged.conversations(), [])
         reopened.delete(sid)
         self.assertFalse(reopened.conversations())
         with self.assertRaises(SessionError):

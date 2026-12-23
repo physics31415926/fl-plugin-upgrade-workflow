@@ -490,12 +490,19 @@ class FlagScaleSessionManager(CodexSessionManager):
                 and not row.get("pending_requests") and not (worker and worker.is_alive())
                 and not (client and client.active))
 
+    def _can_delete(self, row):
+        worker = self._workers.get(row["id"])
+        client = self._clients.get(row["id"])
+        return (not row.get("deleted_at") and row["status"] in SENDABLE
+                and not row.get("pending_requests") and not (worker and worker.is_alive())
+                and not (client and client.active))
+
     def _summary(self, row):
         item = {k: row.get(k) for k in ("id", "branch", "status", "model", "session_model",
                                          "created_at", "updated_at", "archived_at")}
-        item.update(title=row.get("title", ""), archived=bool(row.get("archived_at")),
+        item.update(title=row.get("title", ""), archived=bool(row.get("archived_at") or row.get("deleted_at")),
                     can_send=not row.get("archived_at") and row["status"] in SENDABLE,
-                    can_archive=self._can_archive(row))
+                    can_archive=self._can_archive(row), can_delete=self._can_delete(row))
         return item
 
     def conversations(self):
@@ -505,7 +512,7 @@ class FlagScaleSessionManager(CodexSessionManager):
                     if row.get("provider") == "flagscale" and not row.get("deleted_at")]
 
     def manage_conversation(self, session_id, action, body):
-        if action not in ("archive", "restore", "rename") or set(body) != ({"title"} if action == "rename" else set()):
+        if action not in ("archive", "restore", "rename", "delete") or set(body) != ({"title"} if action == "rename" else set()):
             raise SessionError("无效的会话操作")
         if action == "rename":
             title = self._text(body["title"], "title", 80, required=True)
@@ -514,7 +521,7 @@ class FlagScaleSessionManager(CodexSessionManager):
             if self.agent_settings.snapshot()["configured"]:
                 self._reject_secret(title)
         with self.machine_lock, self._lock:
-            row = self._get(session_id, include_archived=True)
+            row = self._get(session_id, include_archived=True, include_deleted=(action == "delete"))
             if row.get("provider") != "flagscale":
                 raise SessionError("Unknown FlagScale session")
             previous = row.copy()
@@ -530,6 +537,10 @@ class FlagScaleSessionManager(CodexSessionManager):
                 if row["status"] in self.ACTIVE | {"prepared"}:
                     self._require_free_machine(row, excluding=session_id)
                 row.pop("archived_at")
+            elif action == "delete" and not row.get("deleted_at"):
+                if not self._can_delete(row):
+                    raise SessionError("会话还在执行或收尾，请等待结束后删除")
+                row["deleted_at"] = now()
             else:
                 return self._summary(row)
             try:
