@@ -343,7 +343,8 @@ def prepare_workspace(args, selected):
             dest.parent.mkdir(parents=True, exist_ok=True)
             try:
                 subprocess.run(['git', 'clone', '--', f'https://github.com/flagos-ai/{name}.git', str(dest)],
-                               check=True, capture_output=True, timeout=600)
+                               check=True, capture_output=True, timeout=600,
+                               creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise ConfigurationError(f"Cannot clone {name}; check repository access and destination before retrying.") from exc
         setattr(args, key + '_repo', dest)
