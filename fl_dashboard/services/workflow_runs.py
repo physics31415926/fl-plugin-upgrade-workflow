@@ -315,6 +315,7 @@ class WorkflowRuns:
         except Exception:
             with self.lock:
                 row["status"] = "failed"
+                row["archived"] = True
                 self.persist()
             raise
         with self.lock:
@@ -337,6 +338,12 @@ class WorkflowRuns:
             dirty = False
             for row in self.rows.values():
                 if row["project_id"] != project.id or not row.get("task_id"):
+                    # Hide flagscale rows that never got a session (create/start failed).
+                    if (row["project_id"] == project.id and row["executor"] == "flagscale"
+                            and not row.get("task_id") and row["status"] in ("failed", "starting")
+                            and not row.get("archived")):
+                        row["archived"] = True
+                        dirty = True
                     continue
                 task = by_id.get(row["task_id"], {})
                 if (row["executor"] == "flagscale" and row["task_id"] not in by_id
