@@ -42,7 +42,7 @@ class PRBranchScopeTests(unittest.TestCase):
                     self.assertEqual(row["acceptance_records"], [])
                     self.assertIsNone(row["acceptance"]["pr_number"])
                     self.assertEqual(row["acceptance"]["rows"], [])
-                    self.assertFalse(any("/check-runs" in url for url in calls))
+                    self.assertFalse(any("head_sha=" in url for url in calls))
 
     def test_switching_branches_keeps_cached_pr_ci_and_acceptance_separate(self):
         selected = self._selected_branch()
@@ -57,10 +57,18 @@ class PRBranchScopeTests(unittest.TestCase):
                     calls.append(url)
                     if "/pulls?" in url:
                         return [old, new]  # Defensively filter even an unscoped API response.
-                    if "/check-runs" in url:
-                        conclusion = "success" if new["head"]["sha"] in url else "failure"
-                        return {"check_runs": [{"name": "test-thead / unit / Unit tests (thead)",
-                            "status": "completed", "conclusion": conclusion}]}
+                    if "/actions/runs?" in url and "head_sha=" in url:
+                        sha = parse_qs(urlsplit(url).query).get("head_sha", [""])[0]
+                        run_id = 200 if sha == new["head"]["sha"] else 100
+                        return {"workflow_runs": [{"id": run_id, "name": "CI", "head_sha": sha,
+                                                   "status": "completed", "conclusion": "success",
+                                                   "created_at": "2026-01-01T00:00:00Z"}]}
+                    if "/actions/runs/100/jobs" in url:
+                        return {"jobs": [{"name": "test-thead / unit / Unit tests (thead)",
+                                          "status": "completed", "conclusion": "failure"}]}
+                    if "/actions/runs/200/jobs" in url:
+                        return {"jobs": [{"name": "test-thead / unit / Unit tests (thead)",
+                                          "status": "completed", "conclusion": "success"}]}
                     for pr in (old, new):
                         if url.endswith(f"/pulls/{pr['number']}"):
                             return pr

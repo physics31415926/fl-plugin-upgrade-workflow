@@ -730,8 +730,29 @@ test('the web navigation retains update and web actions and a global Workflow pa
   assert.deepEqual(nav.map(el => text(el).trim()), [zh.tabDevices, zh.workflow, 'alpha', 'beta', zh.deployRailDone])
   assert.equal(nav[1].props['aria-current'], 'page')
   const page = find(panel, probe.WorkflowPage)[0]
+  const sessionPanel = render(probe.WorkflowPage, page.props, ['flagscale'])
+  assert.match(text(sessionPanel), /FlagScale 会话/)
+  const sessionList = sessionPanel.children.find(c => c.type?.name === 'FlagScaleSessions')
+  const items = [
+    { key: 'alpha/1', project: 'alpha', id: 'b'.repeat(32), branch: 'main', title: 'Live', status: 'running', archived: false },
+    { key: 'beta/2', project: 'beta', id: 'c'.repeat(32), branch: 'test', title: 'Old', status: 'completed', archived: true },
+  ]
+  const currentList = render(sessionList.type, sessionList.props, [items])
+  assert.equal(text(find(currentList, 'a')[0]).trim(), 'Live')
+  assert.ok(find(currentList, 'button').find(button => text(button).trim() === '归档').props.disabled)
+  const history = render(sessionList.type, sessionList.props, [items, true])
+  assert.equal(find(history, 'a')[0].props.href, 'http://127.0.0.1:8123/sessions?project=beta&session=' + items[1].id)
+  assert.match(text(history), /恢复/)
+  assert.doesNotMatch(text(history), /重命名/)
   const runs = find(render(probe.WorkflowPage, page.props, ['runs']), probe.WorkflowRuns)[0]
   assert.equal(runs.props.projects, projects)
+  const task = 'a'.repeat(32)
+  const conversation = render(probe.WorkflowRuns, runs.props, [[{
+    id: '1', key: 'alpha/1', project: 'alpha', executor: 'flagscale', task, status: 'failed', platforms: [],
+  }], null, [], null, 'alpha/1'])
+  assert.equal(find(conversation, 'a')[0].props.href,
+    'http://127.0.0.1:8123/sessions?project=alpha&session=' + task)
+  assert.doesNotMatch(src, /run\.prFormat|PR 描述模板|PR description template/)
   const table = render(probe.WorkflowRuns, runs.props, [[], null, []])
   assert.ok(classes(table).has('run-list'))
   assert.equal(find(table, 'th').length, 0)

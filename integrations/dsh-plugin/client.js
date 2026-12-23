@@ -298,6 +298,16 @@ window.__ModuleLoader__.load({
         createPairTaken: 'This backend already has a task on this branch. Only one is allowed at a time; delete the existing one first.',
         createBackendGuess: 'This machine\u2019s backend was inferred from its name rather than detected, so it may be wrong.',
         wfRuns: 'Workflow runs',
+        fsSessions: 'FlagScale sessions',
+        fsActive: 'Current',
+        fsArchived: 'Archived',
+        fsRename: 'Rename',
+        fsArchive: 'Archive',
+        fsRestore: 'Restore',
+        fsSave: 'Save',
+        fsCancel: 'Cancel',
+        fsSearch: 'Search name, project, branch or ID',
+        fsEmpty: 'No matching sessions',
         launchOpen: 'New workflow',
         launchTitle: 'Configure workflow',
         wfAdapt: 'Single backend adaptation',
@@ -306,7 +316,6 @@ window.__ModuleLoader__.load({
         wfModels: 'Check the original session, then specify the approved models and test scope. No implicit device permission.',
         wfConfirm: 'Confirm scope and continue',
         wfMissing: 'Session unavailable or archived',
-        wfPR: 'PR description template',
         wfType: 'Workflow type',
         wfUpgrade: 'Upgrade',
         wfExecutor: 'Executor',
@@ -321,6 +330,7 @@ window.__ModuleLoader__.load({
         wfFlagCost: 'Starts FlagScale, creates a worktree and reserves the machine. No Harness prompt is sent.',
         launchDone: 'Submitted',
         wfOpen: 'Open session',
+        wfFlagScaleOpen: 'Open FlagScale conversation',
         wfLink: 'Link this session to the dashboard task',
         wfLinked: 'Linked to dashboard task',
         wfStatus: { waiting_approval: 'Awaiting approval', accepted: 'Accepted', missing: 'Unavailable', disconnected: 'Disconnected', interrupted: 'Interrupted', idle: 'Idle', pending: 'Pending', preparing: 'Preparing', queued: 'Queued', running: 'Running', passed: 'Passed', completed: 'Completed', failed: 'Failed', blocked: 'Blocked', paused: 'Paused', pausing: 'Pausing', cancelling: 'Cancelling', cancelled: 'Cancelled', simulated: 'Simulated', skipped: 'Skipped', ready_for_integration: 'Integration', error: 'Error', unknown: 'Unknown' },
@@ -671,6 +681,16 @@ window.__ModuleLoader__.load({
         createPairTaken: '这个后端在该分支上已经有任务了。同一时间只允许一个，请先删除已有的那个。',
         createBackendGuess: '这台机器的后端是按名称推断的，不是实际探测结果，可能不准。',
         wfRuns: 'Workflow 运行',
+        fsSessions: 'FlagScale 会话',
+        fsActive: '未归档',
+        fsArchived: '已归档',
+        fsRename: '重命名',
+        fsArchive: '归档',
+        fsRestore: '恢复',
+        fsSave: '保存',
+        fsCancel: '取消',
+        fsSearch: '搜索名称、项目、分支或会话编号',
+        fsEmpty: '暂无匹配会话',
         launchOpen: '新建 Workflow',
         launchTitle: '配置 Workflow 运行',
         wfAdapt: '单后端适配',
@@ -679,7 +699,6 @@ window.__ModuleLoader__.load({
         wfModels: '请先查看原会话，再填写确认的新增模型与测试范围。不会自动授权使用设备。',
         wfConfirm: '确认范围并继续',
         wfMissing: '原会话不可用或已归档',
-        wfPR: 'PR 描述模板',
         wfType: 'Workflow 类型',
         wfUpgrade: '版本升级',
         wfExecutor: '执行方式',
@@ -694,6 +713,7 @@ window.__ModuleLoader__.load({
         wfFlagCost: '启动 FlagScale，创建 worktree 并占用机器。不会向 Harness 重复发送任务。',
         launchDone: '已提交',
         wfOpen: '打开会话',
+        wfFlagScaleOpen: '打开 FlagScale 会话',
         wfLink: '关联到看板任务',
         wfLinked: '已关联看板任务',
         wfStatus: { waiting_approval: '待人工确认', accepted: '已接收', missing: '会话不可用', disconnected: '未连接', interrupted: '已中断', idle: '空闲', pending: '等待中', preparing: '准备中', queued: '排队中', running: '运行中', passed: '已通过', completed: '已完成', failed: '失败', blocked: '阻塞', paused: '已暂停', pausing: '暂停中', cancelling: '取消中', cancelled: '已取消', simulated: '模拟运行', skipped: '已跳过', ready_for_integration: '待汇合验收', error: '错误', unknown: '未知' },
@@ -1174,6 +1194,11 @@ window.__ModuleLoader__.load({
   .shell { width: 100%; }
   .topbar, .topright, .nwf-actions { flex-wrap: wrap; }
   .topright { gap: 7px; }
+  .fs-filters, .fs-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .fs-filters { margin-bottom: 16px; }
+  .fs-card { padding: 14px; }
+  .fs-card .flup-input, .fs-filters .flup-input { flex: 1; min-width: min(160px, 100%); }
+  .fs-entry { flex: 1 1 220px; overflow-wrap: anywhere; }
   .topright .flup-btn { font-weight: 600; min-height: 32px; padding: 5px 10px; border-radius: var(--rs); }
   .sitenav button { background: none; border: none; cursor: pointer; }
   .sitenav button:last-child { margin-left: auto; }
@@ -3857,8 +3882,7 @@ window.__ModuleLoader__.load({
           h('textarea', { id: 'fl-model-scope', maxLength: 500, value: scope, onChange: e => setScope(e.target.value) }),
           h('button', { type: 'button', className: 'btn primary', disabled: busy || !scope.trim(),
             onClick: () => request('confirm') }, t.wfConfirm)) : null,
-        notice || run.opened === 'unavailable' ? h('p', { role: 'status' }, run.opened === 'unavailable' ? t.wfMissing : notice) : null,
-        run.prFormat ? h('details', null, h('summary', null, t.wfPR), h('pre', null, run.prFormat)) : null)
+        notice || run.opened === 'unavailable' ? h('p', { role: 'status' }, run.opened === 'unavailable' ? t.wfMissing : notice) : null)
     }
 
     // A new run gets its own Session. Never reuse a blank with someone else's
@@ -3959,17 +3983,87 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function WorkflowPage({ projects, running, t }) {
+    function FlagScaleSessions({ projects, port, t }) {
+      const [rows, setRows] = React.useState(null)
+      const [archived, setArchived] = React.useState(false)
+      const [query, setQuery] = React.useState('')
+      const [edit, setEdit] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const ids = JSON.stringify(projects.map(p => p.id))
+      const endpoint = project => BASE + 'flagscale-sessions?project=' + encodeURIComponent(project)
+      React.useEffect(() => {
+        if (busy) return
+        let live = true, timer
+        async function load() {
+          try {
+            const groups = await Promise.all(JSON.parse(ids).map(async project => {
+              const data = await callJson(endpoint(project))
+              return data.sessions.map(row => ({ ...row, project, key: project + '/' + row.id }))
+            }))
+            if (live) setRows(groups.flat().sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated)))
+          } catch (err) { if (live) setError(err.message) }
+          if (live) timer = setTimeout(load, 3500)
+        }
+        load()
+        return () => { live = false; clearTimeout(timer) }
+      }, [ids, busy])
+      async function manage(row, op) {
+        setBusy(true)
+        setError('')
+        try {
+          await callJson(endpoint(row.project), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: row.id, op, ...(op === 'rename' ? { title: edit.title.trim() } : {}) }) })
+          setEdit(null)
+        } catch (err) { setError(err.message) } finally { setBusy(false) }
+      }
+      const button = (label, fn, disabled, props) => h('button', { type: 'button', className: 'btn small',
+        disabled: busy || disabled, onClick: fn, ...props }, label)
+      const visible = rows?.filter(row => row.archived === archived &&
+        [row.title, row.project, row.branch, row.id, row.model, projects.find(p => p.id === row.project)?.label]
+          .join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+      return h('section', { role: 'tabpanel' },
+        h('div', { className: 'fs-filters' },
+          [false, true].map(value => button((value ? t.fsArchived : t.fsActive) +
+            (rows ? ' · ' + rows.filter(r => r.archived === value).length : ''),
+          () => { setArchived(value); setEdit(null) }, false, { key: String(value), 'aria-pressed': value === archived,
+            className: value === archived ? 'btn small primary' : 'btn small' })),
+          h('input', { className: 'flup-input', type: 'search', value: query, placeholder: t.fsSearch,
+            'aria-label': t.fsSearch, onChange: e => setQuery(e.target.value) })),
+        error ? h('p', { role: 'alert', className: 'notice error' }, error) : null,
+        !rows ? h(Pending, { label: t.fsSessions }) : !visible.length ? h('p', { className: 'empty' }, t.fsEmpty) :
+          h('div', { className: 'run-list' }, visible.map(row => {
+            const label = projects.find(p => p.id === row.project)?.label || row.project
+            const editing = edit?.key === row.key
+            return h('article', { key: row.key, className: 'run-item fs-card' },
+              editing ? h('input', { className: 'flup-input', 'aria-label': t.fsRename, maxLength: 80,
+                value: edit.title, onChange: e => setEdit({ ...edit, title: e.target.value }) }) :
+                h('div', { className: 'fs-entry' },
+                  h('a', { target: '_blank', rel: 'noreferrer noopener',
+                    href: 'http://127.0.0.1:' + port + '/sessions?project=' + encodeURIComponent(row.project) + '&session=' + row.id },
+                  row.title || label + ' · ' + row.branch),
+                  h('div', { className: 'flup-meta' }, [row.title && label, row.title && row.branch, row.model,
+                    '#' + row.id.slice(0, 8), new Date(row.updated).toLocaleString()].filter(Boolean).join(' · '))),
+              h(Status, { value: row.status }),
+              editing ? button(t.fsSave, () => manage(row, 'rename'), !edit.title.trim()) :
+                !archived ? button(t.fsRename, () => setEdit({ key: row.key, title: row.title || '' })) : null,
+              editing ? button(t.fsCancel, () => setEdit(null)) : button(archived ? t.fsRestore : t.fsArchive,
+                () => manage(row, archived ? 'restore' : 'archive'), !archived && !row.canArchive))
+          })))
+    }
+
+    function WorkflowPage({ projects, running, port, t }) {
       const [tab, setTab] = useCached('workflow', 'tab', 'runs')
       const [chosen, choose] = useCached('workflow', 'project', null)
       const project = projects.find(row => row.id === chosen) || projects[0]
       if (!running || !project) return h('p', { className: 'empty' }, running ? t.noProjects : t.dashboardDown)
       return h('main', { className: 'flup-body' },
         h('div', { className: 'tabs-nav', role: 'tablist', 'aria-label': t.workflow },
-          [['runs', t.wfRuns], ['launch', t.launchOpen]].map(([id, label]) =>
+          [['runs', t.wfRuns], ['launch', t.launchOpen], ['flagscale', t.fsSessions]].map(([id, label]) =>
             h('button', { type: 'button', key: id, className: 'tab-btn', role: 'tab',
               'aria-selected': tab === id, onClick: () => setTab(id) }, label))),
-        tab === 'runs' ? h(WorkflowRuns, { projects, t }) : h('section', { role: 'tabpanel' },
+        tab === 'flagscale' ? h(FlagScaleSessions, { projects, port, t }) :
+          tab === 'runs' ? h(WorkflowRuns, { projects, port, t }) : h('section', { role: 'tabpanel' },
           h('p', { className: 'nwf-section-label' }, t.chooseProject),
           h('div', { className: 'nwf-proj-row' }, projects.map(row =>
             h('button', { type: 'button', key: row.id, 'aria-pressed': project.id === row.id,
@@ -4009,7 +4103,7 @@ window.__ModuleLoader__.load({
         h(LaunchWorkflowCard, { t, project, branch, branches, setBranch, status, onCreated }))
     }
 
-    function WorkflowRuns({ projects, t }) {
+    function WorkflowRuns({ projects, port, t }) {
       const [received, setRuns] = React.useState(null)
       const [observed, setObserved] = React.useState(null)
       const [repos, setRepos] = React.useState([])
@@ -4029,7 +4123,7 @@ window.__ModuleLoader__.load({
           try {
             const data = await Promise.all(JSON.parse(ids).map(async project => {
               const body = await callJson(BASE + 'workflow-runs?project=' + encodeURIComponent(project))
-              return body.runs.map((row, index) => ({ ...row, prFormat: body.prFormat, project, key: project + '/' + (row.id || index) }))
+              return body.runs.map((row, index) => ({ ...row, project, key: project + '/' + (row.id || index) }))
             }))
             if (live) { setRuns(data.flat()); setObserved(new Date().toLocaleTimeString()); setError(null) }
           } catch (failure) {
@@ -4077,6 +4171,11 @@ window.__ModuleLoader__.load({
                   [t.runHead[3], run.target], [t.runHead[4], run.base],
                   [t.runHead[7], run.backend || run.platforms.map(p => p.name).join(', ')], ['Skill', run.skill],
                 ].map(([name, value]) => h('div', { key: name }, h('dt', null, name), h('dd', { className: 'mono' }, value || '—')))),
+                run.executor === 'flagscale' && /^[a-f0-9]{32}$/.test(run.task) &&
+                  Number.isInteger(port) && port > 0 && port <= 65535 ? h('a', {
+                    className: 'btn small', target: '_blank', rel: 'noreferrer noopener',
+                    href: `http://127.0.0.1:${port}/sessions?project=${encodeURIComponent(run.project)}&session=${run.task}`,
+                  }, t.wfFlagScaleOpen) : null,
                 run.executor ? h(RunActions, { run, t }) : null,
                 run.platforms.length ? h('table', { className: 'plat-table' }, h('tbody', null, run.platforms.map(row =>
                   h('tr', { key: row.name }, h('td', null, row.name), h('td', null, h(Status, { value: row.status })))))) : null) : null)
@@ -5350,7 +5449,7 @@ window.__ModuleLoader__.load({
         !state ? h('div', { className: 'flup-body' }, h(Skeleton, { rows: 5, label: t.loading }))
           : selected === 'deploy' ? h(DeployView, { key: 'deploy', t, onDone: () => load(true) })
             : selected === 'devices' ? h(DeviceView, { key: 'devices', t, project: projects[0] || null, running })
-              : selected === 'workflow' ? h(WorkflowPage, { key: 'workflow', t, projects, running })
+              : selected === 'workflow' ? h(WorkflowPage, { key: 'workflow', t, projects, running, port: state.port })
                 : project ? h(ProjectView, { key: project.id, project, running, t })
                   : h('p', { className: 'flup-empty' }, t.noProjects),
 

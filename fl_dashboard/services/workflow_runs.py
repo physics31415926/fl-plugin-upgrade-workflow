@@ -122,7 +122,7 @@ class WorkflowRuns:
             for row in self.rows.values():
                 if row["project_id"] not in labels:
                     continue
-                if row["executor"] == "harness" and (row.get("archived") or row["status"] == "missing"):
+                if row.get("archived") or (row["executor"] == "harness" and row["status"] == "missing"):
                     continue
                 item = {k: v for k, v in row.items() if k not in ("ticket", "prompt")}
                 item.update(label=labels[row["project_id"]], platforms={})
@@ -244,6 +244,8 @@ class WorkflowRuns:
             if not row or row["project_id"] != project.id:
                 raise ValueError("运行不属于所选项目")
             if row["executor"] == "flagscale":
+                if row.get("archived"):
+                    raise ValueError("会话已归档，请先恢复会话")
                 if op != "confirm" or not row.get("task_id") or project.sessions is None:
                     raise ValueError("FlagScale 任务未就绪")
                 prompt = self.approve(row, body)
@@ -313,10 +315,11 @@ class WorkflowRuns:
 
     def refresh(self, project):
         with self.lock:
-            active = any(r["project_id"] == project.id and r.get("task_id") and
-                         r["status"] not in ("failed", "interrupted", "completed") for r in self.rows.values())
-        if active and project.sessions is not None:
-            self.observe_tasks(project, project.sessions.snapshot(compact=True).get("sessions", []))
+            active = any(r["project_id"] == project.id and r.get("task_id") for r in self.rows.values())
+            if active and project.sessions is not None:
+                manager = getattr(project.sessions, "flagscale", project.sessions)
+                if manager is not None and hasattr(manager, "workflow_statuses"):
+                    self.observe_tasks(project, manager.workflow_statuses())
 
     def observe_tasks(self, project, sessions):
         with self.lock:
@@ -325,7 +328,11 @@ class WorkflowRuns:
             for row in self.rows.values():
                 if row["project_id"] != project.id or not row.get("task_id"):
                     continue
-                observed = by_id.get(row["task_id"], {}).get("status")
+                task = by_id.get(row["task_id"], {})
+                if "archived" in task and bool(row.get("archived")) != task["archived"]:
+                    row["archived"] = task["archived"]
+                    dirty = True
+                observed = task.get("status")
                 if (observed in ("waiting_input", "completed", "idle") and row["kind"] == "version_upgrade"
                         and not row.get("approval")):
                     observed = "waiting_approval"

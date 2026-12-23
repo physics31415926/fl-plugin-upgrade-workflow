@@ -86,6 +86,7 @@ class AgentKernel:
         print(a.config.api_key[15:], flush=True)
         reasons={'limit':'', 'context':'context_pressure', 'continuations':'max_continuations',
                  'guard':'completion_gate_livelock: '+a.config.api_key,
+                 'auth-error':'llm_error: Error code: 401 - '+a.config.api_key,
                  'llm-error':'llm_error: '+a.config.api_key}
         return SimpleNamespace(stop_reason=reasons.get(a.prompt,'explicit_signal'), interrupted=a.prompt=='native-interrupted',
                                iterations=3,input_tokens=10,output_tokens=20)
@@ -273,6 +274,7 @@ class WorkerIntegrationTest(unittest.TestCase):
         for prompt, status, reason in (("exception","failed","native_error"),
                                       ("outside-kernel-error","failed","native_error"),
                                       ("llm-error","failed","llm_error"),
+                                      ("auth-error","failed","llm_auth"),
                                       ("limit","waiting_input","iteration_limit"),
                                       ("continuations","waiting_input","max_continuations"),
                                       ("context","waiting_input","context_pressure"),
@@ -531,6 +533,122 @@ class ManagerTest(unittest.TestCase):
         self.assertTrue(done["flagscale_session_id"])
         self.assertEqual(len(self.prompts), 1)
 
+    def test_connection_check_saves_only_verified_key_and_never_forwards_saved_key(self):
+        (self.package / "flagscale_agent/react/providers.py").write_text("""
+class Provider:
+    def __init__(self, key):
+        self.key = key
+    def chat_stream(self, messages, tools):
+        assert not tools and messages == [{'role':'user','content':'Reply OK.'}]
+        if self.key != 'replacement-for-test':
+            raise RuntimeError('Error code: 401 - ' + self.key)
+        yield {'type':'text','content':'OK'}
+def get_provider(provider, model, key, base, tokens):
+    return Provider(key)
+""", encoding="utf-8")
+        self.store.update({"agent_path": str(self.package)})
+        with self.assertRaisesRegex(SessionError, "401") as failed:
+            self.manager.check_connection({"api_key": "invalid-key-for-test"})
+        self.assertNotIn("invalid-key-for-test", str(failed.exception))
+        self.assertEqual(self.store.runtime()["api_key"], DUMMY_KEY)
+        with patch("subprocess.run") as runner:
+            with self.assertRaisesRegex(SessionError, "服务地址"):
+                self.manager.check_connection({"base_url": "https://other.example"})
+            runner.assert_not_called()
+        reply = self.manager.check_connection({"api_key": "replacement-for-test"})
+        self.assertEqual(reply, {"ok": True, "saved": True})
+        self.assertEqual(self.store.runtime()["api_key"], "replacement-for-test")
+        self.assertEqual(self.manager.check_connection({}), {"ok": True, "saved": False})
+        self.assertEqual(self.prompts, [])
+
+    def test_session_model_is_idle_only_and_can_follow_a_changed_default(self):
+        session = self.manager.create(dict(provider="flagscale", local_only=True, branch="main", goal="Review"))
+        sid = session["id"]
+        for invalid in (None, DUMMY_KEY, "bad id"):
+            with self.assertRaises(SessionError):
+                self.manager.set_session_model(sid, invalid)
+        with patch.dict(self.manager._get(sid), {"status": "running"}):
+            with self.assertRaises(SessionError):
+                self.manager.set_session_model(sid, "model-b")
+        self.manager.set_session_model(sid, "model-b")
+        self.store.update({"model": "new-default"})
+        self.manager.set_session_model(sid, "")
+        self.manager.start(sid)
+        self.assertEqual(self.settle(sid)["model"], "new-default")
+
+    def test_model_discovery_uses_provider_auth_without_mutating_settings(self):
+        before = self.store.snapshot()
+        with patch("fl_dashboard.agents.flagscale_adapter.http.client.HTTPSConnection") as connect:
+            conn = connect.return_value
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"data": [
+                {"id": "lab/model-A"}, {"id": "lab/model-A"}, {"id": "bad id"}, {"id": DUMMY_KEY},
+                None, "beta:2"]}).encode()
+            self.assertEqual(self.manager.list_models({})["models"], [{"id": "lab/model-A"}, {"id": "beta:2"}])
+            conn.request.assert_called_with("GET", "/v1/models", headers={
+                "x-api-key": DUMMY_KEY, "anthropic-version": "2023-06-01"})
+            draft = {"base_url": "https://new.example/compat/v1/", "llm_provider": "openai"}
+            with self.assertRaisesRegex(SessionError, "重新填写"):
+                self.manager.list_models(draft)
+            connect.assert_called_once()
+            response.read.return_value = b'{"models":["alpha"]}'
+            draft["api_key"] = "new-dummy-key"
+            self.assertEqual(self.manager.list_models(draft)["models"], [{"id": "alpha"}])
+            conn.request.assert_called_with("GET", "/compat/v1/models", headers={"Authorization": "Bearer new-dummy-key"})
+            response.read.return_value = DUMMY_KEY.encode()
+            for status in (200, 302, 401, 403, 429):
+                response.status = status
+                with self.assertRaises(SessionError) as error:
+                    self.manager.list_models({})
+                self.assertNotIn(DUMMY_KEY, str(error.exception))
+                if status == 401:
+                    self.assertIn("401", str(error.exception))
+            self.assertEqual(connect.call_count, 7)
+        self.assertEqual(self.store.snapshot(), before)
+        self.assertEqual(self.store.runtime()["api_key"], DUMMY_KEY)
+
+    def test_flagscale_archive_is_durable_read_only_and_separate_from_trash(self):
+        manager = self.manager
+        session = manager.create(dict(provider="flagscale", local_only=True, branch="main", goal="Review"))
+        sid = session["id"]
+        for status in ("starting", "running", "interrupting", "waiting_approval"):
+            with patch.dict(manager._get(sid), {"status": status}):
+                with self.assertRaises(SessionError):
+                    manager.manage_conversation(sid, "archive", {})
+        for title in (DUMMY_KEY, " ", "x"*81, "x\ny"):
+            with self.assertRaises(SessionError):
+                manager.manage_conversation(sid, "rename", {"title": title})
+        manager.manage_conversation(sid, "rename", {"title": "本地检查"})
+        with patch.object(manager, "_save", side_effect=OSError()):
+            with self.assertRaises(SessionError):
+                manager.manage_conversation(sid, "archive", {})
+        self.assertFalse(manager.conversation(sid)["archived"])
+        manager.manage_conversation(sid, "archive", {})
+        self.assertEqual(manager.allocation_sessions(), [])
+        self.assertEqual(manager.snapshot()["sessions"], [])
+        self.assertEqual(manager.snapshot()["deleted_sessions"], [])
+        with self.assertRaises(SessionError):
+            manager.start(sid)
+        with self.assertRaises(SessionError):
+            manager.message(sid, "do not start")
+        with self.assertRaises(SessionError):
+            manager.set_session_model(sid, "other")
+        reopened = FlagScaleSessionManager(self.config, self.root, self.store)
+        self.addCleanup(reopened.close)
+        view = reopened.conversation(sid)
+        self.assertTrue(view["archived"])
+        self.assertFalse(view["can_send"])
+        self.assertEqual(view["title"], "本地检查")
+        self.assertTrue(Path(session["worktree"]).is_dir())
+        reopened.manage_conversation(sid, "restore", {})
+        self.assertTrue(reopened.conversation(sid)["can_send"])
+        self.assertFalse(self.prompts)
+        reopened.delete(sid)
+        self.assertFalse(reopened.conversations())
+        with self.assertRaises(SessionError):
+            reopened.manage_conversation(sid, "restore", {})
+
     def test_web_only_workflow_without_harness_or_device(self):
         from http.client import HTTPConnection
         from fl_dashboard.projects.project_registry import ProjectContext, ProjectRegistry
@@ -547,8 +665,8 @@ class ManagerTest(unittest.TestCase):
         def request(endpoint, payload=None):
             conn = HTTPConnection("127.0.0.1", server.server_port, timeout=15)
             try:
-                conn.request("POST" if payload else "GET", endpoint + "?project=sglang",
-                             json.dumps(payload) if payload else None, {"Content-Type": "application/json"})
+                conn.request("POST" if payload is not None else "GET", endpoint + "?project=sglang",
+                             json.dumps(payload) if payload is not None else None, {"Content-Type": "application/json"})
                 res = conn.getresponse()
                 data = json.loads(res.read())
                 self.assertEqual(res.status, 200, data.get("error"))
@@ -556,17 +674,70 @@ class ManagerTest(unittest.TestCase):
             finally:
                 conn.close()
         self.assertFalse(request("/api/workflow-runs")["harness_online"])
+        self.assertNotIn("pr_format", request("/api/workflow-runs"))
+        with patch("fl_dashboard.agents.flagscale_adapter._discover_models", return_value=[{"id": "first"}]):
+            self.assertEqual(request("/api/flagscale/models", {})["models"], [{"id": "first"}])
         with patch.dict(os.environ, {"FL_FLAGSCALE_AGENT_PATH": str(self.root)}):
             session = request("/api/codex-sessions", dict(provider="flagscale", branch="main",
-                profile_id="", start=True, goal="Review the local plan",
+                profile_id="", start=True, goal="Review the local plan", session_model="first",
                 workflow=dict(request_id="a"*32, kind="version_upgrade")))
         self.assertEqual(self.settle(session["id"])["status"], "completed")
         row, = request("/api/workflow-runs")["runs"]
         self.assertEqual(row["task_id"], session["id"])
         self.assertEqual(row["status"], "waiting_approval")
         self.assertIn(str(path.resolve()), self.prompts[0])
+        endpoint = "/api/flagscale-sessions/" + session["id"]
+        view = request(endpoint)
+        self.assertEqual(view["session_model"], "first")
+        self.assertEqual(self.manager._clients[session["id"]]._settings["model"], "first")
+        default = self.store.snapshot()["model"]
+        self.assertEqual(view["default_model"], default)
+        self.assertEqual(view["id"], session["id"])
+        self.assertTrue(view["flagscale_session_id"])
+        self.assertEqual(view["messages"][0]["text"], "Review the local plan")
+        self.assertNotIn(DUMMY_KEY, json.dumps(view))
+        self.assertNotIn("worktree", view)
+        self.assertNotIn("events", view)
+        self.assertEqual(len(self.prompts), 1)
+        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        conn.request("GET", "/tasks?project=sglang&session=" + session["id"])
+        redirect = conn.getresponse()
+        self.assertEqual(redirect.status, 302)
+        self.assertEqual(redirect.getheader("Location"), "/sessions?project=sglang&session=" + session["id"])
+        conn.close()
+        request(endpoint + "/rename", {"title": "Review"})
+        request(endpoint + "/archive", {})
+        self.assertTrue(request(endpoint + "/archive", {})["archived"])
+        self.assertEqual(request("/api/workflow-runs")["runs"], [])
+        archived, = request("/api/flagscale-sessions")["sessions"]
+        self.assertTrue(archived["archived"])
+        self.assertEqual(archived["title"], "Review")
+        self.assertEqual(archived["project_id"], "sglang")
+        self.assertFalse(set(archived) & {"messages", "events", "prompt", "goal", "worktree", "api_key"})
+        self.assertEqual(request(endpoint)["messages"], view["messages"])
+        self.assertFalse(request(endpoint)["can_send"])
+        self.assertFalse(request(endpoint + "/restore", {})["archived"])
+        restored, = request("/api/workflow-runs")["runs"]
+        self.assertEqual(restored["status"], "waiting_approval")
+        self.assertEqual(restored["run_id"], row["run_id"])
+        self.assertEqual(request(endpoint + "/model", {"session_model": "second"})["session_model"], "second")
+        self.assertEqual(request(endpoint)["model"], "first")
+        self.assertEqual(len(self.prompts), 1)
+        reply = request(endpoint + "/message", {"text": "Only check the plan"})
+        self.assertEqual(reply["id"], session["id"])
+        self.assertEqual(self.settle(session["id"])["status"], "completed")
+        followup = request(endpoint)
+        self.assertEqual(followup["model"], "second")
+        self.assertEqual(self.manager._clients[session["id"]]._settings["model"], "second")
+        self.assertEqual(request(endpoint + "/model", {"session_model": ""})["session_model"], "")
+        self.assertEqual(self.store.snapshot()["model"], default)
+        self.assertIn("Only check the plan", [m["text"] for m in followup["messages"]])
+        self.assertEqual(len(self.prompts), 2)
 
     def test_distinct_provider_store_policy_and_no_secret_in_persistence(self):
+        for model in ("bad id", None, DUMMY_KEY, {"api_key": "secret"}):
+            with self.assertRaises(SessionError):
+                self.manager.create({**self.payload, "session_model": model})
         for payload in ({**self.payload,"provider":"codex"},{**self.payload,"api_key":DUMMY_KEY},
                         {**self.payload,"goal":"accidental "+DUMMY_KEY}):
             with self.assertRaises(SessionError): self.manager.create(payload)

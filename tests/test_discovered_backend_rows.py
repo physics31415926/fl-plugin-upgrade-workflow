@@ -25,8 +25,17 @@ class DiscoveredBackendRowsTests(unittest.TestCase):
         if "/pulls?" in url:
             # Deliberately return other branches too: scope must be enforced.
             return self.prs
-        if "/check-runs" in url:
-            return {"check_runs": self.checks}
+        if "/actions/runs?" in url and "head_sha=" in url:
+            if not self.checks:
+                return {"workflow_runs": []}
+            pr_sha = self.prs[0]["head"]["sha"] if self.prs else ""
+            if pr_sha and f"head_sha={pr_sha}" in url:
+                return {"workflow_runs": [{"id": 11, "name": "CI", "head_sha": pr_sha,
+                                           "status": "completed", "conclusion": "success",
+                                           "created_at": "2026-01-01T00:00:00Z"}]}
+            return {"workflow_runs": []}
+        if "/actions/runs/11/jobs" in url:
+            return {"jobs": self.checks}
         for pr in self.prs:
             if url.endswith(f"/pulls/{pr['number']}"):
                 return self.details or pr

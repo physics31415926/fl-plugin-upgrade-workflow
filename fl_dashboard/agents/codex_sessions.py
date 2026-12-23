@@ -721,13 +721,15 @@ done
             # retrying persistence must not close an active protocol connection.
             pass
 
-    def _get(self, session_id, *, include_deleted=False):
+    def _get(self, session_id, *, include_deleted=False, include_archived=False):
         if (not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id)
                 or session_id not in self._sessions):
             raise SessionError("Unknown dashboard session")
         session = self._sessions[session_id]
         if session.get("deleted_at") and not include_deleted:
             raise SessionError("Task is in the recycle bin; restore it before continuing")
+        if session.get("archived_at") and not include_archived:
+            raise SessionError("会话已归档，请先恢复会话")
         return session
 
     def _save_trash_state(self, session, deleted_at):
@@ -823,7 +825,7 @@ done
 
     def _require_new_session(self, backend, branch):
         for existing in self._sessions.values():
-            if existing.get("deleted_at"):
+            if existing.get("deleted_at") or existing.get("archived_at"):
                 continue
             if existing["backend"] == backend and existing["branch"] == branch:
                 # A completed model turn does not prove the adaptation or Gate
@@ -860,7 +862,7 @@ done
         self._resolve_executable()
         with self._lock:
             for session in self._sessions.values():
-                if session.get("deleted_at"):
+                if session.get("deleted_at") or session.get("archived_at"):
                     continue
                 if session.get("execution_owner") == "codex_desktop":
                     refresh_desktop(self, session)
@@ -876,7 +878,7 @@ done
                 "machine_profiles": list(self._profiles.values()),
                 "sessions": [self._session_view(s, compact=compact) for s in
                              sorted(self._sessions.values(), key=lambda s: s["created_at"], reverse=True)
-                             if not s.get("deleted_at")],
+                             if not s.get("deleted_at") and not s.get("archived_at")],
                 "deleted_sessions": [self._session_view(s, compact=True) for s in
                                      sorted(self._sessions.values(), key=lambda s: s.get("deleted_at", ""), reverse=True)
                                      if s.get("deleted_at")],
@@ -1213,11 +1215,11 @@ done
         """Return only the fields needed for shared machine ownership checks."""
         with self._lock:
             for session in self._sessions.values():
-                if not session.get("deleted_at"):
+                if not session.get("deleted_at") and not session.get("archived_at"):
                     refresh_desktop(self, session)
             return [{key: self._session_view(session).get(key)
                      for key in ("id", "status", "ssh_alias", "ssh_connection", "machine_reserved")}
-                    for session in self._sessions.values() if not session.get("deleted_at")]
+                    for session in self._sessions.values() if not session.get("deleted_at") and not session.get("archived_at")]
 
     def _require_free_machine(self, machine, excluding=None, message=None):
         require_free_machine(machine, self.peer_managers, excluding_manager=self,

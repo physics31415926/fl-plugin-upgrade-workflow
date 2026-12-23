@@ -2411,6 +2411,42 @@ export function apply(ctx, rawConfig) {
           sendJson(res, reply.status, result)
           return
         }
+        if (action === 'flagscale-sessions' && ['GET', 'POST'].includes(req.method)) {
+          const project = scalar(url.searchParams.get('project'))
+          if (!project || !/^[a-z][a-z0-9_-]{0,63}$/.test(project)) {
+            sendJson(res, 400, { error: 'Invalid project' }); return
+          }
+          if (!current && !adopted && !(await syncAdoption())) {
+            sendJson(res, 503, { error: 'dashboard is not running' }); return
+          }
+          // Only expose session metadata and reversible changes. Never proxy a chat transcript.
+          let path = '/api/flagscale-sessions', payload
+          if (req.method === 'POST') {
+            const data = JSON.parse(await readBody(req))
+            if (typeof data?.id !== 'string' || !/^[a-f0-9]{32}$/.test(data.id) ||
+                !['archive', 'restore', 'rename'].includes(data.op) ||
+                (data.op === 'rename' && (typeof data.title !== 'string' || data.title.length > 80))) {
+              sendJson(res, 400, { error: 'Invalid session operation' }); return
+            }
+            path += '/' + data.id + '/' + data.op
+            payload = JSON.stringify(data.op === 'rename' ? { title: data.title } : {})
+          }
+          const reply = await callUpstream(config.port, req.method, path + '?project=' + project, payload)
+          const result = JSON.parse(reply.text)
+          if (reply.status !== 200) {
+            sendJson(res, reply.status, { error: redactText(result.error, 240) || 'Session request failed' }); return
+          }
+          if (req.method === 'POST') {
+            sendJson(res, 200, { ok: true }); return
+          }
+          const sessions = result.sessions.filter(row => row.project_id === project && /^[a-f0-9]{32}$/.test(row.id))
+            .map(row => ({ id: row.id, title: redactText(row.title, 80), branch: redactText(row.branch, 200),
+              model: redactText(row.session_model || row.model, 200), status: scalar(row.status),
+              archived: row.archived === true, canArchive: row.can_archive === true,
+              updated: scalar(row.updated_at) }))
+          sendJson(res, 200, { sessions })
+          return
+        }
         if (req.method === 'GET' && action === 'workflow-runs') {
           const project = scalar(url.searchParams.get('project'))
           if (!project) { sendJson(res, 400, { error: 'project is required' }); return }
@@ -2419,8 +2455,7 @@ export function apply(ctx, rawConfig) {
             const reply = await callUpstream(config.port, 'GET', `/api/workflow-runs?project=${encodeURIComponent(project)}`)
             if (reply.status !== 200) throw new Error()
             const body = JSON.parse(reply.text)
-            sendJson(res, 200, { runs: workflowRows(body, project), online: body.harness_online === true,
-              prFormat: typeof body.pr_format === 'string' ? body.pr_format.slice(0, 5000) : '' })
+            sendJson(res, 200, { runs: workflowRows(body, project), online: body.harness_online === true })
           } catch {
             sendJson(res, 502, { error: 'cannot read workflow runs' })
           }

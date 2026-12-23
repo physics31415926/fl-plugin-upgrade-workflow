@@ -124,6 +124,8 @@ def validate_flagscale_settings(value):
               "thinking_budget": (0, 131071), "time_budget_sec": (0, 604800)}
     for name, (minimum, maximum) in ranges.items():
         number = settings[name]
+        if isinstance(number, float) and number.is_integer():
+            number = settings[name] = int(number)
         if type(number) is not int or not minimum <= number <= maximum:
             raise SessionError(f"FlagScale {name} must be an integer from {minimum} to {maximum}")
     thinking = settings["thinking_budget"]

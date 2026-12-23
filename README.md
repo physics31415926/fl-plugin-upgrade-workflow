@@ -11,7 +11,7 @@
 从 [Releases](../../releases) 下载最新 `.tgz`，在侧边栏 **插件 → 添加插件** 里填绝对路径安装，或命令行：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.13.2.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.14.0.tgz
 ```
 
 依赖：本机有 **Python 3.11+** 和 **Git**（纯标准库，无需 pip 依赖，无需 GPU）。
@@ -119,6 +119,8 @@ python scripts/setup_flagscale_agent.py --install-schedule  # 注册每日自动
 
 在看板的任务页（`/sessions`）打开 **FlagScale Agent 本机 API 配置**，填写 API key、模型、Base URL 和 API 协议（Anthropic / OpenAI 兼容）。Key 由 Windows DPAPI 加密保存在本机，不回填、不落日志。
 
+填写服务地址和密钥后，点击「默认模型」可自动从 `/v1/models` 探测可用模型列表，也可手动输入模型 ID（服务不提供列表时）。点击「验证并保存」会向模型服务发送一条简短测试消息，验证连通性后保存配置；验证会产生少量模型费用。更换服务地址时必须重新填写密钥。
+
 **仅网页 + 仅大模型 API 部署**（不需要 Harness 或 Codex CLI）：展开面板内的「本地路径」折叠项，分别填写：
 
 | 字段 | 说明 | 留空行为 |
@@ -129,6 +131,14 @@ python scripts/setup_flagscale_agent.py --install-schedule  # 注册每日自动
 这两个字段为空时不影响标准 Harness/Codex 部署，只在独立 Web 部署中才需要填写。
 
 Windows 下 worker 自动为上游的 Unix `fcntl.flock` 会话锁提供真实文件锁兼容；不改安装包，不禁用并发锁。
+
+### 会话管理
+
+「FlagScale 会话」列出所有项目的会话，可按名称、项目、分支或编号搜索。点击名称打开对话，支持跟进（FlagScale 创建新执行轮次，复用原工作目录和上下文）。
+
+新建 Workflow 时可单独为该会话指定模型；已有会话可在对话输入框下方切换下一轮模型，选「跟随默认模型」恢复使用本机默认值。切换不会启动任务或影响其他会话。
+
+执行结束后可以归档会话：归档保留消息和工作目录，从两端的 Workflow 运行列表隐藏，并允许在同一分支和 backend 新建会话。归档不停止远程进程或清理磁盘。切换「已归档」可只读浏览历史。恢复会话后工作流记录重新显示，不会自动重新执行任务。此外支持随时重命名会话。
 
 ---
 

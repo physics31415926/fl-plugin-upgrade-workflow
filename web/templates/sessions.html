@@ -224,6 +224,45 @@
       .run-metrics .refresh-ts{display:none;}
     }
   </style>
+  <style>
+    [hidden]{display:none!important}
+    .fs-chat{max-width:920px;margin:0 auto}
+    .fs-head,.fs-footer,.fs-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+    .fs-head,.fs-footer{justify-content:space-between}
+    .fs-head h2{margin:0;font-size:17px}
+    .fs-head h2,.fs-entry{overflow-wrap:anywhere;min-width:0}
+    .fs-index{display:grid;gap:10px;margin-top:16px}
+    .fs-row{padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--rs)}
+    .fs-entry{flex:1 1 240px;text-decoration:none;color:var(--ink);font-weight:650}
+    .fs-entry:hover{color:var(--accent)}
+    .fs-entry small{display:block;color:var(--muted);margin-top:6px;font-weight:400;line-height:1.6}
+    .fs-controls .btn[aria-pressed=true]{background:var(--a-soft);color:var(--accent);border-color:var(--accent)}
+    #fs-search{padding:8px 12px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel);color:var(--ink);width:min(320px,100%)}
+    .fs-meta{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin:10px 0 18px}
+    .fs-history{display:grid;gap:18px;max-height:54vh;min-height:180px;overflow-y:auto;padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
+    .fs-message{min-width:0;justify-self:start;width:fit-content;max-width:93%}
+    .fs-message.user{justify-self:end}
+    .fs-message small{color:var(--muted);display:block;margin-bottom:4px}
+    .fs-message p{margin:0;padding:10px 14px;border-radius:10px;background:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere}
+    .fs-message.user p{background:var(--a-soft)}
+    .fs-message.error p{color:var(--err);background:var(--err-bg)}
+    .fs-chat textarea{box-sizing:border-box;width:100%;margin:14px 0 6px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);resize:vertical}
+    .fs-settings{padding:22px;max-width:min(490px,94vw);width:100%;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);box-shadow:var(--shadow)}
+    .fs-settings::backdrop{background:#14203b66}
+    .fs-settings h2{margin:0;font-size:17px}
+    .fs-settings .field{margin:14px 0}
+    .fs-settings .field input,.fs-settings .field select{width:100%;border:1px solid var(--line);border-radius:var(--rs);padding:8px 10px;background:var(--soft);color:var(--ink);font-size:13px}
+    .btn.model-trigger{justify-content:space-between;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+    .model-trigger::after{content:'▾';color:var(--muted);margin-left:8px}
+    .model-list{display:grid;gap:3px;max-height:min(45vh,360px);overflow:auto;margin-top:10px}
+    .model-option{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;overflow-wrap:anywhere;cursor:pointer;padding:10px;border:0;border-radius:var(--rs);font:inherit;font-size:13px;background:transparent;color:var(--ink)}
+    .model-option:hover,.model-option:focus-visible{background:var(--soft)}
+    .model-option[aria-pressed=true]{color:var(--accent);background:var(--a-soft);font-weight:650}
+    .model-option[aria-pressed=true]::after{content:'✓'}
+    #model-status{font-size:12px;color:var(--muted)}
+    #model-status.error{color:var(--err)}
+    @media(max-width:660px){.topbar{flex-wrap:wrap;gap:6px}.fs-history{padding:12px}.fs-footer .fs-meta{margin:0}}
+  </style>
 </head>
 <body>
 <div class="shell">
@@ -234,6 +273,7 @@
       <span>Plugin-Workflow</span>
     </div>
     <div class="topright">
+      <button type="button" class="btn small" id="fs-settings-open">FlagScale 设置</button>
       <button type="button" class="btn small" id="check-update">检查更新</button>
     </div>
   </header>
@@ -242,10 +282,79 @@
   <!-- ── Unified site navigation ────────────────────────────────────────── -->
   <nav class="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions" class="current" aria-current="page">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
 
+  <dialog class="fs-settings" id="fs-settings" aria-labelledby="fs-settings-title">
+    <div class="fs-head">
+      <h2 id="fs-settings-title">FlagScale 模型连接</h2>
+      <button type="button" class="btn small" id="fs-settings-close">关闭</button>
+    </div>
+    <p class="fs-meta">本机项目共用此配置。验证时仅向下方服务发送一条简短测试消息，不包含项目内容，不执行工具。可能产生少量模型费用。</p>
+    <div class="field"><label for="fs-provider">接口协议</label><select id="fs-provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></div>
+    <div class="field"><label for="fs-url">服务地址</label><input type="url" id="fs-url" autocomplete="off"></div>
+    <div class="field"><label for="fs-key">API Key</label><input type="password" id="fs-key" autocomplete="new-password" maxlength="4096" spellcheck="false"></div>
+    <div class="field"><label for="fs-model">默认模型</label><button type="button" class="btn model-trigger" id="fs-model" aria-haspopup="dialog" disabled>选择模型</button></div>
+    <div id="fs-check-result" class="notice" role="status" hidden></div>
+    <div class="fs-controls"><button type="button" class="btn primary" id="fs-verify">验证并保存</button><span class="hint">验证失败时保留原配置</span></div>
+  </dialog>
+  <dialog class="fs-settings" id="model-picker" aria-labelledby="model-title">
+    <div class="fs-head">
+      <h2 id="model-title">选择模型</h2>
+      <button type="button" class="btn small" id="model-close">关闭</button>
+    </div>
+    <div class="field"><input type="search" id="model-search" aria-label="搜索或输入模型 ID" placeholder="搜索或输入模型 ID" maxlength="200" autocomplete="off" spellcheck="false"></div>
+    <div class="fs-head">
+      <span id="model-status" role="status"></span>
+      <button type="button" class="btn small" id="model-refresh">重新探测</button>
+    </div>
+    <div class="model-list" id="model-list" aria-label="可用模型"></div>
+  </dialog>
+  <dialog id="fs-rename-dialog" class="fs-settings" aria-labelledby="fs-rename-title">
+    <form id="fs-rename-form">
+      <h2 id="fs-rename-title">重命名会话</h2>
+      <div class="field"><label for="fs-name">会话名称</label><input id="fs-name" required maxlength="80" autocomplete="off"></div>
+      <div class="fs-controls"><button class="btn primary">保存</button><button type="button" id="fs-cancel-name" class="btn">取消</button></div>
+    </form>
+  </dialog>
+  <section id="fs-chat" class="fs-chat" aria-labelledby="fs-title" hidden>
+    <div class="fs-head">
+      <div class="fs-controls"><a id="fs-back" href="/sessions" class="btn small">← 返回工作流</a><h2 id="fs-title">FlagScale 会话</h2><span class="pill" id="fs-status"></span></div>
+      <div class="fs-controls">
+        <a class="btn small" href="/sessions#tab-flagscale">会话列表</a>
+        <button class="btn small" id="fs-rename" disabled>重命名</button>
+        <button class="btn small" id="fs-archive" disabled>归档</button>
+        <button type="button" class="btn small" id="fs-refresh">刷新</button>
+      </div>
+    </div>
+    <div class="fs-meta" id="fs-meta"></div>
+    <div id="fs-history" class="fs-history" role="log" aria-label="最近会话消息"></div>
+    <div id="fs-notice" class="notice" role="status" hidden></div>
+    <textarea id="fs-text" aria-label="发送给 FlagScale" rows="3" maxlength="12000" placeholder="输入跟进要求，Ctrl + Enter 发送" disabled></textarea>
+    <p id="fs-readonly" class="fs-meta" hidden>已归档，仅可查看历史消息。恢复后可继续对话，不会自动执行任务。</p>
+    <div class="fs-footer" id="fs-composer">
+      <button type="button" class="btn small model-trigger" id="chat-model" aria-haspopup="dialog" title="切换此会话下一轮使用的模型" disabled>选择模型</button>
+      <div class="fs-controls">
+        <button class="btn small" id="fs-fix" hidden>检查模型连接</button>
+        <button class="btn small" id="fs-retry" hidden>重试上一轮</button>
+        <button class="btn small" id="fs-stop" hidden>停止</button>
+        <button class="btn primary" id="fs-send" disabled>发送</button>
+      </div>
+    </div>
+  </section>
   <div class="tabs-nav" role="tablist" aria-label="工作区">
     <button class="tab-btn" role="tab" aria-selected="true"  aria-controls="panel-workflow"     id="tab-workflow">Workflow 运行</button>
     <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-new-workflow" id="tab-new-workflow">新建 Workflow</button>
+    <button class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-flagscale" id="tab-flagscale">FlagScale 会话</button>
   </div>
+  <section id="panel-flagscale" class="tab-panel" role="tabpanel" aria-labelledby="tab-flagscale" hidden>
+    <div class="fs-head">
+      <div class="fs-controls">
+        <button class="btn small" aria-pressed="true" id="fs-current">未归档</button>
+        <button class="btn small" aria-pressed="false" id="fs-archived">已归档</button>
+      </div>
+      <input type="search" id="fs-search" placeholder="搜索名称、项目、分支或会话编号" aria-label="搜索 FlagScale 会话">
+    </div>
+    <div id="fs-list-notice" class="notice" role="status" hidden></div>
+    <div id="fs-list" class="fs-index"></div>
+  </section>
 
   <!-- ── PANEL 1: Workflow runs (grouped by type) ───────────────────────── -->
   <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" class="tab-panel">
@@ -314,6 +423,10 @@
           <select id="nwf-executor"><option value="harness">Harness 原生会话</option><option value="flagscale">FlagScale</option></select>
           <span class="hint" id="nwf-executor-hint"></span>
         </div>
+        <div class="field" id="nwf-model-field" hidden>
+          <label for="nwf-model">会话模型</label>
+          <button type="button" class="btn model-trigger" id="nwf-model" aria-haspopup="dialog">跟随默认模型</button>
+        </div>
         <div class="field">
           <label>运行模式</label>
           <label class="toggle-row">
@@ -381,7 +494,7 @@
   }
   tabBtns.forEach(b => b.addEventListener('click', () => switchTab(b.id)));
   const initHash = location.hash.slice(1);
-  switchTab(tabBtns.some(b => b.id === initHash) ? initHash : 'tab-workflow');
+  if (!params.get('session')) switchTab(tabBtns.some(b => b.id === initHash) ? initHash : 'tab-workflow');
 
   /* ── Status helpers ────────────────────────────────────────────────────── */
   const S_NAME = {
@@ -492,7 +605,6 @@
     return item;
   }
 
-  let prFormat = '';
   let harnessOnline = false;
   const scopeDrafts = new Map();
   function runKey(run) { return JSON.stringify([run.project_id,run.executor,run.run_id]); }
@@ -568,7 +680,6 @@
   function agentDetail(run) {
     const drawer = $('wf-drawer');
     const key = runKey(run);
-    const keepPR = drawer.querySelector('details')?.open || false;
     const info = el('div', 'drawer-grid');
     for (const [name,value] of [['项目',run.label],['执行方式',run.executor],['目标分支',run.branch],
       ['运行编号',run.run_id],['目标版本',run.target_vllm_ref],['插件基线',run.plugin_base_sha],['Skill',run.skill],['状态',sName(run.status)],['创建时间',new Date(run.started_at).toLocaleString()],
@@ -597,9 +708,13 @@
       if (!harnessOnline) status.textContent='Harness 未连接。请打开已安装新版插件的桌面端。';
       else status.textContent=({unavailable:'会话不存在、已归档或不属于该项目。',opened:'已在 Harness 打开原会话。',pending:'正在打开…',expired:'打开请求已过期。'})[run.open_result] || '会话空闲不代表验收通过。';
     } else if (run.task_id) {
-      const a=el('a','btn small','查看 FlagScale 任务');
-      a.href='/tasks?project='+encodeURIComponent(run.project_id)+'&session='+encodeURIComponent(run.task_id);
+      const a=el('a','btn small','打开 FlagScale 会话');
+      a.href=conversationUrl(run.project_id,run.task_id);
       drawer.append(a);
+      const archive=el('button','btn small','归档会话');
+      archive.disabled=['running','starting','interrupting','queued'].includes(run.status);
+      archive.onclick=()=>manageSession({id:run.task_id,project_id:run.project_id},'archive',{},'wf-notice');
+      drawer.append(archive);
     }
     drawer.append(status);
     if (run.status==='waiting_approval' && !run.approval) {
@@ -614,8 +729,6 @@
         return {confirmed:true,scope:input.value.trim()};
       });
     }
-    const pr=el('details');pr.open=keepPR;
-    pr.append(el('summary','','PR 描述模板'),el('pre','',prFormat));drawer.append(pr);
   }
 
   function renderWfDetail(run) {
@@ -701,7 +814,6 @@
         wfSelected=index===-1?null:index;
         if (index===-1) $('wf-drawer').hidden=true;
       }
-      prFormat=data.pr_format||'';
       harnessOnline=data.harness_online===true;
       showExecutorHint();
       plans=data.plans||{};
@@ -732,80 +844,329 @@
     }
   }
 
-  /* ── Tasks panel ───────────────────────────────────────────────────────── */
-  let allSessions  = [];
-  let selectedTask = null;
-
-  function taskPill(s) {
-    const labels = { prepared:'已准备', running:'运行中', starting:'启动中',
-      waiting_input:'等待输入', waiting_approval:'等待授权',
-      completed:'已完成', failed:'失败', interrupted:'已中断', disconnected:'断线' };
-    const p = el('span', 'pill ' + (S_PILL[s]||'idle'));
-    p.textContent = labels[s] || s || '未知'; return p;
+  // FlagScale conversations live in the workflow page. Do not load the fleet,
+  // task inventory or another project's sessions while reading a conversation.
+  const chatId=params.get('session');
+  function conversationUrl(project,id) {
+    return '/sessions?'+new URLSearchParams({project,session:id});
   }
-
-  function renderTaskCard(session) {
-    const card = el('div', 'session-card' + (selectedTask===session.id?' selected':''));
-    const top  = el('div', 'sc-top');
-    const name = el('strong');
-    name.textContent = session.name || (BACKEND_LABEL[session.backend]||session.backend||'') + ' 升级任务';
-    top.append(name, taskPill(session.status));
-    const sub = el('div', 'sc-sub');
-    sub.textContent = [session.branch, session.ssh_alias,
-      PROVIDER_NAME[session.provider]||session.provider].filter(Boolean).join(' · ');
-    card.append(top, sub);
-    card.addEventListener('click', () => { selectedTask = session.id; renderTaskList(); renderTaskDetail(session); });
-    return card;
+  let sessionRows=[],showArchived=false,listRequest=0,managing=false,renameTarget=null;
+  function sessionStatus(row) {
+    return ({waiting_input:'等待输入',prepared:'已准备',interrupting:'正在停止'})[row.status]||sName(row.status);
   }
-
-  function renderTaskList() {
-    const q  = ($('task-search').value  || '').toLowerCase();
-    const sf = $('task-status').value  || '';
-    const af = $('task-agent').value   || '';
-    const list = $('session-list');
-    const filtered = allSessions.filter(s => {
-      if (s.deleted_at) return false;
-      if (sf && s.status !== sf) return false;
-      if (af && s.provider !== af) return false;
-      if (q) {
-        const hay = [(s.name||''),(s.branch||''),(s.ssh_alias||''),(s.backend||'')].join(' ').toLowerCase();
-        if (!hay.includes(q)) return false;
+  function renderSessions() {
+    const query=$('fs-search').value.trim().toLowerCase();
+    const archivedCount=sessionRows.filter(row=>row.archived).length;
+    $('fs-current').textContent='未归档 · '+(sessionRows.length-archivedCount);
+    $('fs-archived').textContent='已归档 · '+archivedCount;
+    $('fs-current').setAttribute('aria-pressed',String(!showArchived));
+    $('fs-archived').setAttribute('aria-pressed',String(showArchived));
+    const cards=[];
+    for (const row of sessionRows) {
+      if (row.archived!==showArchived || ![row.title,row.label,row.project_id,row.branch,row.id,row.model]
+          .join(' ').toLowerCase().includes(query)) continue;
+      const card=el('article','fs-head fs-row');
+      const link=el('a','fs-entry',row.title||row.label+' · '+row.branch);
+      link.href=conversationUrl(row.project_id,row.id);
+      const date=new Date(row.archived_at||row.updated_at).toLocaleString('zh-CN',{hour12:false});
+      link.append(el('small','',[row.title && row.label,row.title && row.branch,row.session_model||row.model,
+        '#'+row.id.slice(0,8),date].filter(Boolean).join(' · ')));
+      const controls=el('div','fs-controls');
+      controls.append(el('span','pill '+(S_PILL[row.status]||'idle'),sessionStatus(row)));
+      if (!row.archived) {
+        const rename=el('button','btn small','重命名');
+        rename.onclick=()=>renameSession(row);
+        controls.append(rename);
       }
-      return true;
-    });
-    list.innerHTML = '';
-    if (!filtered.length) {
-      const e = el('div', 'empty');
-      e.innerHTML = '<strong>暂无任务</strong>当前筛选无结果，或尚未创建任务。';
-      list.append(e); return;
+      const toggle=el('button','btn small',row.archived?'恢复':'归档');
+      toggle.disabled=!row.archived && !row.can_archive;
+      if(toggle.disabled)toggle.title='请在执行结束后归档';
+      toggle.onclick=()=>manageSession(row,row.archived?'restore':'archive');
+      controls.append(toggle);
+      card.append(link,controls);
+      cards.push(card);
     }
-    list.replaceChildren(...filtered.map(renderTaskCard));
+    $('fs-list').replaceChildren(...(cards.length?cards:[el('p','empty',query?'没有匹配的会话':showArchived?'暂无已归档会话':'暂无未归档会话')]));
   }
+  async function loadSessions() {
+    const revision=++listRequest;
+    try {
+      const data=await req('/api/flagscale-sessions');
+      if(revision!==listRequest)return;
+      if(JSON.stringify(sessionRows)!==JSON.stringify(data.sessions)||!$('fs-list').childElementCount){
+        sessionRows=data.sessions;renderSessions();
+      }
+    } catch(e) {if(revision===listRequest)notice('fs-list-notice',e.message,true);}
+  }
+  function renameSession(row) {
+    renameTarget=row;
+    $('fs-name').value=row.title||'';
+    $('fs-rename-dialog').showModal();
+    $('fs-name').select();
+  }
+  $('fs-cancel-name').onclick=()=>$('fs-rename-dialog').close();
+  $('fs-rename-form').onsubmit=e=>{
+    e.preventDefault();
+    const title=$('fs-name').value.trim();
+    if (!title) return;
+    $('fs-rename-dialog').close();
+    manageSession(renameTarget,'rename',{title});
+  };
+  async function manageSession(row,action,body={},noticeId=chatId?'fs-notice':'fs-list-notice') {
+    if (managing || chatBusy) return;
+    managing=true;listRequest++;
+    if (chatId) {chatBusy=true;chatRevision++;chatButtons();}
+    notice(noticeId,'正在保存…');
+    try {
+      const result=await post('/api/flagscale-sessions/'+row.id+'/'+action,row.project_id||projectId,body);
+      if (chatId) paintConversation({...chatState,...result});
+      else {
+        if (!$('panel-flagscale').hidden) await loadSessions();
+        await fetchWorkflow();
+      }
+      notice(noticeId,({archive:'已归档，可在「FlagScale 会话 → 已归档」中恢复。',restore:'已恢复会话，未启动任务。',rename:'已更新会话名称。'})[action]);
+    } catch(e) {notice(noticeId,e.message,true);}
+    finally {managing=false;if(chatId){chatBusy=false;chatButtons();}}
+  }
+  $('fs-search').oninput=renderSessions;
+  $('fs-current').onclick=()=>{showArchived=false;renderSessions();};
+  $('fs-archived').onclick=()=>{showArchived=true;renderSessions();};
+  $('tab-flagscale').onclick=loadSessions;
+  $('tab-workflow').onclick=fetchWorkflow;
+  $('fs-rename').onclick=()=>renameSession(chatState);
+  $('fs-archive').onclick=()=>manageSession(chatState,chatState.archived?'restore':'archive');
+  const fsSettings=$('fs-settings');
+  let settingsProject='',savedSettings=null;
+  const picker=$('model-picker'),search=$('model-search'),modelList=$('model-list');
+  let discovery=0,modelTarget=null,catalog=[],defaultModel='';
+  function setModel(button,value,base=defaultModel) {
+    button.value=value;
+    button.textContent=value || (base?'默认 · '+base:'跟随默认模型');
+  }
+  function renderModels() {
+    const query=search.value.trim(), current=modelTarget.value;
+    modelList.replaceChildren();
+    function option(value,label) {
+      const button=el('button','model-option',label);
+      button.type='button';
+      button.setAttribute('aria-pressed',String(value===current));
+      button.onclick=()=>{
+        const target=modelTarget;
+        picker.close();
+        if (target.id==='chat-model') {
+          if (current!==value) chatAction('model',false,value);
+        } else setModel(target,value);
+      };
+      modelList.append(button);
+    }
+    if (!query && modelTarget.id!=='fs-model') option('','跟随默认模型'+(defaultModel?' · '+defaultModel:''));
+    const matches=catalog.filter(id=>id.toLowerCase().includes(query.toLowerCase()));
+    for (const id of matches) option(id,id);
+    if (/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(query) && !catalog.includes(query)) {
+      option(query,'手动使用 '+query);
+    }
+    if (!modelList.childElementCount && !$('model-refresh').disabled)
+      modelList.append(el('span','hint',query?'请输入有效的模型 ID':'可直接在搜索框输入模型 ID'));
+    modelList.scrollTop=0;
+  }
+  async function discoverModels() {
+    const revision=++discovery, status=$('model-status'),refresh=$('model-refresh');
+    const settings=modelTarget.id==='fs-model';
+    const project=settings?settingsProject:chatId?projectId:nwfSelectedId;
+    const body={};
+    if (settings) {
+      body.llm_provider=$('fs-provider').value;
+      body.base_url=$('fs-url').value.trim();
+      const key=$('fs-key').value.trim();
+      if (key) body.api_key=key;
+    }
+    refresh.disabled=true;
+    status.className='';
+    status.textContent='正在探测可用模型…';
+    catalog=[];
+    renderModels();
+    try {
+      if (settings && !body.api_key && (!savedSettings.configured || body.base_url!==savedSettings.base_url))
+        throw new Error('请先为此服务填写 API Key');
+      const data=await post('/api/flagscale/models',project,body);
+      if (revision!==discovery) return;
+      catalog=data.models.map(item=>item.id);
+      defaultModel=data.default_model;
+      status.textContent='已探测到 '+catalog.length+' 个模型';
+    } catch(e) {
+      if (revision!==discovery) return;
+      status.className='error';
+      status.textContent=e.message+'，也可手动输入模型 ID';
+    } finally {
+      if (revision===discovery) {refresh.disabled=false;renderModels();}
+    }
+  }
+  for (const id of ['fs-model','chat-model','nwf-model']) {
+    $(id).onclick=()=>{
+      modelTarget=$(id);
+      $('model-title').textContent=id==='fs-model'?'选择本机默认模型':'选择会话模型';
+      search.value='';
+      picker.showModal();
+      search.focus();
+      discoverModels();
+    };
+  }
+  $('model-close').onclick=()=>picker.close();
+  picker.onclose=()=>{discovery++;};
+  $('model-refresh').onclick=discoverModels;
+  search.oninput=renderModels;
+  search.onkeydown=e=>{
+    if (e.isComposing) return;
+    if (e.key==='ArrowDown') {e.preventDefault();modelList.querySelector('button')?.focus();}
+    if (e.key==='Enter' && search.value.trim() && !$('model-refresh').disabled)
+      modelList.querySelector('button')?.click();
+  };
+  modelList.onkeydown=e=>{
+    if (e.key==='ArrowDown' || e.key==='ArrowUp') {
+      e.preventDefault();
+      (e.key==='ArrowDown'?e.target.nextElementSibling:e.target.previousElementSibling||search)?.focus();
+    }
+  };
+  async function readSettings(project) {
+    const data=await req('/api/agent-settings?provider=flagscale'+(project?'&project='+encodeURIComponent(project):''));
+    return data.settings||data;
+  }
+  async function openModelSettings() {
+    settingsProject=chatId ? projectId : nwfSelectedId || projectId;
+    savedSettings=null;
+    $('fs-model').disabled=$('fs-verify').disabled=true;
+    $('fs-key').value='';
+    fsSettings.showModal();
+    notice('fs-check-result','正在读取本机配置…');
+    try {
+      savedSettings=await readSettings(settingsProject);
+      $('fs-provider').value=savedSettings.llm_provider||'anthropic';
+      $('fs-url').value=savedSettings.base_url||'';
+      setModel($('fs-model'),savedSettings.model);
+      $('fs-key').placeholder=savedSettings.configured?'留空使用已保存的密钥':'填入此服务的 API Key';
+      notice('fs-check-result','');
+      $('fs-model').disabled=$('fs-verify').disabled=false;
+    } catch(e) {notice('fs-check-result',e.message,true);}
+  }
+  $('fs-settings-open').onclick=$('fs-fix').onclick=openModelSettings;
+  $('fs-settings-close').onclick=()=>fsSettings.close();
+  fsSettings.onclose=()=>{$('fs-key').value='';};
+  $('fs-verify').onclick=async()=>{
+    if (!savedSettings || $('fs-verify').disabled) return;
+    const changes={};
+    for (const [key,id] of [['llm_provider','fs-provider'],['base_url','fs-url'],['model','fs-model']]) {
+      const value=$(id).value.trim();
+      if (value!==savedSettings[key]) changes[key]=value;
+    }
+    const key=$('fs-key').value.trim();
+    if (key) changes.api_key=key;
+    if (!key && (changes.base_url!==undefined || !savedSettings.configured)) {
+      notice('fs-check-result','请为该服务填写 API Key。',true);return;
+    }
+    $('fs-key').value='';
+    fsSettings.querySelectorAll('button,input,select').forEach(e=>e.disabled=true);
+    fsSettings.oncancel=e=>e.preventDefault();
+    notice('fs-check-result','正在通过 FlagScale 验证模型连接…');
+    try {
+      const result=await post('/api/flagscale/check',settingsProject,changes);
+      delete changes.api_key;
+      Object.assign(savedSettings,changes,{configured:true});
+      defaultModel=savedSettings.model;
+      setModel($('nwf-model'),$('nwf-model').value);
+      if (chatId) setModel($('chat-model'),chatState?.session_model||'');
+      $('fs-key').placeholder='留空使用已保存的密钥';
+      notice('fs-check-result',result.saved?'连接成功，已保存到本机。':'连接成功，当前配置可用。');
+      if (chatId) notice('fs-notice','模型连接已验证。可以重试上一轮，或输入新的跟进要求。');
+    } catch(e) {notice('fs-check-result',e.message,true);}
+    finally {
+      fsSettings.oncancel=null;
+      fsSettings.querySelectorAll('button,input,select').forEach(e=>e.disabled=false);
+    }
+  };
 
-  function renderTaskDetail(session) {
-    const d = $('session-detail'); d.hidden = false;
-    const provider = PROVIDER_NAME[session.provider] || session.provider || '—';
-    const plan = Array.isArray(session.plan) ? session.plan : [];
-    const planHtml = plan.length
-      ? '<ol style="margin:10px 0 0;padding-left:20px;font-size:12px">'
-        + plan.map(s => `<li>${esc(s.step||String(s))}</li>`).join('')+'</ol>' : '';
-    const prog = session.progress_summary || '';
-    d.innerHTML = `
-      <dl class="meta-grid">
-        <div><dt>状态</dt><dd>${taskPill(session.status).outerHTML}</dd></div>
-        <div><dt>执行 Agent</dt><dd>${esc(provider)}</dd></div>
-        <div><dt>基线分支</dt><dd class="mono">${esc(session.branch||'—')}</dd></div>
-        <div><dt>验证机器</dt><dd>${esc(session.ssh_alias||'待配置')}</dd></div>
-        <div><dt>工作分支</dt><dd class="mono">${esc(session.work_branch||'准备中')}</dd></div>
-        <div><dt>会话 ID</dt><dd class="mono">${esc(session.thread_id||session.id||'—')}</dd></div>
-      </dl>
-      ${session.dsh_session_id ? `<p style="margin:10px 0 0;font-size:12px">关联 Agent 会话：<span class="mono">${esc(session.dsh_session_id)}</span></p>` : ''}
-      ${prog ? `<p style="font-size:12px;color:var(--muted);margin:0 0 8px">${esc(prog)}</p>` : ''}
-      ${planHtml}
-      <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
-        <a href="${projectUrl('/tasks?session='+encodeURIComponent(session.id))}" class="btn small">在任务工作台中查看</a>
-      </div>`;
+  let chatBusy=false,chatLoading=false,chatRevision=0,chatState=null,chatLog='';
+  function chatButtons() {
+    const sendable=Boolean(chatState?.can_send);
+    const archived=Boolean(chatState?.archived);
+    $('fs-rename').hidden=archived;
+    $('fs-rename').disabled=chatBusy || !chatState;
+    $('fs-archive').textContent=archived?'恢复会话':'归档';
+    $('fs-archive').disabled=chatBusy || (!archived && !chatState?.can_archive);
+    $('fs-readonly').hidden=!archived;
+    $('fs-text').hidden=$('fs-composer').hidden=archived;
+    $('chat-model').disabled=chatBusy || !sendable;
+    $('fs-send').disabled=chatBusy || !sendable || !$('fs-text').value.trim();
+    $('fs-text').disabled=chatBusy || !chatState;
+    $('fs-stop').hidden=!['running','starting'].includes(chatState?.status);
+    $('fs-retry').hidden=chatState?.status!=='failed';
+    $('fs-fix').hidden=chatState?.status!=='failed';
+    for (const id of ['fs-stop','fs-retry','fs-refresh']) $(id).disabled=chatBusy;
   }
+  function paintConversation(data) {
+    if (data.id!==chatId) throw new Error('会话编号不匹配');
+    chatState=data;
+    $('fs-status').className='pill '+(S_PILL[data.status]||'idle');
+    $('fs-title').textContent=data.title||'FlagScale 会话';
+    $('fs-status').textContent=data.archived?'已归档':sessionStatus(data);
+    defaultModel=data.default_model;
+    setModel($('chat-model'),data.session_model||'');
+    $('fs-meta').textContent=[projectId,data.branch,data.model && (data.can_send||data.archived?'上轮模型 ':'执行模型 ')+data.model,data.local_only?'本地执行':'',
+      data.flagscale_session_id && '原生会话 '+data.flagscale_session_id].filter(Boolean).join(' · ');
+    const next=JSON.stringify(data.messages);
+    if (next!==chatLog) {
+      const host=$('fs-history');
+      const nearEnd=host.scrollHeight-host.scrollTop-host.clientHeight<64;
+      const nodes=data.messages.map(message=>{
+        const node=el('article','fs-message '+message.role);
+        const name=({user:'你',assistant:'FlagScale',tools:'工具',error:'执行失败'})[message.role]||'提示';
+        const at=message.at?' · '+new Date(message.at).toLocaleTimeString('zh-CN',{hour12:false}):'';
+        node.append(el('small','',name+at),el('p','',message.text));
+        return node;
+      });
+      host.replaceChildren(...(nodes.length?nodes:[el('p','fs-meta','暂无消息')]));
+      if (nearEnd || !chatLog) host.scrollTop=host.scrollHeight;
+      chatLog=next;
+    }
+    chatButtons();
+  }
+  async function loadConversation() {
+    if (chatBusy || chatLoading) return;
+    const revision=chatRevision;
+    chatLoading=true;
+    try {
+      if (!/^[a-f0-9]{32}$/.test(chatId)) throw new Error('会话编号无效');
+      const data=await req(projectUrl('/api/flagscale-sessions/'+chatId));
+      if (revision===chatRevision) paintConversation(data);
+    } catch(e) {if(revision===chatRevision)notice('fs-notice',e.message,true);}
+    finally {chatLoading=false;}
+  }
+  async function chatAction(action,retry=false,model='') {
+    if (chatBusy || !chatState) return;
+    const body={};
+    if (action==='model') body.session_model=model;
+    if (action==='message') {
+      if (!chatState.can_send) return;
+      body.text=retry?'重试上一轮未完成的请求。遵守原任务范围和设备限制，先核对已有进度，不重复执行已完成的操作。':$('fs-text').value.trim();
+      if (!body.text) return;
+    }
+    chatBusy=true;chatRevision++;chatButtons();
+    notice('fs-notice','正在提交…');
+    try {
+      const data=await post('/api/flagscale-sessions/'+chatId+'/'+action,projectId,body);
+      if (action==='message' && !retry) $('fs-text').value='';
+      paintConversation(data);
+      notice('fs-notice',action==='model'?'已更新此会话的模型，下一轮生效。':'');
+    } catch(e) {notice('fs-notice',e.message,true);}
+    finally {chatBusy=false;chatButtons();}
+  }
+  $('fs-text').oninput=chatButtons;
+  $('fs-text').onkeydown=e=>{
+    if (e.key==='Enter' && (e.ctrlKey||e.metaKey) && !e.isComposing) {e.preventDefault();chatAction('message');}
+  };
+  $('fs-send').onclick=()=>chatAction('message');
+  $('fs-stop').onclick=()=>chatAction('interrupt');
+  $('fs-retry').onclick=()=>chatAction('message',true);
+  $('fs-refresh').onclick=()=>loadConversation();
 
   /* ── Bootstrap ─────────────────────────────────────────────────────────── */
   async function initialize() {
@@ -832,7 +1193,19 @@
       : harnessOnline ? 'Harness 已连接，可直接在网页创建项目会话。'
       : 'Harness 未连接。请启动桌面端，或选择 FlagScale 独立运行。';
   }
-  $('nwf-executor').addEventListener('change',showExecutorHint);
+  async function updateExecutor() {
+    showExecutorHint();
+    const flag=$('nwf-executor').value==='flagscale',project=nwfSelectedId;
+    $('nwf-model-field').hidden=!flag;
+    if (!flag || !project) return;
+    try {
+      const settings=await readSettings(project);
+      if (nwfSelectedId!==project) return;
+      defaultModel=settings.model;
+      setModel($('nwf-model'),$('nwf-model').value);
+    } catch (_) { /* The picker also allows manual entry. */ }
+  }
+  $('nwf-executor').addEventListener('change',updateExecutor);
   function updatePlan() {
     const type=$('nwf-wf-type').value;
     const steps=plans[type]||[];
@@ -863,7 +1236,9 @@
   }
 
   async function nwfSelectProject(id) {
+    if (nwfSelectedId!==id) setModel($('nwf-model'),'','');
     nwfSelectedId = id;
+    updateExecutor();
     $('nwf-submit').disabled=true;
     if ($('nwf-backend').value) nwfOnBackendChange();
     const proj = nwfProjects.find(p => p.id === id); if (!proj) return;
@@ -1077,8 +1452,12 @@
         await post('/api/workflow-control',submittingProject,{op:'create',branch,goal,...workflow,
           machine:profileId ? $('nwf-machine').selectedOptions[0].textContent : ''});
       } else {
-        await post('/api/codex-sessions',submittingProject,{provider:'flagscale',profile_id:profileId,
-          branch,goal:goal||'按任务范围完成适配和验收。',start:true,workflow});
+        const created=await post('/api/codex-sessions',submittingProject,{provider:'flagscale',profile_id:profileId,
+          branch,goal:goal||'按任务范围完成适配和验收。',session_model:$('nwf-model').value,start:true,workflow});
+        if (created.id) {
+          location.assign(conversationUrl(submittingProject,created.id));
+          return;
+        }
       }
       res.textContent='已登记运行 #' + workflow.request_id.slice(0,8);
       switchTab('tab-workflow');
@@ -1093,9 +1472,24 @@
   const nwfBackendSel = $('nwf-backend');
   if (nwfBackendSel) nwfBackendSel.addEventListener('change', nwfOnBackendChange);
 
-  initialize();
-  if(initHash==='tab-new-workflow'){nwfLoadProjects();nwfLoadDevices();}
-  setInterval(() => { fetchWorkflow(); }, 3000);
+  if (chatId) {
+    document.title='FlagScale 会话 · FL 工作流';
+    document.querySelector('.tabs-nav').hidden=true;
+    tabPanels.forEach(p=>p.hidden=true);
+    $('fs-back').href=projectUrl('/sessions');
+    $('fs-chat').hidden=false;
+    loadConversation();
+    setInterval(()=>{if(!document.hidden)loadConversation();},3000);
+  } else {
+    initialize();
+    if(initHash==='tab-flagscale')loadSessions();
+    if(initHash==='tab-new-workflow'){nwfLoadProjects();nwfLoadDevices();}
+    setInterval(() => {
+      if (document.hidden || managing) return;
+      if (!$('panel-flagscale').hidden) loadSessions();
+      else fetchWorkflow();
+    }, 3000);
+  }
   // lazy-load project list when new-workflow tab is first opened
   tabBtns.forEach(b => b.addEventListener('click', () => {
     if (b.id === 'tab-new-workflow' && !nwfProjects.length) { nwfLoadProjects(); nwfLoadDevices(); }

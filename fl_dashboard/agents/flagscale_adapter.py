@@ -1,6 +1,7 @@
 """FlagScale Agent provider: private worker processes and explicit fresh follow-ups."""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 from pathlib import Path
@@ -10,10 +11,11 @@ import subprocess
 import sys
 import threading
 import uuid
+from urllib.parse import urlsplit
 
 from fl_dashboard.agents.agent_settings import FlagScaleSettingsStore, validate_flagscale_settings, FLAGSCALE_DEFAULTS
 from fl_dashboard.agents.claude_agent import process_environment
-from fl_dashboard.agents.codex_sessions import CodexSessionManager, SessionError
+from fl_dashboard.agents.codex_sessions import CodexSessionManager, SessionError, now
 
 KEY_ENV = "FLFLOW_FLAGSCALE_API_KEY"
 CAPABILITIES = {"supports_resume": False, "supports_mid_turn_steer": False,
@@ -22,8 +24,69 @@ SAFE_REASONS = {"native_error", "missing_kernel_result", "llm_error", "task_comp
                 "need_user_input", "unverified_completion_signal", "max_continuations",
                 "context_pressure", "completion_gate_livelock", "blocked_by_guard_at_max_iter",
                 "empty_output_max_retries", "iteration_limit", "unrecognized_stop", "worker_unavailable", "interrupted"}
+MODEL_ERRORS = {
+    "llm_auth": "模型服务拒绝了 API Key（401）。请更新密钥并验证连接。",
+    "llm_forbidden": "模型服务拒绝访问（403）。请检查模型和账户权限。",
+    "llm_limit": "模型服务限流或额度不足（429）。请核对额度或稍后重试。",
+    "llm_model": "找不到模型或接口。请核对模型名称、协议和服务地址。",
+    "llm_request": "模型服务不接受当前请求。请核对模型、协议和参数。",
+    "llm_network": "连接模型服务超时或失败，请检查网络和服务地址。",
+    "llm_error": "模型调用失败。请先验证当前 API Key、服务地址和模型。",
+}
+SAFE_REASONS.update(MODEL_ERRORS)
+SENDABLE = {"completed", "waiting_input", "failed", "interrupted", "disconnected", "prepared"}
 # Keys sent to the worker subprocess (local path config stays out of the agent payload).
 FLAGSCALE_AGENT_KEYS = {k for k in FLAGSCALE_DEFAULTS if k not in ("python_path", "agent_path")}
+
+
+def _model_id(value):
+    return validate_flagscale_settings({"model": value})["model"]
+
+
+def _discover_models(settings, key):
+    """Read only the configured provider's catalog. Never follow redirects with credentials."""
+    url = urlsplit(settings["base_url"])
+    anthropic = settings["llm_provider"] == "anthropic"
+    path = url.path.rstrip("/")
+    if not path or (anthropic and not path.endswith("/v1")):
+        path += "/v1"
+    headers = ({"x-api-key": key, "anthropic-version": "2023-06-01"} if anthropic
+               else {"Authorization": "Bearer " + key})
+    connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = connection(url.hostname, url.port, timeout=8)
+    limit = 2 * 1024 * 1024
+    try:
+        conn.request("GET", path + "/models", headers=headers)
+        response = conn.getresponse()
+        if response.status != 200:
+            reason = {401: "llm_auth", 403: "llm_forbidden", 429: "llm_limit"}.get(response.status)
+            raise SessionError(MODEL_ERRORS.get(reason, "服务未提供可用的模型列表"))
+        raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise SessionError("模型列表过大")
+        data = json.loads(raw)
+    except SessionError:
+        raise
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        raise SessionError("无法读取模型列表，请检查服务地址和网络") from None
+    finally:
+        conn.close()
+    if isinstance(data, dict):
+        data = data.get("data", data.get("models"))
+    models = {}
+    for item in data if isinstance(data, list) else []:
+        try:
+            model = _model_id(item.get("id") if isinstance(item, dict) else item)
+        except SessionError:
+            continue
+        if key in model or model in models:
+            continue
+        models[model] = {"id": model}
+        if len(models) >= 1000:
+            break
+    if not models:
+        raise SessionError("服务未返回可选模型")
+    return list(models.values())
 
 
 def find_flagscale_python(config=None, settings_python=""):
@@ -246,7 +309,7 @@ class FlagScaleClient:
             status, reason, error = "failed", "worker_unavailable", "FlagScale worker exited without a verified final result"
         else:
             status, reason = result["status"], result["stop_reason"]
-            error = "FlagScale execution failed (" + reason + ")" if status == "failed" else None
+            error = MODEL_ERRORS.get(reason, "FlagScale execution failed (" + reason + ")") if status == "failed" else None
         try:
             child.stdout.close()
         except OSError:
@@ -345,12 +408,177 @@ class FlagScaleSessionManager(CodexSessionManager):
         if not public["configured"]:
             raise SessionError("Configure the local FlagScale API key before creating a FlagScale task")
         self._reject_secret(payload)
-        result = super().create({key: value for key, value in payload.items() if key != "provider"})
+        override = payload.get("session_model", "")
+        if override != "":
+            override = _model_id(override)
+        result = super().create({key: value for key, value in payload.items() if key not in ("provider", "session_model")})
         with self._lock:
             session = self._sessions[result["id"]]
-            session.update(provider="flagscale", model=public["model"], **CAPABILITIES)
+            session.update(provider="flagscale", model=override or public["model"], session_model=override, **CAPABILITIES)
             self._save(session)
             return self._session_view(session)
+
+    def set_session_model(self, session_id, model):
+        if model != "":
+            model = _model_id(model)
+            self._reject_secret(model)
+        with self._lock:
+            row = self._get(session_id)
+            if row.get("provider") != "flagscale" or row["status"] not in SENDABLE:
+                raise SessionError("请在当前执行结束后切换模型")
+            row["session_model"] = model
+            self._save(row)
+
+    def _connection_settings(self, changes):
+        """Never send a stored key to a client-supplied endpoint or return provider text."""
+        if set(changes) - {"api_key", "model", "base_url", "llm_provider"}:
+            raise SessionError("不支持的模型配置")
+        saved = self.agent_settings.snapshot()
+        if not isinstance(changes.get("llm_provider", ""), str):
+            raise SessionError("不支持的接口协议")
+        proposed = validate_flagscale_settings({**saved, **changes})
+        key = changes.get("api_key", "")
+        if not isinstance(key, str) or (key and (not 12 <= len(key) <= 4096 or any(ord(c) <= 32 for c in key))):
+            raise SessionError("请填写有效的 API Key")
+        if not key:
+            current = self.agent_settings.runtime()
+            if proposed["base_url"] != current["base_url"]:
+                raise SessionError("变更服务地址时必须重新填写 API Key")
+            key = current["api_key"]
+        return proposed, key
+
+    def list_models(self, changes):
+        if set(changes) - {"api_key", "base_url", "llm_provider"}:
+            raise SessionError("不支持的模型列表参数")
+        proposed, key = self._connection_settings(changes)
+        return {"models": _discover_models(proposed, key), "default_model": proposed["model"]}
+
+    def check_connection(self, changes):
+        proposed, key = self._connection_settings(changes)
+        python = find_flagscale_python(self.config, settings_python=proposed.get("python_path", ""))
+        if not python:
+            raise SessionError("找不到 FlagScale Python 解释器")
+        env = worker_environment(proposed["agent_path"])
+        env.update({KEY_ENV: key, "PYTHONUTF8": "1"})
+        probe = {k: proposed[k] for k in ("llm_provider", "base_url", "model")}
+        try:
+            response = subprocess.run([python, "-B", str(Path(__file__).with_name("flagscale_worker.py").resolve()), "--check-api"],
+                                      input=json.dumps(probe), capture_output=True, text=True, encoding="utf-8",
+                                      errors="replace", timeout=35, env=env,
+                                      creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        except subprocess.TimeoutExpired:
+            raise SessionError(MODEL_ERRORS["llm_network"]) from None
+        except OSError:
+            raise SessionError("无法启动 FlagScale 模型连接检查") from None
+        outcome = response.stdout.strip()
+        if response.returncode or outcome != "ok":
+            raise SessionError(MODEL_ERRORS.get(outcome, MODEL_ERRORS["llm_error"]))
+        if changes:
+            self.agent_settings.update(changes)
+        return {"ok": True, "saved": bool(changes)}
+
+    def workflow_statuses(self):
+        with self._lock:
+            return [{"id": row["id"], "status": row["status"],
+                     "archived": bool(row.get("archived_at") or row.get("deleted_at"))}
+                    for row in self._sessions.values()]
+
+    def _can_archive(self, row):
+        worker = self._workers.get(row["id"])
+        client = self._clients.get(row["id"])
+        return (not row.get("archived_at") and row["status"] in SENDABLE
+                and not row.get("pending_requests") and not (worker and worker.is_alive())
+                and not (client and client.active))
+
+    def _summary(self, row):
+        item = {k: row.get(k) for k in ("id", "branch", "status", "model", "session_model",
+                                         "created_at", "updated_at", "archived_at")}
+        item.update(title=row.get("title", ""), archived=bool(row.get("archived_at")),
+                    can_send=not row.get("archived_at") and row["status"] in SENDABLE,
+                    can_archive=self._can_archive(row))
+        return item
+
+    def conversations(self):
+        """A lightweight index, excluding deleted tasks, prompts, messages and machine details."""
+        with self._lock:
+            return [self._summary(row) for row in self._sessions.values()
+                    if row.get("provider") == "flagscale" and not row.get("deleted_at")]
+
+    def manage_conversation(self, session_id, action, body):
+        if action not in ("archive", "restore", "rename") or set(body) != ({"title"} if action == "rename" else set()):
+            raise SessionError("无效的会话操作")
+        if action == "rename":
+            title = self._text(body["title"], "title", 80, required=True)
+            if any(ord(c) < 32 for c in title):
+                raise SessionError("会话名称不能包含控制字符")
+            if self.agent_settings.snapshot()["configured"]:
+                self._reject_secret(title)
+        with self.machine_lock, self._lock:
+            row = self._get(session_id, include_archived=True)
+            if row.get("provider") != "flagscale":
+                raise SessionError("Unknown FlagScale session")
+            previous = row.copy()
+            if action == "rename":
+                if row.get("archived_at"):
+                    raise SessionError("请先恢复会话")
+                row["title"] = title
+            elif action == "archive" and not row.get("archived_at"):
+                if not self._can_archive(row):
+                    raise SessionError("会话还在执行或收尾，请等待结束后归档")
+                row["archived_at"] = now()
+            elif action == "restore" and row.get("archived_at"):
+                if row["status"] in self.ACTIVE | {"prepared"}:
+                    self._require_free_machine(row, excluding=session_id)
+                row.pop("archived_at")
+            else:
+                return self._summary(row)
+            try:
+                self._save(row)
+            except OSError as exc:
+                # The scheduled persistence retry must not apply a rejected change.
+                row.clear()
+                row.update(previous)
+                raise SessionError("会话变更保存失败，请重试") from exc
+            return self._summary(row)
+
+    def conversation(self, session_id):
+        """Project one task onto its conversation, without machine inventory or raw worker logs."""
+        with self._lock:
+            row = self._session_view(self._get(session_id, include_archived=True))
+            result = self._summary(row)
+        if row.get("provider") != "flagscale":
+            raise SessionError("Unknown FlagScale session")
+        result.update(local_only=row.get("local_only"), flagscale_session_id=row.get("flagscale_session_id"),
+                      session_model=row.get("session_model", ""))
+        result["default_model"] = self.agent_settings.snapshot()["model"]
+        messages = []
+        goal = row.get("goal", "")
+        if goal.startswith("本次任务："):
+            goal = goal.split("\n项目 ", 1)[0].removeprefix("本次任务：")
+        if goal:
+            messages.append({"role": "user", "text": goal, "at": row.get("created_at")})
+        for event in row.get("events", []):
+            method, params = event.get("method"), event.get("params", {})
+            item = params.get("item") or {}
+            if method == "dashboard/message":
+                role, text = "user", params.get("text")
+            elif method == "item/completed" and item.get("type") == "agentMessage":
+                role, text = "assistant", item.get("text")
+            elif method == "flagscale/tools":
+                role, text = "tools", " · ".join(params.get("names") or [])
+            elif method == "flagscale/result" and params.get("status") == "failed":
+                role, text = "error", MODEL_ERRORS.get(params.get("stop_reason"), "该轮执行失败")
+            else:
+                continue
+            if not isinstance(text, str) or not text.strip():
+                continue
+            if role == "assistant" and messages and messages[-1]["role"] == role and messages[-1]["text"] == text:
+                continue
+            messages.append({"role": role, "text": text, "at": event.get("at")})
+        if row["status"] == "failed" and (not messages or messages[-1]["role"] != "error"):
+            messages.append({"role": "error", "text": "执行未完成，请检查本机运行环境和模型连接。"})
+        result["messages"] = messages
+        return result
 
     def _availability(self, public):
         self.executable = find_flagscale_python(self.config, settings_python=public.get("python_path", ""))
@@ -379,6 +607,8 @@ class FlagScaleSessionManager(CodexSessionManager):
         if prior and prior.active:
             return prior
         runtime = self.agent_settings.runtime()
+        if session.get("session_model"):
+            runtime = {**runtime, "model": _model_id(session["session_model"])}
         if not self._availability(runtime)["available"]:
             raise SessionError("The configured Python must have a compatible FlagScale Agent installation")
         if prior:

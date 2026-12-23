@@ -6,6 +6,39 @@ const root=path.join(__dirname,'..','integrations/dsh-plugin');
 const host=fs.readFileSync(path.join(root,'index.js'),'utf8');
 const client=fs.readFileSync(path.join(root,'client.js'),'utf8');
 
+test('FlagScale management proxy scopes metadata and permits only reversible actions', async () => {
+  const vm = require('node:vm')
+  const block = host.slice(host.indexOf("if (action === 'flagscale-sessions'"),
+    host.indexOf("if (req.method === 'GET' && action === 'workflow-runs'"))
+  const id = 'a'.repeat(32), requests = []
+  const handle = vm.runInNewContext('(async (req,res) => {' + block + '})', {
+    action: 'flagscale-sessions', current: true, config: { port: 8766 },
+    url: new URL('http://localhost/?project=demo'), scalar: value => value, redactText: value => value,
+    readBody: req => JSON.stringify(req.body), sendJson: (res, status, data) => Object.assign(res, { status, data }),
+    callUpstream(port, method, path, body) {
+      requests.push({ path, body })
+      return { status: 200, text: JSON.stringify({ sessions: [
+        { id, project_id: 'demo', archived: true, messages: ['secret'], worktree: 'private' },
+        { id, project_id: 'other' },
+      ] }) }
+    },
+  })
+  const list = {}
+  await handle({ method: 'GET' }, list)
+  assert.equal(list.data.sessions.length, 1)
+  assert.equal(list.data.sessions[0].archived, true)
+  assert.doesNotMatch(JSON.stringify(list.data), /secret|private/)
+  for (const op of ['archive', 'restore', 'rename', 'delete', 'message']) {
+    const reply = {}
+    await handle({ method: 'POST', body: { op, id, title: 'Review', start: true } }, reply)
+    assert.equal(reply.status, ['delete', 'message'].includes(op) ? 400 : 200)
+  }
+  assert.equal(requests.length, 4)
+  assert.equal(requests[1].path, '/api/flagscale-sessions/' + id + '/archive?project=demo')
+  assert.equal(requests[1].body, '{}')
+  assert.equal(requests[3].body, '{"title":"Review"}')
+})
+
 test('workflow projection keeps only this project and no raw diagnostics even for full reads', () => {
   const vm = require('node:vm')
   const source = host.slice(host.indexOf('function workflowRows'), host.indexOf('function summarizeUpstream'))

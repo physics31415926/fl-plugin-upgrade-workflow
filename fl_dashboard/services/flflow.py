@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fl_dashboard.paths import APP_ROOT, ASSETS, TEMPLATES
 from fl_dashboard.monitoring.branch_monitor import MonitorError
@@ -758,8 +758,14 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
     # The aggregate controller and a standalone task owner must not share source
     # settings: an owner only persists profiles sent by its trusted controller.
     resource_root /= "multi-project" if registry.multi_project else "project-" + registry.projects[0].id
-    from fl_dashboard.services.workflow_runs import WorkflowRuns, PLANS, PR_FORMAT
+    from fl_dashboard.services.workflow_runs import WorkflowRuns, PLANS
     workflows = WorkflowRuns(resource_root, atomic_json)
+
+    def flagscale_manager(sessions):
+        from fl_dashboard.agents.flagscale_adapter import FlagScaleSessionManager
+        manager = getattr(sessions, "flagscale", sessions)
+        return manager if isinstance(manager, FlagScaleSessionManager) else None
+
     jumpserver = JumpServerInventory(resource_root / "jumpserver")
     jumpserver_profiles = JumpServerProfiles(jumpserver)
     device_fleet = DeviceFleet(registry, ssh_syncs, inventory=jumpserver, profile_source=jumpserver_profiles,
@@ -857,6 +863,38 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
             engine, monitor, sessions = project.workflow, project.monitor, project.sessions
+            if target.path == "/api/flagscale-sessions":
+                projects = [project] if "project" in parse_qs(target.query) else registry.projects
+                rows = []
+                for proj in projects:
+                    manager = flagscale_manager(proj.sessions)
+                    if manager:
+                        rows.extend(dict(item, project_id=proj.id, label=proj.label)
+                                    for item in manager.conversations())
+                self._json(200, {"sessions": sorted(rows, key=lambda item: item["updated_at"], reverse=True)})
+                return
+            conversation = re.fullmatch(r"/api/flagscale-sessions/([a-f0-9]{32})", target.path)
+            if conversation or target.path in ("/tasks", "/tasks.html"):
+                manager = flagscale_manager(sessions)
+                sid = conversation[1] if conversation else parse_qs(target.query).get("session", [""])[0]
+                if sid and manager:
+                    try:
+                        view = manager.conversation(sid)
+                    except ValueError:
+                        pass
+                    else:
+                        if conversation:
+                            self._json(200, view)
+                        else:
+                            self.send_response(HTTPStatus.FOUND)
+                            self.send_header("Location", "/sessions?" + urlencode({"project": project.id, "session": sid}))
+                            self.send_header("Cache-Control", "no-store")
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                        return
+                if conversation:
+                    self._json(404, {"error": "当前项目中找不到此 FlagScale 会话"})
+                    return
             if target.path == "/assets/overview-export.js":
                 asset = ASSETS / "overview-export.js"
                 if not asset.is_file():
@@ -1165,7 +1203,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         state["configured"] = True
                         runs.append(state)
                     self._json(200, {"runs": runs, "harness_online": workflows.online(),
-                                     "plans": PLANS, "pr_format": PR_FORMAT})
+                                     "plans": PLANS})
                 except Exception as exc:
                     self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Could not read workflow runs: {exc}"})
                 return
@@ -1235,6 +1273,37 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     raise WorkflowError("Request body must be a JSON object")
+                if target in ("/api/flagscale/check", "/api/flagscale/models"):
+                    manager = flagscale_manager(sessions)
+                    if not manager:
+                        raise WorkflowError("当前项目未配置 FlagScale Agent")
+                    self._json(200, manager.list_models(body) if target.endswith("/models")
+                               else manager.check_connection(body))
+                    return
+                chat_action = re.fullmatch(r"/api/flagscale-sessions/([a-f0-9]{32})/(message|interrupt|model|archive|restore|rename)", target)
+                if chat_action:
+                    manager = flagscale_manager(sessions)
+                    if not manager:
+                        raise WorkflowError("当前项目未配置 FlagScale Agent")
+                    sid, action = chat_action.groups()
+                    if action in ("archive", "restore", "rename"):
+                        with workflows.lock:
+                            item = manager.manage_conversation(sid, action, body)
+                            workflows.observe_tasks(project, [item])
+                        self._json(200, item)
+                        return
+                    current = manager.conversation(sid)
+                    if action == "message" and set(body) == {"text"} and current["can_send"]:
+                        manager.message(sid, body["text"])
+                    elif action == "model" and set(body) == {"session_model"} and current["can_send"]:
+                        manager.set_session_model(sid, body["session_model"])
+                    elif action == "interrupt" and not body and current["status"] in ("starting", "running"):
+                        manager.interrupt(sid)
+                    else:
+                        raise WorkflowError("会话状态已变化或输入无效，请刷新后重试")
+                    workflows.refresh(project)
+                    self._json(200, manager.conversation(sid))
+                    return
                 if target == "/api/workflow-control":
                     if body.get("op") in ("poll", "report") or body.get("direct"):
                         if self.headers.get("X-FL-Harness") != "local-client":

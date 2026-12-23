@@ -97,6 +97,44 @@ def check_installation():
     return {"compatible": compatible, "version": version}
 
 
+def llm_failure(error):
+    """Only return known classifications. Provider exceptions can contain secrets."""
+    message = str(error).lower()
+    match = re.search(r"(?:error code:|http(?: status)?[: ]|status code:?)\s*([45]\d\d)\b", message)
+    code = getattr(error, "status_code", None) or (int(match[1]) if match else None)
+    if code == 401 or "invalid token" in message or "无效的令牌" in message:
+        return "llm_auth"
+    if code == 403:
+        return "llm_forbidden"
+    if code == 429:
+        return "llm_limit"
+    if code == 404 or "model_not_found" in message:
+        return "llm_model"
+    if code in (400, 422):
+        return "llm_request"
+    if "timeout" in message or "timed out" in message or "connection error" in message:
+        return "llm_network"
+    return "llm_error"
+
+
+def check_api():
+    """Probe the same streaming provider without creating an agent or loading tools."""
+    key = os.environ.pop(KEY_ENV, "")
+    try:
+        settings = json.loads(sys.stdin.readline(16384))
+        with contextlib.redirect_stdout(NullOutput()), contextlib.redirect_stderr(NullOutput()):
+            prepare_native_runtime()
+            from flagscale_agent.react.providers import get_provider
+            provider = get_provider(settings["llm_provider"], settings["model"], key, settings["base_url"], 16)
+            received = False
+            for event in provider.chat_stream([{"role": "user", "content": "Reply OK."}], []):
+                if event.get("type") == "text" and event.get("content"):
+                    received = True
+        return "ok" if received else "llm_error"
+    except Exception as exc:
+        return llm_failure(exc)
+
+
 def outcome(result, text, failed=False):
     """An exit code or saved conversation is not proof of task completion."""
     if failed or result is None:
@@ -105,7 +143,7 @@ def outcome(result, text, failed=False):
         return "interrupted", "interrupted"
     reason = str(getattr(result, "stop_reason", ""))
     if reason.startswith("llm_error"):
-        return "failed", "llm_error"
+        return "failed", llm_failure(reason)
     if reason == "explicit_signal":
         sentinels = ["[TASK_COMPLETE]", "[NEED_USER_INPUT]"]
         last = max(sentinels, key=text.rfind)
@@ -291,7 +329,9 @@ if __name__ == "__main__":
     checkout = os.environ.pop("FL_FLAGSCALE_AGENT_PATH", "")
     if checkout and Path(checkout).is_absolute() and (Path(checkout) / "flagscale_agent/react/agent.py").is_file():
         sys.path.insert(0, checkout)
-    if sys.argv[1:] == ["--check"]:
+    if sys.argv[1:] == ["--check-api"]:
+        print(check_api())
+    elif sys.argv[1:] == ["--check"]:
         try:
             print(json.dumps(check_installation()))
         except Exception:

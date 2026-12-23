@@ -115,9 +115,13 @@ class BackendScopeTests(unittest.TestCase):
         calls = []
         def api(path, force):
             calls.append(path)
-            if "page=2" in path:
-                return {"check_runs": [{"name": "test-ascend / unit / Unit (ascend)", "status": "completed", "conclusion": "success"}]}
-            return {"check_runs": [{"name": "test-cuda / unit", "status": "completed", "conclusion": "failure"}] * 100}
+            if "head_sha=" in path:
+                return {"workflow_runs": [{"id": 7, "name": "CI", "head_sha": "a" * 40,
+                                           "status": "completed", "conclusion": "success",
+                                           "created_at": "2026-01-01T00:00:00Z"}]}
+            return {"jobs": [
+                {"name": "test-ascend / unit / Unit (ascend)", "status": "completed", "conclusion": "success"},
+                {"name": "test-cuda / unit", "status": "completed", "conclusion": "failure"}]}
         monitor._api = api
         errors = []
         result = monitor._backend_ci("ascend", {"status": "open"}, [], {}, {"head": {"sha": "a"*40}}, False, errors)

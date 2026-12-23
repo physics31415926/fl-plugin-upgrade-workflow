@@ -225,8 +225,8 @@ class BranchMonitorTests(unittest.TestCase):
             for number, pr in details.items():
                 if url.endswith(f"/pulls/{number}"):
                     return pr
-            if "/commits/" in url and "/check-runs" in url:
-                return {"check_runs": []}
+            if "/actions/runs?" in url and "head_sha=" in url:
+                return {"workflow_runs": []}
             return self._transport(url)
         return transport, calls
 
@@ -447,17 +447,21 @@ class BranchMonitorTests(unittest.TestCase):
                 def transport(url):
                     if "/pulls/566" in url:
                         return self._corex_pr()
-                    if "/commits/" in url and "/check-runs" in url:
-                        return {"check_runs": [
+                    if "/actions/runs?" in url and "head_sha=" in url:
+                        return {"workflow_runs": [{"id": 50, "name": "CI",
+                            "head_sha": "b" * 40, "status": "completed",
+                            "conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}]}
+                    if "/actions/runs/50/jobs" in url:
+                        return {"jobs": [
                             {"name": "test-iluvatar / unit / Unit tests (iluvatar)",
                              "status": "completed", "conclusion": conclusion,
-                             "details_url": "https://example.test/iluvatar-unit"},
+                             "html_url": "https://example.test/iluvatar-unit"},
                             {"name": "test-cuda / unit / Unit tests (cuda)",
                              "status": "completed", "conclusion": "failure"},
                             {"name": "test-iluvatar / Setup (iluvatar)",
-                             "status": "completed", "conclusion": "failure"},
+                             "status": "completed", "conclusion": conclusion},
                             {"name": "test-iluvatar / notify / Notify (iluvatar)",
-                             "status": "completed", "conclusion": "failure"}]}
+                             "status": "completed", "conclusion": conclusion}]}
                     return self._transport(url)
                 corex = self._backend(BranchMonitor(config, transport=transport).status(), "corex")
                 self.assertEqual(corex["ci"]["status"], expected)
@@ -500,23 +504,27 @@ class BranchMonitorTests(unittest.TestCase):
                 def transport(url):
                     if "/pulls/566" in url:
                         return self._corex_pr()
-                    if "/commits/" in url and "/check-runs" in url:
-                        return {"check_runs": [
+                    if "/actions/runs?" in url and "head_sha=" in url:
+                        return {"workflow_runs": [{"id": 51, "name": "CI",
+                            "head_sha": "b" * 40, "status": "completed",
+                            "conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}]}
+                    if "/actions/runs/51/jobs" in url:
+                        return {"jobs": [
                             {"name": "test-iluvatar / benchmark / Benchmark",
                              "status": "completed", "conclusion": "skipped",
-                             "details_url": "https://example.test/skipped"},
+                             "html_url": "https://example.test/skipped"},
                             {"name": "test-cuda / unit / Unit tests (cuda)",
                              "status": "completed", "conclusion": "failure",
-                             "details_url": "https://example.test/unrelated"},
+                             "html_url": "https://example.test/unrelated"},
                             {"name": "test-iluvatar / functional / Functional",
                              "status": "completed", "conclusion": "success",
-                             "details_url": "https://example.test/success"},
+                             "html_url": "https://example.test/success"},
                             {"name": "test-iluvatar / e2e / E2E",
                              "status": "queued", "conclusion": None,
-                             "details_url": "https://example.test/queued"},
+                             "html_url": "https://example.test/queued"},
                             {"name": "test-iluvatar / unit / Unit tests (iluvatar)",
                              "status": job_status, "conclusion": conclusion,
-                             "details_url": "https://example.test/relevant"}]}
+                             "html_url": "https://example.test/relevant"}]}
                     return self._transport(url)
 
                 corex = self._backend(BranchMonitor(config, transport=transport).status(), "corex")
@@ -525,14 +533,20 @@ class BranchMonitorTests(unittest.TestCase):
 
     def _adaptation_ci_transport(self, pr, checks, *, branch_jobs=None):
         calls = []
+        pr_sha = pr.get("head", {}).get("sha") or ""
 
         def transport(url):
             calls.append(url)
             if url.endswith(f"/pulls/{pr['number']}"):
                 return pr
-            if "/commits/" in url and "/check-runs" in url:
-                self.assertIn(f"/commits/{pr['head']['sha']}/check-runs", url)
-                return {"check_runs": checks}
+            if "/actions/runs?" in url and pr_sha and f"head_sha={pr_sha}" in url:
+                if not checks:
+                    return {"workflow_runs": []}
+                return {"workflow_runs": [{"id": 99, "name": "CI", "head_sha": pr_sha,
+                                           "status": "completed", "conclusion": "success",
+                                           "created_at": "2026-01-01T00:00:00Z"}]}
+            if "/actions/runs/99/jobs" in url:
+                return {"jobs": checks}
             if "/actions/runs/1/jobs" in url and branch_jobs is not None:
                 return {"jobs": branch_jobs}
             return self._transport(url)
@@ -589,7 +603,7 @@ class BranchMonitorTests(unittest.TestCase):
         self.assertEqual(backend["current_ci"]["url"], "https://example.test/later-cuda-e2e")
         self.assertNotEqual(backend["ci"]["commit"], backend["current_ci"]["commit"])
         self.assertEqual(backend["gate"]["status"], "missing")
-        self.assertTrue(any(f"/commits/{tested_head}/check-runs" in url for url in calls))
+        self.assertTrue(any(f"head_sha={tested_head}" in url for url in calls))
 
     def test_merged_pr_ci_uses_iluvatar_alias_and_excludes_other_platform_failures(self) -> None:
         pr = self._corex_pr(state="closed", merged=True, merge_commit_sha=self.head)
@@ -662,7 +676,7 @@ class BranchMonitorTests(unittest.TestCase):
                 self.assertEqual(backend["ci"]["scope"], "branch")
                 self.assertEqual(backend["ci"]["commit"], self.head)
                 self.assertEqual(backend["ci"]["url"], "https://example.test/current-cuda-unit")
-                self.assertFalse(any("/check-runs" in url for url in calls))
+                self.assertFalse(any("head_sha=" in url for url in calls))
 
     def test_unverified_merged_pr_cannot_supply_adaptation_ci(self) -> None:
         branch_jobs = [{"name": "test-cuda / unit / Unit tests (cuda)", "status": "completed", "conclusion": "failure"}]
@@ -746,8 +760,8 @@ class BranchMonitorTests(unittest.TestCase):
                 return self._corex_pr(527, state="closed", draft=True)
             if "/pulls/566" in url:
                 return new
-            if "/commits/" in url and "/check-runs" in url:
-                return {"check_runs": []}
+            if "/actions/runs?" in url and "head_sha=" in url:
+                return {"workflow_runs": []}
             return self._transport(url)
         status = BranchMonitor(self._corex_config(), transport=transport).status()
         corex = self._backend(status, "corex")
@@ -780,8 +794,8 @@ class BranchMonitorTests(unittest.TestCase):
                 return self._corex_pr(527, state="closed", merged=True, merge_commit_sha="f" * 40)
             if "/pulls/566" in url:
                 return self._corex_pr()
-            if "/commits/" in url and "/check-runs" in url:
-                return {"check_runs": []}
+            if "/actions/runs?" in url and "head_sha=" in url:
+                return {"workflow_runs": []}
             return self._transport(url)
         status = BranchMonitor(self._corex_config(), transport=transport).status()
         self.assertEqual(self._backend(status, "corex")["pr"]["number"], 566)

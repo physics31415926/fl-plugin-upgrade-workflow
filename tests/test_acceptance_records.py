@@ -284,8 +284,8 @@ class AcceptanceMonitorIntegrationTests(unittest.TestCase):
             return {"number": 487, "state": "open", "draft": False, "merged": False,
                     "base": {"ref": BRANCH}, "head": {"sha": self.head},
                     "html_url": "https://github.com/example/plugin/pull/487", "title": "Fixture"}
-        if "/check-runs?" in url:
-            return {"check_runs": []}
+        if "/actions/runs?" in url and "head_sha=" in url:
+            return {"workflow_runs": []}
         raise AssertionError(f"Unexpected network request: {url}")
 
     def status(self):

@@ -840,17 +840,15 @@ class BranchMonitor:
             return {"status": "unknown", "scope": scope, "detail": "No candidate branch CI data", "url": None, "commit": head_sha}
         head_sha = head_sha.lower()
         try:
-            checks = []
-            for page in range(1, 11):
-                suffix = "" if page == 1 else f"&page={page}"
-                data = self._api(f"commits/{head_sha}/check-runs?per_page=100{suffix}", force)
-                batch = data.get("check_runs", [])
-                checks.extend(batch)
-                if len(batch) < 100:
-                    break
-            else:
-                raise MonitorError("Too many PR checks to determine backend CI completely")
-            checks = self._ci_test_jobs(backend, checks)
+            data = self._api(f"actions/runs?head_sha={head_sha}&per_page=30", force)
+            runs = [r for r in data.get("workflow_runs", [])
+                    if str(r.get("head_sha", "")).lower() == head_sha and r.get("name") == "CI"]
+            runs.sort(key=lambda r: (r.get("created_at", ""), r.get("id", 0)), reverse=True)
+            pr_jobs: list[dict[str, Any]] = []
+            for item in runs[:3]:
+                for job in self._run_jobs(f"actions/runs/{item['id']}/jobs", force):
+                    pr_jobs.append({"run_id": item["id"], **job})
+            checks = self._ci_test_jobs(backend, pr_jobs)
             status = self._ci_status(checks)
             detail = ("已合入适配 PR" if merged_pr else "适配 PR") + f" 提交上的 {len(checks)} 个 backend 测试"
             return {"status": status, "scope": scope, "detail": detail,
