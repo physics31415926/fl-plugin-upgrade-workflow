@@ -239,6 +239,9 @@
     .fs-controls .btn[aria-pressed=true]{background:var(--a-soft);color:var(--accent);border-color:var(--accent)}
     #fs-search{padding:8px 12px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel);color:var(--ink);width:min(320px,100%)}
     .fs-meta{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin:10px 0 18px}
+    @keyframes fs-pulse{0%,100%{opacity:1}50%{opacity:.45}}
+    #fs-activity{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--accent);margin:-10px 0 16px;font-weight:500}
+    #fs-activity::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;animation:fs-pulse 1.4s ease-in-out infinite;flex-shrink:0}
     .fs-history{display:grid;gap:18px;max-height:54vh;min-height:180px;overflow-y:auto;padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
     .fs-message{min-width:0;justify-self:start;width:fit-content;max-width:93%}
     .fs-message.user{justify-self:end}

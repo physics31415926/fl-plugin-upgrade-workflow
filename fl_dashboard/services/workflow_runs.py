@@ -324,8 +324,9 @@ class WorkflowRuns:
 
     def refresh(self, project):
         with self.lock:
-            active = any(r["project_id"] == project.id and r.get("task_id") for r in self.rows.values())
-            if active and project.sessions is not None:
+            has_flagscale = any(r["project_id"] == project.id and r["executor"] == "flagscale"
+                                for r in self.rows.values())
+            if has_flagscale and project.sessions is not None:
                 manager = getattr(project.sessions, "flagscale", project.sessions)
                 if manager is not None and hasattr(manager, "workflow_statuses"):
                     self.observe_tasks(project, manager.workflow_statuses())
@@ -338,6 +339,13 @@ class WorkflowRuns:
                 if row["project_id"] != project.id or not row.get("task_id"):
                     continue
                 task = by_id.get(row["task_id"], {})
+                if (row["executor"] == "flagscale" and row["task_id"] not in by_id
+                        and row["status"] not in ("queued", "starting", "running")):
+                    # The session was deleted or purged from the manager; hide the run.
+                    if not row.get("archived"):
+                        row["archived"] = True
+                        dirty = True
+                    continue
                 if "archived" in task and bool(row.get("archived")) != task["archived"]:
                     row["archived"] = task["archived"]
                     dirty = True
