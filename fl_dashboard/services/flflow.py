@@ -758,7 +758,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
     # The aggregate controller and a standalone task owner must not share source
     # settings: an owner only persists profiles sent by its trusted controller.
     resource_root /= "multi-project" if registry.multi_project else "project-" + registry.projects[0].id
-    from fl_dashboard.services.workflow_runs import WorkflowRuns, PLANS
+    from fl_dashboard.services.workflow_runs import WorkflowRuns, PLANS, specification
     workflows = WorkflowRuns(resource_root, atomic_json)
 
     def flagscale_manager(sessions):
@@ -1178,6 +1178,26 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 return
             if target.path == "/api/status":
                 self._json(200, engine.status())
+                return
+            if target.path == "/api/workflow-preview":
+                query = parse_qs(target.query, keep_blank_values=True)
+                def _one(key, limit=200):
+                    vals = query.get(key, [""])
+                    return (vals[0] if vals else "")[:limit]
+                try:
+                    spec = specification(project, {
+                        "kind": _one("kind") or "version_upgrade",
+                        "branch": _one("branch", 200),
+                        "upstream": _one("upstream"),
+                        "backend": _one("backend"),
+                        "head": _one("head"),
+                        "goal": _one("goal", 5000),
+                    })
+                    self._json(200, {"prompt": spec["prompt"], "skill": spec["skill"], "steps": spec["steps"]})
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
                 return
             if target.path == "/api/workflow-runs":
                 try:

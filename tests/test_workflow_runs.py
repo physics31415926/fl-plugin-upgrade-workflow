@@ -34,6 +34,21 @@ class WorkflowTests(unittest.TestCase):
     def create(self, **opts):
         return self.send("create", request_id=self.key, branch="dev/test", goal="Dry check", **opts)
 
+    def test_preview_returns_structured_prompt(self):
+        """specification() builds the same prompt that workflow-preview exposes."""
+        for project in [self.project, self.other]:
+            for kind in ("version_upgrade", "backend_adapt"):
+                spec = specification(project, dict(branch="main", kind=kind, backend="ascend", upstream="v0.8.5"))
+                prompt = spec["prompt"]
+                self.assertIn("main", prompt)
+                self.assertIn(spec["skill"], prompt)
+                self.assertEqual(spec["steps"], PLANS[kind])
+                # prompt begins with the goal line
+                self.assertTrue(prompt.startswith("本次任务："))
+                # the structured prompt carries the plan steps
+                for step in PLANS[kind]:
+                    self.assertIn(step, prompt)
+
     def test_skills_and_steps(self):
         for project in [self.project, self.other]:
             for kind, suffix in [("version_upgrade", "plugin-upgrade"), ("backend_adapt", "hw-adapt")]:

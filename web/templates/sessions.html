@@ -435,9 +435,10 @@
           </label>
         </div>
         <div class="field field-full">
-          <label for="nwf-goal">目标（可选）</label>
-          <textarea id="nwf-goal" rows="2" maxlength="5000" placeholder="填写任务范围、验收目标和执行限制"></textarea>
+          <label for="nwf-goal" id="nwf-goal-label">目标（可选）</label>
+          <textarea id="nwf-goal" rows="4" maxlength="8000" placeholder="填写任务范围、验收目标和执行限制"></textarea>
           <span class="hint" id="nwf-plan"></span>
+          <span class="hint" id="nwf-prompt-hint" style="display:none;color:var(--muted)"></span>
         </div>
         <div class="nwf-actions">
           <button class="btn primary nwf-submit" id="nwf-submit" disabled>启动 Workflow 运行</button>
@@ -1197,7 +1198,9 @@
     showExecutorHint();
     const flag=$('nwf-executor').value==='flagscale',project=nwfSelectedId;
     $('nwf-model-field').hidden=!flag;
+    if (_promptHint) _promptHint.style.display = 'none';
     if (!flag || !project) return;
+    nwfFillPrompt();
     try {
       const settings=await readSettings(project);
       if (nwfSelectedId!==project) return;
@@ -1206,12 +1209,55 @@
     } catch (_) { /* The picker also allows manual entry. */ }
   }
   $('nwf-executor').addEventListener('change',updateExecutor);
+  const _upstreamInput = $('nwf-upstream');
+  if (_upstreamInput) _upstreamInput.addEventListener('change', nwfFillPrompt);
   function updatePlan() {
     const type=$('nwf-wf-type').value;
     const steps=plans[type]||[];
     $('nwf-plan').textContent=steps.join(' → ')+(type==='version_upgrade'?'。新增模型测试需要人工确认。':'');
+    nwfFillPrompt();
   }
   $('nwf-wf-type').addEventListener('change',updatePlan);
+
+  /* ── Auto-fill FlagScale prompt ────────────────────────────────────────── */
+  let _promptGeneration = 0;
+  let _promptUserEdited = false;
+  const _goalEl = $('nwf-goal');
+  const _promptHint = $('nwf-prompt-hint');
+  if (_goalEl) {
+    _goalEl.addEventListener('input', () => { _promptUserEdited = _goalEl.value.trim() !== ''; });
+  }
+  async function nwfFillPrompt() {
+    if ($('nwf-executor').value !== 'flagscale') {
+      if (_promptHint) _promptHint.style.display = 'none';
+      return;
+    }
+    const project = nwfSelectedId;
+    const branch  = $('nwf-branch').value;
+    if (!project || !branch) return;
+    const gen = ++_promptGeneration;
+    const params = new URLSearchParams({
+      project,
+      kind:     $('nwf-wf-type').value || 'version_upgrade',
+      branch,
+      upstream: $('nwf-upstream').value || '',
+      backend:  ($('nwf-backend') && $('nwf-backend').value) || '',
+      head:     ($('nwf-head').value !== '—' ? $('nwf-head').value : '') || '',
+      goal:     '',
+    });
+    try {
+      const data = await req('/api/workflow-preview?' + params.toString());
+      if (gen !== _promptGeneration || !data || !data.prompt) return;
+      if (_promptHint) {
+        _promptHint.textContent = '已自动填写提示词。可在下方直接修改，修改后不会再自动覆盖。';
+        _promptHint.style.display = '';
+      }
+      if (!_promptUserEdited && _goalEl) {
+        _goalEl.value = data.prompt;
+        _goalEl.rows = Math.min(20, Math.max(6, (data.prompt.match(/\n/g)||[]).length + 2));
+      }
+    } catch (_) { /* skill not found or branch incomplete — silent */ }
+  }
 
   function nwfRenderRow() {
     const row = $('nwf-proj-row'); if (!row) return;
@@ -1325,6 +1371,7 @@
           nwfRenderBackends();
           suggested = current.upstream_version || '';
           if (!upstreamInput.value) upstreamInput.value = suggested;
+          nwfFillPrompt();
         } catch (_) { /* A cold cache should not prevent manual version entry. */ }
       };
       branchSel.onchange();

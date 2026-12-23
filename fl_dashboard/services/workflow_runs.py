@@ -74,10 +74,19 @@ def specification(project, body):
         raise ValueError("Invalid workflow type or branch")
     backend = field(body, "backend", required=kind == "backend_adapt")
     upstream = field(body, "upstream")
-    goal = field(body, "goal", 5000)
+    raw_goal = body.get("goal", "")
+    wrapped = isinstance(raw_goal, str) and raw_goal.startswith("本次任务：")
+    goal = field(body, "goal", 8000 if wrapped else 5000)
     head = field(body, "head")
     machine = field(body, "machine", 200)
     skill = resolve_skill(project, kind, configured_agent_path(project))
+    spec = dict(kind=kind, skill=skill.parent.name, branch=branch, backend=backend,
+                target_vllm_ref=upstream, plugin_base_sha=head, steps=PLANS[kind])
+    if wrapped:
+        # The form echoed back a previously generated prompt, possibly edited.
+        # Use it verbatim instead of wrapping the wrapper a second time.
+        spec["prompt"] = goal
+        return spec
     lines = [f"本次任务：{goal}" if goal else "本次任务：按指定技能完成适配并汇报验收结果。",
              f"项目 {project.label}，目标分支 {branch}。技能文件 {skill}",
              "下面是完整工作流的参考步骤，只执行本次任务要求的部分。执行适配前在本机读取上面的技能文件，引用按技能目录解析。",
@@ -288,7 +297,7 @@ class WorkflowRuns:
         """Reserve before starting. Never retry a provider call after an ambiguous failure."""
         with self.lock:
             row = self.create(project, {**meta, "branch": payload.get("branch"), "goal": payload.get("goal", "")}, "flagscale")
-            if len(row["prompt"]) > 6000:
+            if len(row["prompt"]) > 8000:
                 del self.rows[row["run_id"]]
                 raise ValueError("请缩短 FlagScale 任务目标")
             row["status"] = "starting"
