@@ -449,6 +449,7 @@ class BranchMonitorTests(unittest.TestCase):
                         return self._corex_pr()
                     if "/actions/runs?" in url and "head_sha=" in url:
                         return {"workflow_runs": [{"id": 50, "name": "CI",
+                            "event": "pull_request", "pull_requests": [{"number": 566}],
                             "head_sha": "b" * 40, "status": "completed",
                             "conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}]}
                     if "/actions/runs/50/jobs" in url:
@@ -506,6 +507,7 @@ class BranchMonitorTests(unittest.TestCase):
                         return self._corex_pr()
                     if "/actions/runs?" in url and "head_sha=" in url:
                         return {"workflow_runs": [{"id": 51, "name": "CI",
+                            "event": "pull_request", "pull_requests": [{"number": 566}],
                             "head_sha": "b" * 40, "status": "completed",
                             "conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}]}
                     if "/actions/runs/51/jobs" in url:
@@ -543,6 +545,7 @@ class BranchMonitorTests(unittest.TestCase):
                 if not checks:
                     return {"workflow_runs": []}
                 return {"workflow_runs": [{"id": 99, "name": "CI", "head_sha": pr_sha,
+                                           "event": "pull_request", "pull_requests": [{"number": pr['number']}],
                                            "status": "completed", "conclusion": "success",
                                            "created_at": "2026-01-01T00:00:00Z"}]}
             if "/actions/runs/99/jobs" in url:

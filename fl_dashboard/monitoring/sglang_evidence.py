@@ -48,14 +48,40 @@ def _env_default(tree, name):
     return None
 
 
+def _graph_switch(expr):
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, bool):
+        return expr.value, {}
+    # Only the source's explicit boolean comparison, never the host's environment.
+    # Pin the same literal in the run environment; otherwise an inherited override
+    # could execute graph while the generated manifest says eager (or vice versa).
+    if (isinstance(expr, ast.Compare) and len(expr.ops) == 1 and isinstance(expr.ops[0], ast.NotEq)
+            and isinstance(expr.comparators[0], ast.Constant) and expr.comparators[0].value == "0"):
+        call = expr.left
+        if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "get"
+                and isinstance(call.func.value, ast.Attribute) and call.func.value.attr == "environ"
+                and isinstance(call.func.value.value, ast.Name) and call.func.value.value.id == "os"
+                and not call.keywords and len(call.args) == 2 and isinstance(call.args[0], ast.Constant)
+                and call.args[0].value == "DISABLE_CUDA_GRAPH" and isinstance(call.args[1], ast.Constant)
+                and call.args[1].value in ("0", "1")):
+            default = call.args[1].value
+            return default != "0", {"DISABLE_CUDA_GRAPH": default}
+    raise ValueError("Engine disable_cuda_graph is not a supported explicit boolean or environment switch")
+
+
 def _example_mode(tree):
-    switches = {keyword.value.value for node in ast.walk(tree)
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Engine"
-                for keyword in node.keywords if keyword.arg == "disable_cuda_graph" and
-                isinstance(keyword.value, ast.Constant) and isinstance(keyword.value.value, bool)}
+    switches, environment = set(), {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Engine"):
+            continue
+        args = [kw.value for kw in node.keywords if kw.arg == "disable_cuda_graph"]
+        if len(args) != 1:
+            raise ValueError("Engine call lacks one explicit disable_cuda_graph argument")
+        disabled, env = _graph_switch(args[0])
+        switches.add(disabled)
+        environment.update(env)
     if len(switches) != 1:
         raise ValueError("Cannot derive one Engine CUDA graph mode from source")
-    return "eager" if next(iter(switches)) else "graph"
+    return ("eager" if switches.pop() else "graph"), environment
 
 
 def _block(text, key, indent):
@@ -233,11 +259,13 @@ def discover_cases(read_source, list_paths, read_blob, sha, models, sources):
                     offline = source.endswith("_offline_inference.py")
                     text = _text_specs(values.get("TEXT_PROMPTS", []), values.get("TEXT_EXPECTED", {}), offline)
                     vl = _vl_specs(values.get("VL_CASES", []))
-                    mode = _example_mode(tree)
+                    mode, graph_env = _example_mode(tree)
+                    env = {"MODEL_PATH": "<model-path>", **graph_env}
                     stem = Path(source).stem
                     if offline:
                         for kind, specs in (("text", text), ("vl", vl)):
-                            cases.append(_case(source, blob, model, stem + "_" + kind, "offline", kind, len(specs), text, vl, mode))
+                            cases.append(_case(source, blob, model, stem + "_" + kind, "offline", kind, len(specs), text, vl, mode,
+                                               environment=env))
                     else:
                         count = int(_env_default(tree, "CONCURRENT_N"))
                         kinds = values.get("ALL_MODES", [])
@@ -245,7 +273,7 @@ def discover_cases(read_source, list_paths, read_blob, sha, models, sources):
                             if kind not in ("text", "vl", "mixed"):
                                 raise ValueError("Unsupported source concurrent mode")
                             cases.append(_case(source, blob, model, stem + "_" + kind, "concurrent", kind, count, text, vl, mode,
-                                               environment={"MODEL_PATH": "<model-path>", "CONCURRENT_N": str(count)}))
+                                               environment={**env, "CONCURRENT_N": str(count)}))
                     parsed = True
             except (ValueError, TypeError, SyntaxError, RuntimeError) as exc:
                 warnings.append({"source": source, "detail": "无法解析该分支的真实用例定义: " + str(exc)})

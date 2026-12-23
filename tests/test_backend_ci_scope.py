@@ -117,6 +117,7 @@ class BackendScopeTests(unittest.TestCase):
             calls.append(path)
             if "head_sha=" in path:
                 return {"workflow_runs": [{"id": 7, "name": "CI", "head_sha": "a" * 40,
+                                           "event": "pull_request", "pull_requests": [{"number": 17}],
                                            "status": "completed", "conclusion": "success",
                                            "created_at": "2026-01-01T00:00:00Z"}]}
             return {"jobs": [
@@ -124,10 +125,36 @@ class BackendScopeTests(unittest.TestCase):
                 {"name": "test-cuda / unit", "status": "completed", "conclusion": "failure"}]}
         monitor._api = api
         errors = []
-        result = monitor._backend_ci("ascend", {"status": "open"}, [], {}, {"head": {"sha": "a"*40}}, False, errors)
+        pr = {"number": 17, "head": {"sha": "a" * 40}, "base": {"ref": monitor.branch}}
+        result = monitor._backend_ci("ascend", {"status": "open"}, [], {}, pr, False, errors)
         self.assertEqual(result["status"], "passed")
         self.assertEqual(len(calls), 2)
         self.assertFalse(errors)
+
+    def test_fork_run_with_empty_pr_links_requires_matching_repository_and_merge_ref(self):
+        monitor = self.monitor()
+        sha = "a" * 40
+        pr = {"number": 17, "base": {"ref": monitor.branch}, "head": {"sha": sha, "ref": "adapt"}}
+        wf = {"path": "example/plugin/.github/workflows/_unit.yml@abc", "ref": "refs/pull/17/merge"}
+        run = {"id": 7, "name": "CI", "event": "pull_request", "head_branch": "adapt", "head_sha": sha,
+               "pull_requests": [], "referenced_workflows": [wf]}
+        self.assertTrue(monitor._pr_ci_run_matches(run, pr, sha))
+        for changed in ({"pull_requests": [{"number": 16}]}, {"event": "push"}, {"head_sha": "b" * 40},
+                        {"head_branch": "other"}, {"repository": {"full_name": "other/plugin"}},
+                        {"referenced_workflows": []}, {"referenced_workflows": [{**wf, "ref": "refs/pull/16/merge"}]},
+                        {"referenced_workflows": [{**wf, "path": "other/plugin/.github/workflows/_unit.yml@abc"}]}):
+            with self.subTest(changed=changed):
+                self.assertFalse(monitor._pr_ci_run_matches({**run, **changed}, pr, sha))
+
+    def test_pr_job_from_wrong_run_or_revision_cannot_supply_pass(self):
+        monitor = self.monitor()
+        sha = "a" * 40
+        pr = {"number": 17, "base": {"ref": monitor.branch}, "head": {"sha": sha}}
+        job = {"name": "test-ascend / unit", "status": "completed", "conclusion": "success"}
+        monitor._api = lambda path, force: ({"jobs": [{**job, "head_sha": "b"*40}, {**job, "run_id": 8}]}
+            if "/jobs" in path else {"workflow_runs": [{"id": 7, "name": "CI", "head_sha": sha,
+                             "event": "pull_request", "pull_requests": [{"number": 17}]}]})
+        self.assertEqual("unknown", monitor._backend_ci("ascend", {"status": "open"}, [], {}, pr, False, [])["status"])
 
     def test_polling_refreshes_expired_remote_state(self):
         import threading

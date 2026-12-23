@@ -31,6 +31,7 @@ class DiscoveredBackendRowsTests(unittest.TestCase):
             pr_sha = self.prs[0]["head"]["sha"] if self.prs else ""
             if pr_sha and f"head_sha={pr_sha}" in url:
                 return {"workflow_runs": [{"id": 11, "name": "CI", "head_sha": pr_sha,
+                                           "event": "pull_request", "pull_requests": [{"number": self.prs[0]['number']}],
                                            "status": "completed", "conclusion": "success",
                                            "created_at": "2026-01-01T00:00:00Z"}]}
             return {"workflow_runs": []}

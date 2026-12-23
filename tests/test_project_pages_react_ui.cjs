@@ -34,6 +34,19 @@ test('monitor device card text is not parsed as markup; device refresh preserves
   assert.ok(ui.calls.filter(c=>c.route==='devices').every(c=>c.url.searchParams.get('project')==='sglang'));
 });
 
+test('unresolved scenario definitions stay inspectable without masking PR CI or collection errors',async t=>{
+  const warning={source:'examples/demo.py',detail:'Graph mode is determined at runtime'};
+  const status=snapshot({errors:['API unavailable'],case_discovery:{warnings:[warning,warning]},backends:[
+    {id:'cuda',label:'CUDA',ci:{status:'passed',scope:'merged-pr'},integration:{status:'merged'},pr:{number:777}},
+  ]});
+  const ui=dashboard(t,'sglang',{status});
+  await until(()=>ui.$('#notice')?.textContent.includes('API unavailable'));
+  assert.doesNotMatch(ui.$('#notice').textContent,/Graph mode/);
+  const note=[...ui.document.querySelectorAll('details')].find(d=>d.textContent.includes('Graph mode'));
+  assert.ok(note);assert.equal(note.open,false);assert.equal(note.querySelectorAll('li').length,1);
+  assert.match(ui.$('#ci-count').textContent,/1 \/ 1/);
+});
+
 test('nullable collector fields do not blank a project; slow session reads do not block native tasks',async t=>{
   const branch=deferred(),cards=deferred();
   const s=snapshot({backends:[{id:'cuda',label:'Platform A',pr:null,ci:null,gate:null,integration:null,acceptance:null}]});

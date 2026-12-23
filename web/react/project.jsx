@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { CaseSourceNote } from './case-source-note.jsx';
 import {
   AcceptanceDialog,
   BackendCard,
@@ -469,6 +470,7 @@ function Dashboard({ page }) {
           <div id="notice" className="notice" role="alert" hidden={!v.notice}>
             {v.notice}
           </div>
+          <CaseSourceNote discovery={data?.case_discovery} />
           <TaskPanel
             {...{ cap, project, branch, tasks }}
             post={v.taskPost}

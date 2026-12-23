@@ -147,11 +147,6 @@ export function useDashboard(page) {
         const errors = [
           ...(data.errors || []),
           data.collection?.error,
-          ...(data.case_discovery?.warnings || []).map(
-            (w) =>
-              "逐项场景来源提示（不影响 PR 验收记录）：" +
-              (w.detail || w.source || w.model || "待核对"),
-          ),
         ].filter(Boolean);
         setNotice(errors.map(errorMessage).join("\n"));
         setSnapshot(data);

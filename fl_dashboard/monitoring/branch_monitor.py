@@ -817,6 +817,41 @@ class BranchMonitor:
         return {"status": status, "scope": "branch", "detail": f"{len(jobs)} backend test jobs at branch HEAD",
                 "url": self._ci_check_url(jobs, status) or branch_ci.get("url"), "commit": branch_ci.get("commit")}
 
+    def _pr_ci_run_matches(self, run, pr, head_sha):
+        """A shared HEAD alone is not proof a run tested the selected PR."""
+        number = pr.get("number")
+        if (type(number) is not int or number <= 0 or not isinstance(run, dict)
+                or run.get("head_sha") != head_sha or run.get("name") != "CI"
+                or run.get("event") != "pull_request" or type(run.get("id")) is not int):
+            return False
+        repo = self.github_repo.casefold()
+        base_ref = (pr.get("base") or {}).get("ref")
+        if not base_ref:
+            return False
+        if run.get("head_branch") and pr["head"].get("ref") != run["head_branch"]:
+            return False
+        run_fork = (run.get("head_repository") or {}).get("full_name")
+        pr_fork = (pr["head"].get("repo") or {}).get("full_name")
+        if run_fork and pr_fork and run_fork.casefold() != pr_fork.casefold():
+            return False
+        # The REST endpoints are repository-scoped. Reject conflicting metadata.
+        for obj in (run.get("repository"), pr.get("base", {}).get("repo")):
+            if obj is not None and (not isinstance(obj, dict) or str(obj.get("full_name")).casefold() != repo):
+                return False
+        links = run.get("pull_requests")
+        if links:
+            return isinstance(links, list) and any(isinstance(link, dict) and link.get("number") == number
+                    and (link.get("head") or {}).get("sha", head_sha) == head_sha
+                    and (link.get("base") or {}).get("ref", base_ref) == base_ref
+                    for link in links)
+        # Fork PR runs often have an empty pull_requests array. For reusable
+        # workflows GitHub includes the caller's immutable merge ref. Require
+        # the target repository path as well, not a matching external PR number.
+        refs = {wf.get("ref") for wf in run.get("referenced_workflows") or []
+                if isinstance(wf, dict) and str(wf.get("path", "")).casefold().startswith(repo + "/.github/workflows/")
+                and isinstance(wf.get("ref"), str) and wf["ref"].startswith("refs/pull/")}
+        return refs == {f"refs/pull/{number}/merge"}
+
     def _backend_ci(self, backend: str, integration: dict[str, Any], branch_jobs: list[dict[str, Any]],
                     branch_ci: dict[str, Any], pr_data: dict[str, Any] | None, force: bool,
                     errors: list[str], branch: str | None = None) -> dict[str, Any]:
@@ -841,16 +876,18 @@ class BranchMonitor:
         head_sha = head_sha.lower()
         try:
             data = self._api(f"actions/runs?head_sha={head_sha}&per_page=30", force)
-            runs = [r for r in data.get("workflow_runs", [])
-                    if str(r.get("head_sha", "")).lower() == head_sha and r.get("name") == "CI"]
+            runs = [r for r in data.get("workflow_runs", []) if self._pr_ci_run_matches(r, pr, head_sha)]
             runs.sort(key=lambda r: (r.get("created_at", ""), r.get("id", 0)), reverse=True)
             pr_jobs: list[dict[str, Any]] = []
             for item in runs[:3]:
                 for job in self._run_jobs(f"actions/runs/{item['id']}/jobs", force):
-                    pr_jobs.append({"run_id": item["id"], **job})
+                    if job.get("run_id", item["id"]) == item["id"] and job.get("head_sha", head_sha) == head_sha:
+                        pr_jobs.append({**job, "run_id": item["id"]})
             checks = self._ci_test_jobs(backend, pr_jobs)
             status = self._ci_status(checks)
             detail = ("已合入适配 PR" if merged_pr else "适配 PR") + f" 提交上的 {len(checks)} 个 backend 测试"
+            if not runs:
+                detail = "未找到可核对到该 PR 和提交的 CI 运行"
             return {"status": status, "scope": scope, "detail": detail,
                     "url": self._ci_check_url(checks, status), "commit": head_sha}
         except (OSError, ValueError, MonitorError) as exc:

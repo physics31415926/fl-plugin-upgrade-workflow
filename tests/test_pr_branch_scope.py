@@ -61,6 +61,7 @@ class PRBranchScopeTests(unittest.TestCase):
                         sha = parse_qs(urlsplit(url).query).get("head_sha", [""])[0]
                         run_id = 200 if sha == new["head"]["sha"] else 100
                         return {"workflow_runs": [{"id": run_id, "name": "CI", "head_sha": sha,
+                                                   "event": "pull_request", "pull_requests": [{"number": 902 if run_id == 200 else 901}],
                                                    "status": "completed", "conclusion": "success",
                                                    "created_at": "2026-01-01T00:00:00Z"}]}
                     if "/actions/runs/100/jobs" in url:
