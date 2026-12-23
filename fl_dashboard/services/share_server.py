@@ -464,10 +464,10 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
                 self._send(200, vllm_page, content_type="text/html; charset=utf-8")
             elif path in ("/sglang", "/sglang.html"):
                 self._send(200, sglang_page, content_type="text/html; charset=utf-8")
-            elif path == "/assets/overview-export.js":
-                asset = ASSETS / "overview-export.js"
+            elif path in ("/assets/overview-export.js", "/assets/topbar-actions.js"):
+                asset = ASSETS / path.split("/")[-1]
                 if not asset.is_file():
-                    self._send(404, {"error": "Export script is not installed"})
+                    self._send(404, {"error": "Script is not installed"})
                     return
                 self._send(200, asset.read_bytes(), content_type="application/javascript; charset=utf-8")
             elif path in ("/monitor", "/monitor.html"):

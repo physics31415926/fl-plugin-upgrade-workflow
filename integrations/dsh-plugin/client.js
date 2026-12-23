@@ -306,6 +306,7 @@ window.__ModuleLoader__.load({
         fsRestore: 'Restore',
         fsSave: 'Save',
         fsCancel: 'Cancel',
+        fsDelete: 'Delete',
         fsSearch: 'Search name, project, branch or ID',
         fsEmpty: 'No matching sessions',
         launchOpen: 'New workflow',
@@ -689,6 +690,7 @@ window.__ModuleLoader__.load({
         fsRestore: '恢复',
         fsSave: '保存',
         fsCancel: '取消',
+        fsDelete: '删除',
         fsSearch: '搜索名称、项目、分支或会话编号',
         fsEmpty: '暂无匹配会话',
         launchOpen: '新建 Workflow',
@@ -3892,10 +3894,20 @@ window.__ModuleLoader__.load({
       const ui = ctx.get('uiWorkspace')
       const id = await sessions.create({ workspaceId })
       if (!id) throw new Error('Harness did not return a session id')
-      await onCreated(id)
-      await renameSession(ctx, id, title)
-      await sendGoal(sessions, id, goal)
-      await onAccepted?.(id)
+      try {
+        await onCreated(id)
+        await renameSession(ctx, id, title)
+        await sendGoal(sessions, id, goal)
+        await onAccepted?.(id)
+      } catch (err) {
+        try {
+          await sessions.using(id, { source: 'gateway' }, async ref => {
+            const binding = await ref.ready
+            await binding.session.archive?.()
+          })
+        } catch { /* best-effort cleanup */ }
+        throw err
+      }
       if (open) ui.openSession(id)
     }
 
@@ -3934,7 +3946,11 @@ window.__ModuleLoader__.load({
       const state = workspaces.getSnapshot()
       const workspace = state.items.find(row => row.workspaceId === workspaceId)
       const byId = sessions.getSnapshot().byId
-      const ids = (workspace?.sessionIds || []).filter(id => byId[id] && !state.archivedSessionIds.includes(id))
+      const ids = (workspace?.sessionIds || []).filter(id => {
+        const row = byId[id]
+        if (!row || state.archivedSessionIds.includes(id)) return false
+        return Boolean(row.title || row.displayTitle || row.updatedAt || row.running)
+      })
       if (project && !ids.length) return null
       return h('section', null,
         h('h3', { className: 'section-title' }, project ? (project.label || project.id) + ' · ' + t.wfSessions : t.wfSessions),
@@ -4048,7 +4064,11 @@ window.__ModuleLoader__.load({
               editing ? button(t.fsSave, () => manage(row, 'rename'), !edit.title.trim()) :
                 !archived ? button(t.fsRename, () => setEdit({ key: row.key, title: row.title || '' })) : null,
               editing ? button(t.fsCancel, () => setEdit(null)) : button(archived ? t.fsRestore : t.fsArchive,
-                () => manage(row, archived ? 'restore' : 'archive'), !archived && !row.canArchive))
+                () => manage(row, archived ? 'restore' : 'archive'), !archived && !row.canArchive),
+              !editing && !archived && row.canDelete ? button(t.fsDelete, async () => {
+                if (!confirm('确认删除该会话？此操作不可恢复。')) return
+                await manage(row, 'delete')
+              }, ['running', 'starting'].includes(row.status)) : null)
           })))
     }
 

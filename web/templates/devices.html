@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
@@ -19,7 +19,8 @@
 </head>
 <body>
 <div class="shell">
-<header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span>Plugin-Workflow</div></header>
+<header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span>Plugin-Workflow</div><div style="display:flex;gap:8px;align-items:center"><button type="button" class="tb-btn" id="fs-settings-open">FlagScale 设置</button><button type="button" class="tb-btn" id="check-update">检查更新</button></div></header>
+<div id="update-info" class="notice" role="status" hidden style="margin:12px 0 0"></div>
   <nav class="sitenav" aria-label="全站导航"><a href="/" class="current" aria-current="page">设备</a><a href="/sessions">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
 <main>
 <section class="hero"><div><div class="eyebrow">Fleet availability · jms-top</div><h1>先看资源，再开始任务</h1><p>查看各设备的可用卡、显存和负载，从 JumpServer 同步授权机器，或使用工作台已有的 SSH 连接。</p></div><div id="collection-actions" class="actions"><button id="refresh-devices" class="button primary" type="button" disabled>立即刷新资源</button></div></section>
@@ -39,7 +40,7 @@
 </section>
 <section class="stats" aria-label="资源摘要"><div class="stat"><span>在线设备</span><strong id="stat-online">—</strong><small id="stat-total">正在读取设备</small></div><div class="stat"><span>可用加速设备</span><strong id="stat-free">—</strong><small>只统计新鲜、可确认的读数</small></div><div class="stat"><span>整机空闲</span><strong id="stat-hosts">—</strong><small>所有卡空闲且 CPU 负载正常</small></div><div class="stat"><span>显存残留</span><strong id="stat-residual">—</strong><small>未列出进程，但显存仍被占用</small></div></section>
 <section class="panel" aria-label="设备资源列表">
-<div class="toolbar"><label id="project-picker" hidden><span class="sr-only">仓库</span><select id="project-select" aria-label="选择仓库"></select></label><label><span class="sr-only">搜索设备</span><input type="search" id="search" placeholder="搜索设备、型号或 backend" autocomplete="off"></label><label><span class="sr-only">筛选 backend</span><select id="backend-filter" aria-label="筛选 backend"><option value="">全部 backend</option></select></label><label><span class="sr-only">筛选状态</span><select id="status-filter" aria-label="筛选状态"><option value="">全部状态</option><option value="free">整机空闲</option><option value="partial">部分可用</option><option value="busy">占用中</option><option value="residual">显存残留</option><option value="unknown">可用性待确认</option><option value="down">连接失败</option><option value="stale">读数过期</option></select></label><span id="refresh-status" class="note" role="status" aria-live="polite">正在连接…</span></div>
+<div class="toolbar"><label><span class="sr-only">筛选 backend</span><select id="backend-filter" aria-label="筛选 backend"><option value="">全部 backend</option></select></label><label><span class="sr-only">筛选状态</span><select id="status-filter" aria-label="筛选状态"><option value="">全部状态</option><option value="free">整机空闲</option><option value="partial">部分可用</option><option value="busy">占用中</option><option value="residual">显存残留</option><option value="unknown">可用性待确认</option><option value="down">连接失败</option><option value="stale">读数过期</option></select></label><span id="refresh-status" class="note" role="status" aria-live="polite">正在连接…</span></div>
 <div class="table-wrap"><table id="fleet-table"><thead><tr><th scope="col">设备</th><th scope="col">Backend / 型号</th><th scope="col">状态</th><th scope="col">卡状态 / 可用数</th><th scope="col">显存使用</th><th scope="col">CPU / 内存</th><th scope="col">读数 / 检查时间</th><th scope="col">操作</th></tr></thead><tbody id="hosts"></tbody></table></div>
 <div id="empty" class="empty">正在读取已保存设备…</div>
 <div class="legend"><span><b class="card-chip free">F</b>可用</span><span><b class="card-chip busy">B</b>占用</span><span><b class="card-chip residual">~</b>显存残留</span><span><b class="card-chip">?</b>未知 / 过期</span><span>多芯片设备按可寻址芯片计数，同时注明板卡数。</span></div>
@@ -55,7 +56,7 @@ const $=id=>document.getElementById(id);
 const labels={cuda:'NVIDIA / 英伟达',rocm:'AMD / 超威半导体',ascend:'Ascend / 昇腾',enflame:'Enflame / 燧原',hygon:'Hygon / 海光',corex:'iluvatar / 天数智芯',kunlunxin:'Kunlunxin / 昆仑芯',metax:'MetaX / 沐曦',musa:'Moore Threads / 摩尔线程',sunrise:'Sunrise / 曦望',thead:'T-Head / 平头哥',tsingmicro:'Tsingmicro / 清微'};
 const statusNames={pending:'等待采集',free:'整机空闲',partial:'部分可用',busy:'占用中',residual:'显存残留',unknown:'可用性待确认',down:'连接失败',cpu:'未识别加速设备',stale:'读数已过期'};
 const cardStatusNames={free:'空闲',busy:'占用',residual:'显存残留',unknown:'可用性待确认',stale:'过期'};
-const state={project:new URLSearchParams(location.search).get('project')||'',generation:0,revision:0,readable:false,allowed:false,canRefresh:false,refreshCooldownUntil:0,authExpired:false,loading:false,requesting:false,switching:false,data:null,receivedAt:0,selected:null,search:'',backend:'',status:'',machineSource:'ssh_config',jumpserverSettings:false};
+const state={project:new URLSearchParams(location.search).get('project')||'',generation:0,revision:0,readable:false,allowed:false,canRefresh:false,refreshCooldownUntil:0,authExpired:false,loading:false,requesting:false,switching:false,data:null,receivedAt:0,selected:null,backend:'',status:'',machineSource:'ssh_config',jumpserverSettings:false};
 const resourceRequests=new Set();
 const jumpserver={data:null,loading:null,mutating:null,revision:0,dirty:false,filled:false,error:'',notice:'',uncertain:false,inventoryRecovery:null,awaitedUpdate:null,resourceQueued:false,waitingResources:false,resourceStarted:false};
 function el(tag,className='',text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=String(text);return node;}
@@ -79,9 +80,9 @@ function refreshInterval(){return Math.max(300,Number(state.data?.refresh_interv
 function refreshWait(){return Math.max(0,Math.ceil((state.refreshCooldownUntil-Date.now())/1000));}
 function applyRefreshCooldown(data){const seconds=data?.public_refresh_retry_after;if(finite(seconds)&&seconds>=0&&seconds<=3600)state.refreshCooldownUntil=Date.now()+seconds*1000;}
 function currentHosts(){return Array.isArray(state.data?.hosts)?state.data.hosts:[];}
-function shownHosts(){const query=state.search.trim().toLocaleLowerCase();return currentHosts().filter(host=>{
+function shownHosts(){return currentHosts().filter(host=>{
  const kind=verdict(host);if(state.backend&&host.backend!==state.backend)return false;if(state.status&&(state.status==='unknown'?!['unknown','pending','cpu'].includes(kind):state.status!==kind))return false;
- return !query||[host.label,host.ssh_alias,host.backend,host.backend_label,labels[host.backend],host.accel?.card_name].filter(Boolean).join(' ').toLocaleLowerCase().includes(query);
+ return true;
 });}
 function summarize(){const hosts=currentHosts(),fresh=hosts.filter(host=>!stale(host)),known=fresh.filter(host=>host.reachable===true);return {total:hosts.length,online:known.length,free:known.reduce((sum,host)=>sum+(finite(host.accel?.free)?host.accel.free:0),0),freeHosts:known.filter(host=>host.verdict==='free').length,residual:known.reduce((sum,host)=>sum+(finite(host.accel?.residual)?host.accel.residual:0),0),sampled:fresh.some(host=>!!host.updated_at)};}
 function renderSummary(){const summary=summarize();$('stat-online').textContent=summary.sampled?number(summary.online):'—';$('stat-total').textContent=summary.total+' 台已导入设备';$('stat-free').textContent=summary.sampled?number(summary.free):'—';$('stat-hosts').textContent=summary.sampled?number(summary.freeHosts):'—';$('stat-residual').textContent=summary.sampled?number(summary.residual):'—';}
@@ -292,7 +293,7 @@ async function resumeJumpserver(){
 
 async function initialize(){
  for(const id of Object.keys(labels).sort((a,b)=>a==='cuda'?-1:b==='cuda'?1:labels[a].toLowerCase().localeCompare(labels[b].toLowerCase(),'en'))){const option=el('option','',labels[id]);option.value=id;$('backend-filter').append(option);}
- try{const data=await request('/api/projects',undefined,'');const projects=Array.isArray(data.projects)?data.projects:[];if(!projects.length)throw new Error('尚未配置监控仓库。');if(!projects.some(item=>item.id===state.project))state.project=projects[0].id;for(const project of projects){const option=el('option','',project.label||project.id);option.value=project.id;$('project-select').append(option);}$('project-select').value=state.project;$('project-picker').hidden=projects.length<2;await selectProject(state.project);}catch(error){failure(error);}
+ try{const data=await request('/api/projects',undefined,'');const projects=Array.isArray(data.projects)?data.projects:[];if(!projects.length)throw new Error('尚未配置监控仓库。');if(!projects.some(item=>item.id===state.project))state.project=projects[0].id;await selectProject(state.project);}catch(error){failure(error);}
 }
 $('jumpserver-remember-password').checked=false;
 $('jumpserver-form').addEventListener('submit',event=>hasJumpserverCredential()?saveJumpserverSettings(event):loginJumpserver(event));
@@ -304,10 +305,12 @@ $('jumpserver-save').addEventListener('click',saveJumpserverSettings);
 $('jumpserver-account-save').addEventListener('click',saveJumpserverSettings);
 for(const id of ['jumpserver-url','jumpserver-username','jumpserver-ssh-host','jumpserver-ssh-port','jumpserver-identity'])$(id).addEventListener('input',()=>{jumpserver.dirty=true;renderJumpserver();});
 for(const id of ['jumpserver-account','jumpserver-task-account'])$(id).addEventListener('change',()=>{jumpserver.dirty=true;renderJumpserver();});
-$('refresh-devices').addEventListener('click',refreshResources);$('search').addEventListener('input',()=>{state.search=$('search').value;renderTable();});$('backend-filter').addEventListener('change',()=>{state.backend=$('backend-filter').value;renderTable();});$('status-filter').addEventListener('change',()=>{state.status=$('status-filter').value;renderTable();});$('close-detail').addEventListener('click',()=>{state.selected=null;renderTable();renderDetail();});$('project-select').addEventListener('change',()=>{const project=$('project-select').value;const url=new URL(location.href);url.searchParams.set('project',project);history.replaceState(null,'',url.href);selectProject(project);});document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick(true);});
+$('refresh-devices').addEventListener('click',refreshResources);$('backend-filter').addEventListener('change',()=>{state.backend=$('backend-filter').value;renderTable();});$('status-filter').addEventListener('change',()=>{state.status=$('status-filter').value;renderTable();});$('close-detail').addEventListener('click',()=>{state.selected=null;renderTable();renderDetail();});document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick(true);});
 initialize();setInterval(tick,3000);
 })();
 </script>
+<script src="assets/topbar-actions.js"></script>
+<script>initTopbarActions();</script>
 
 <div hidden aria-hidden="true"><a id="sessions-link"></a><span id="shared-mode" class="pill"></span></div>
 </body>

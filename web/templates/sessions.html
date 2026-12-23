@@ -276,8 +276,8 @@
       <span>Plugin-Workflow</span>
     </div>
     <div class="topright">
-      <button type="button" class="btn small" id="fs-settings-open">FlagScale 设置</button>
-      <button type="button" class="btn small" id="check-update">检查更新</button>
+      <button type="button" class="tb-btn" id="fs-settings-open">FlagScale 设置</button>
+      <button type="button" class="tb-btn" id="check-update">检查更新</button>
     </div>
   </header>
   <div id="update-info" class="notice" role="status" hidden></div>
@@ -455,6 +455,7 @@
   </div>
 
 </div><!-- /.shell -->
+<script src="assets/topbar-actions.js"></script>
 <script>
 (function () {
   'use strict';
@@ -624,64 +625,6 @@
     if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
     return data;
   }
-
-  const updateBox = $('update-info');
-  const checkUpdate = $('check-update');
-  function updateAction(label, action) {
-    const btn = el('button','btn small',label);
-    btn.type='button';
-    btn.onclick=async () => {
-      btn.disabled=true;
-      checkUpdate.disabled=true;
-      try { await action(); }
-      catch (e) { updateBox.textContent=e.message; }
-      finally { checkUpdate.disabled=false;btn.disabled=false; }
-    };
-    updateBox.append(' ',btn);
-  }
-  function offerRestart() {
-    updateAction('重启看板',async () => {
-      if (!confirm('重启会中断正在执行的看板任务。确认已保存进度并重启？')) return;
-      const {pid}=await post('/api/restart',null,{});
-      updateBox.textContent='正在重启看板…';
-      for (let i=0;i<30;i++) {
-        await new Promise(resolve=>setTimeout(resolve,1000));
-        try {
-          const fresh=await req('/api/code-version');
-          if (fresh.pid && fresh.pid!==pid) { location.reload();return; }
-        } catch (_) { /* The old process has released its socket. */ }
-      }
-      updateBox.textContent='看板尚未就绪，请稍后刷新。';
-    });
-  }
-  checkUpdate.onclick=async () => {
-    checkUpdate.disabled=true;
-    updateBox.hidden=false;
-    updateBox.textContent='正在检查网页版更新…';
-    try {
-      const state=await req('/api/code-version');
-      const info=await post('/api/dashboard-update',null,{});
-      updateBox.textContent='本地看板 v'+info.current+(info.available?'，可更新至 v'+info.latest:'，暂无更新版本')+' · ';
-      const link=el('a','','发布说明');
-      link.href=info.url; link.target='_blank'; link.rel='noopener noreferrer';
-      updateBox.append(link);
-      if (info.available) {
-        updateAction('更新网页版',async () => {
-          if (!confirm('将本地看板仓库快进到正式版 v'+info.latest+'。请先结束运行中的任务。确认更新？')) return;
-          const result=await post('/api/dashboard-update',null,{install:info.latest});
-          if (!result.installed) throw new Error('更新未完成，请重新检查。');
-          updateBox.textContent='已更新到 v'+info.latest+'，重启看板后生效。';
-          offerRestart();
-        });
-      } else if (state.stale) {
-        updateBox.append(' · 本地代码已变化，重启后生效。');
-        offerRestart();
-      }
-    } catch (e) {
-      updateBox.textContent=e.message==='Not found'?'当前看板进程尚未加载更新功能。':e.message;
-      try { if ((await req('/api/code-version')).stale) offerRestart(); } catch (_) {}
-    } finally { checkUpdate.disabled=false; }
-  };
 
   function agentDetail(run) {
     const drawer = $('wf-drawer');
@@ -1062,7 +1005,7 @@
       $('fs-model').disabled=$('fs-verify').disabled=false;
     } catch(e) {notice('fs-check-result',e.message,true);}
   }
-  $('fs-settings-open').onclick=$('fs-fix').onclick=openModelSettings;
+  $('fs-fix').onclick=openModelSettings;
   $('fs-settings-close').onclick=()=>fsSettings.close();
   fsSettings.onclose=()=>{$('fs-key').value='';};
   $('fs-verify').onclick=async()=>{
@@ -1557,6 +1500,7 @@
   tabBtns.forEach(b => b.addEventListener('click', () => {
     if (b.id === 'tab-new-workflow' && !nwfProjects.length) { nwfLoadProjects(); nwfLoadDevices(); }
   }));
+  initTopbarActions({ onSettingsOpen: openModelSettings });
 })();
 </script>
 </body>

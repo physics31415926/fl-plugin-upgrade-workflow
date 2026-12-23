@@ -2424,7 +2424,7 @@ export function apply(ctx, rawConfig) {
           if (req.method === 'POST') {
             const data = JSON.parse(await readBody(req))
             if (typeof data?.id !== 'string' || !/^[a-f0-9]{32}$/.test(data.id) ||
-                !['archive', 'restore', 'rename'].includes(data.op) ||
+                !['archive', 'restore', 'rename', 'delete'].includes(data.op) ||
                 (data.op === 'rename' && (typeof data.title !== 'string' || data.title.length > 80))) {
               sendJson(res, 400, { error: 'Invalid session operation' }); return
             }
@@ -2443,6 +2443,7 @@ export function apply(ctx, rawConfig) {
             .map(row => ({ id: row.id, title: redactText(row.title, 80), branch: redactText(row.branch, 200),
               model: redactText(row.session_model || row.model, 200), status: scalar(row.status),
               archived: row.archived === true, canArchive: row.can_archive === true,
+              canDelete: row.can_delete === true, activity: redactText(row.activity, 160),
               updated: scalar(row.updated_at) }))
           sendJson(res, 200, { sessions })
           return
