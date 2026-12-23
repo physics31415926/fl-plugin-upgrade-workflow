@@ -589,6 +589,21 @@ class FlagScaleSessionManager(CodexSessionManager):
         if row["status"] == "failed" and (not messages or messages[-1]["role"] != "error"):
             messages.append({"role": "error", "text": "执行未完成，请检查本机运行环境和模型连接。"})
         result["messages"] = messages
+        # Derive a live activity hint from the most recent in-progress event so the
+        # UI can show what the agent is doing without waiting for a full message.
+        activity = None
+        if row["status"] in ("running", "starting"):
+            for event in reversed(row.get("events", [])):
+                method, params = event.get("method"), event.get("params", {})
+                if method == "flagscale/tools":
+                    names = params.get("names") or []
+                    activity = "调用工具：" + " · ".join(names) if names else "正在调用工具…"
+                    break
+                if method == "item/completed" and (params.get("item") or {}).get("type") == "agentMessage":
+                    text = (params.get("item") or {}).get("text", "")
+                    activity = text[:120] + ("…" if len(text) > 120 else "") if text else None
+                    break
+        result["activity"] = activity
         return result
 
     def _availability(self, public):

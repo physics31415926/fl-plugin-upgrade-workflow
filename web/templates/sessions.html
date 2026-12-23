@@ -326,6 +326,7 @@
       </div>
     </div>
     <div class="fs-meta" id="fs-meta"></div>
+    <div class="fs-meta" id="fs-activity" role="status" hidden></div>
     <div id="fs-history" class="fs-history" role="log" aria-label="最近会话消息"></div>
     <div id="fs-notice" class="notice" role="status" hidden></div>
     <textarea id="fs-text" aria-label="发送给 FlagScale" rows="3" maxlength="12000" placeholder="输入跟进要求，Ctrl + Enter 发送" disabled></textarea>
@@ -1123,6 +1124,8 @@
     setModel($('chat-model'),data.session_model||'');
     $('fs-meta').textContent=[projectId,data.branch,data.model && (data.can_send||data.archived?'上轮模型 ':'执行模型 ')+data.model,data.local_only?'本地执行':'',
       data.flagscale_session_id && '原生会话 '+data.flagscale_session_id].filter(Boolean).join(' · ');
+    $('fs-activity').hidden=!data.activity;
+    $('fs-activity').textContent=data.activity||'';
     const next=JSON.stringify(data.messages);
     if (next!==chatLog) {
       const host=$('fs-history');
