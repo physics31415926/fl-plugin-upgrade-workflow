@@ -3,11 +3,13 @@ import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-const pages = ['access', 'access_shares', 'devices', 'overview', 'project', 'runs', 'sessions', 'tasks', 'workflow'];
+const pages = ['access', 'access_shares', 'devices', 'overview', 'project', 'public_workflow', 'runs', 'sessions', 'tasks', 'workflow'];
+const targets = process.argv.length > 2 ? process.argv.slice(2) : pages;
+if (targets.some(page => !pages.includes(page))) throw Error('Unknown page build target');
 const license = await readFile(new URL('./node_modules/react/LICENSE', import.meta.url), 'utf8');
 await build({
   absWorkingDir: fileURLToPath(new URL('.', import.meta.url)),
-  entryPoints: pages.map(page => `react/${page}.jsx`),
+  entryPoints: targets.map(page => `react/${page}.jsx`),
   outdir: 'assets/react',
   bundle: true,
   minify: true,

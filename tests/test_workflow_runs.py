@@ -49,6 +49,16 @@ class WorkflowTests(unittest.TestCase):
                 for step in PLANS[kind]:
                     self.assertIn(step, prompt)
 
+    def test_only_upgrades_default_to_cuda(self):
+        for project in (self.project, self.other):
+            for extra in ({}, {"kind": "version_upgrade", "backend": " "}):
+                spec = specification(project, {"branch": "main", **extra})
+                self.assertEqual(spec["backend"], "cuda")
+                self.assertIn("后端 cuda", spec["prompt"])
+            with self.assertRaisesRegex(ValueError, "Missing backend"):
+                specification(project, {"branch": "main", "kind": "backend_adapt"})
+            self.assertEqual(specification(project, {"branch": "main", "backend": "ascend"})["backend"], "ascend")
+
     def test_skills_and_steps(self):
         for project in [self.project, self.other]:
             for kind, suffix in [("version_upgrade", "plugin-upgrade"), ("backend_adapt", "hw-adapt")]:

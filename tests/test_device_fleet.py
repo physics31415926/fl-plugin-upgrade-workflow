@@ -103,6 +103,25 @@ class DeviceFleetTests(unittest.TestCase):
         self.assertEqual(1, self.manager.snapshot.call_count)
         self.assertNotIn(str(self.owner), str(result))
 
+    def test_task_picker_reuses_inventory_id_and_telemetry_without_refresh(self):
+        self.assertEqual([], self.collector.cached_task_profiles("vllm"))
+        self.manager.snapshot.assert_not_called()
+        self.profiles[0].update(backend="musa", remote_workspace="/private-workspace")
+        self.parse.side_effect = lambda *args: ({**view(), "collection_complete": True}, None)
+        self.collector.refresh("vllm")
+        self.wait()
+        row, = self.collector.cached_task_profiles("vllm")
+        self.assertEqual({"id": "first", "label": "NVIDIA demo", "role": "compute", "backend": "cuda",
+                          "backend_verified": True, "backend_source": "设备资源采集实测", "has_workspace": True,
+                          "configuration_error": None, "stale": False}, row)
+        self.now += STALE_SECONDS + 1
+        row, = self.collector.cached_task_profiles("vllm")
+        self.assertTrue(row["stale"])
+        self.assertFalse(row["backend_verified"])
+        self.assertEqual(1, self.manager.snapshot.call_count)
+        self.assertEqual(1, self.sync.calls)
+        self.assertEqual(1, len(self.calls))
+
     def test_roles_removed_aliases_and_display_backend_sort(self):
         self.profiles += [dict(self.profiles[0], id="gate", ssh_alias="jump-demo", role="gateway"),
                           dict(self.profiles[0], id="dev", ssh_alias="dev-demo", role="development"),

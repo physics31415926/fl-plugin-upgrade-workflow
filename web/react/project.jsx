@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CaseSourceNote } from './case-source-note.jsx';
+import { SiteNav } from './site-nav.jsx';
 import {
   AcceptanceDialog,
   BackendCard,
@@ -368,8 +369,6 @@ function Dashboard({ page }) {
   useEffect(() => {
     if (!home) window.initTopbarActions?.();
   }, [home]);
-  const hrefNav = (path) =>
-    path === "/" ? new URL("./", location.href).href : local(path);
   return (
     <div className="shell">
       <header className="topbar">
@@ -399,23 +398,7 @@ function Dashboard({ page }) {
           style={{ margin: "12px 0 0" }}
         />
       )}
-      <nav className="sitenav" aria-label="全站导航">
-        {[
-          ["/", "设备"],
-          ["/sessions", "工作流"],
-          ["/vllm", "vLLM-Plugin-FL"],
-          ["/sglang", "SGLang-Plugin-FL"],
-        ].map(([path, label]) => (
-          <a
-            key={path}
-            href={hrefNav(path)}
-            className={path === "/" + page ? "current" : undefined}
-            aria-current={path === "/" + page ? "page" : undefined}
-          >
-            {label}
-          </a>
-        ))}
-      </nav>
+      <SiteNav page={page} project={project} publicWorkflow={cap.public_workflow === true} />
       <main>
         <DeviceHero
           home={home}

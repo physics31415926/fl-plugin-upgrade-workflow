@@ -30,6 +30,7 @@ const React = {
     return [hookValues[i], value => { hookValues[i] = typeof value === 'function' ? value(hookValues[i]) : value }]
   },
   useEffect() { /* an effect would fetch; the tests supply data directly */ },
+  useRef(value) { return { current: value } },
   useCallback(fn) { return fn },
   useContext() { return { get: () => undefined, on: () => () => {}, effect: () => {} } },
   createContext() { return { Provider: 'Provider' } },
@@ -38,6 +39,7 @@ const React = {
 const sandbox = {
   console,
   crypto: require('node:crypto').webcrypto,
+  TextEncoder,
   window: {
     __ModuleLoader__: {
       load({ factory }) {
@@ -91,6 +93,44 @@ function render(Component, props, state) {
 }
 
 const t = probe.dictFor('en')
+test('dev-branch confirmation hands only a verified partial result to a recoverable project session', async mt => {
+  const source = '1.2.3-dev', target = '1.3.0-dev', sha = 'a'.repeat(40)
+  const recovery = { kind: 'forward-sync-setup', repo: 'example/project', source, target, source_sha: sha,
+    setup_branch: `codex/forward-sync-setup-${target}`, reason: 'upstream rejected script' }
+  const props = { project: { id: 'sample' }, branch: source, t, onCreated: () => {} }
+  const calls = [], created = [], prompts = [], opened = []
+  let body = { steps: ['branch-created'], warnings: [], recovery }, accept = false
+  mt.mock.method(sandbox, 'fetch', async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)])
+    return { ok: true, text: async () => JSON.stringify(url.endsWith('adopt-repo') ? { ok: true, workspace: 'ws' } : body) }
+  })
+  const services = { sessions: { create: async o => { created.push(o); return o.sessionId },
+    using: async (id, _, cb) => cb({ ready: { session: { rename: async () => ({ ok: true }),
+      prompt: async (parts, mode, signal, requestId) => { prompts.push({ id, goal: parts[0].text, requestId }); return { ok: accept, value: { accepted: accept } } },
+    } } }) }, uiWorkspace: { openSession: id => opened.push(id) } }
+  mt.mock.method(React, 'useContext', () => ({ get: k => services[k] }))
+  const confirm = (sync = true) => find(render(probe.DevBranchCard, props,
+    [null, null, source, target, sync, false, 'create']), 'button').find(b => text(b).includes('Continue?')).props.onClick
+  const click = confirm(); await Promise.all([click(), click()])
+  assert.equal(calls.filter(e => e[0].endsWith('dev-branch-create')).length, 1)
+  assert.equal(created.length, 1); assert.equal(created[0].workspaceId, 'ws')
+  assert.equal(prompts.length, 1); assert.equal(prompts[0].id, created[0].sessionId)
+  assert.match(prompts[0].goal, /PR base = 1\.2\.3-dev/); assert.match(prompts[0].goal, /Do not add a setup commit to 1\.3\.0-dev/)
+  assert.ok(!prompts[0].goal.includes(recovery.reason))
+  let tree = render(probe.DevBranchCard, props, hookValues)
+  assert.match(text(tree), /Setup PR not confirmed/); assert.match(text(tree), /upstream rejected script/)
+  assert.doesNotMatch(text(tree), /session accepted the task/)
+  find(tree, 'button').find(b => text(b).includes(t.devOpen)).props.onClick(); assert.deepEqual(opened, [created[0].sessionId])
+  accept = true; await find(tree, 'button').find(b => text(b).includes(t.devHandoff)).props.onClick()
+  assert.equal(created.length, 1); assert.equal(prompts[1].requestId, prompts[0].requestId)
+  tree = render(probe.DevBranchCard, props, hookValues); assert.match(text(tree), /session accepted the task/)
+  body = { steps: ['branch-exists', 'setup-pr'], setup_pr: { number: 123, url: 'https://github.com/example/project/pull/123' }, recovery }
+  await confirm()(); tree = render(probe.DevBranchCard, props, hookValues)
+  assert.equal(find(tree,'a')[0].props.href, body.setup_pr.url); assert.match(text(tree), /PR #123 → 1\.2\.3-dev/)
+  body = { recovery: { ...recovery, source_sha: 'unknown' } }; await confirm()()
+  body = { recovery }; await confirm(false)()
+  assert.equal(prompts.length, 2); assert.equal(created.length, 1)
+})
 function check(label, condition, detail) {
   test(label, () => assert.ok(condition, detail))
 }
@@ -123,8 +163,7 @@ const FLEET = [
 ]
 const OPTIONS = {
   available: true, defaultBranch: '0.4.0-dev', backends: ['cuda'],
-  branches: ['0.4.0-dev', '0.5.0-dev', 'main'],
-  machines: [MACHINE], policies: {}, takenPairs: [],
+  machines: [MACHINE], policies: {},
   providers: { codex: { available: true }, claude: { available: true }, flagscale: { available: true } },
   anyManualPossible: true,
 }
@@ -141,7 +180,8 @@ const state = (over = {}) => [
   over.wsBusy || false,
   over.wsError !== undefined ? over.wsError : null,
 ]
-const createTask = over => render(probe.CreateTask, { t, project: { id: 'vllm' }, onCreated() {} }, state(over))
+const createTask = (over, tasks = []) => render(probe.CreateTask, { t, project: { id: 'vllm' },
+  branches: ['0.4.0-dev', '0.5.0-dev', 'main'], tasks, onCreated() {} }, state(over))
 const prepareButton = tree => find(tree, 'button').find(b => /Prepare task/.test(text(b)))
 
 // --- CreateTask ---
@@ -209,9 +249,16 @@ const prepareButton = tree => find(tree, 'button').find(b => /Prepare task/.test
 }
 {
   const takenPairs = [{ backend: 'cuda', branch: '0.4.0-dev' }]
-  const tree = createTask({ options: { ...OPTIONS, takenPairs } })
+  const tree = createTask({}, takenPairs)
   check('an existing pair blocks and explains', /already has a task on this branch/i.test(text(tree)))
   check('prepare is disabled for a taken pair', prepareButton(tree).props.disabled === true)
+}
+{
+  const tree = createTask({ options: { ...OPTIONS, machines: [], anyManualPossible: false } })
+  check('empty device cache is explained', text(tree).includes(t.noCachedMachines))
+  check('a missing cached machine cannot be submitted', prepareButton(tree).props.disabled === true)
+  const failed = createTask({ options: null, error: t.cacheReadFailed })
+  check('a cache failure is not reported as empty', text(failed).includes(t.cacheReadFailed) && !text(failed).includes(t.noCachedMachines))
 }
 {
   const tree = createTask({ options: { ...OPTIONS, machines: [{ ...MACHINE, backendVerified: false }] } })
@@ -763,6 +810,69 @@ test('the web navigation retains update and web actions and a global Workflow pa
   assert.deepEqual(choices.map(el => el.props['aria-pressed']), [false, true])
 })
 
+test('upgrade defaults to CUDA independently of adaptation and allows an explicit override', () => {
+  const props = { t, project: { id: 'switch-demo' }, branch: 'main' }
+  const options = { machines: [MACHINE, { ...MACHINE, id: 'other', backend: 'musa' }] }
+  const draw = form => render(probe.LaunchWorkflowCard, props, [form, options, []])
+  const select = (tree, name) => find(tree, 'select').find(el => el.props.id === 'nwf-' + name)
+  const change = (tree, name, value) => {
+    select(tree, name).props.onChange({ target: { value } })
+    return draw(hookValues[0])
+  }
+  const toggle = tree => find(tree, 'button').find(el => el.props.id === 'nwf-machine')
+  const list = tree => find(tree, 'div').find(el => el.props.id === 'nwf-machines')
+  const radios = tree => find(list(tree), 'input')
+  let tree = draw({ executor: 'harness', kind: 'backend_adapt', backend: 'musa', profile: 'other', goal: '' })
+  tree = change(tree, 'type', 'version_upgrade')
+  assert.equal(select(tree, 'backend').props.value, 'cuda')
+  assert.match(text(select(tree, 'backend')), /NVIDIA CUDA/)
+  assert.match(text(toggle(tree)), /Choose a machine \(1\)/)
+  assert.equal(list(tree).props.hidden, true)
+  toggle(tree).props.onClick()
+  tree = render(probe.LaunchWorkflowCard, props, hookValues)
+  assert.equal(list(tree).props.hidden, false)
+  assert.deepEqual(radios(tree).map(el => el.props.value), ['', MACHINE.id])
+  radios(tree)[1].props.onChange()
+  tree = render(probe.LaunchWorkflowCard, props, hookValues)
+  assert.equal(list(tree).props.hidden, true)
+  assert.match(text(toggle(tree)), /host-alpha/)
+  tree = change(tree, 'backend', 'musa')
+  assert.equal(select(tree, 'backend').props.value, 'musa')
+  assert.deepEqual(radios(tree).map(el => el.props.value), ['', 'other'])
+  tree = change(tree, 'type', 'backend_adapt')
+  assert.equal(select(tree, 'backend').props.value, 'musa')
+})
+
+test('machine cache can be re-read in place without discovery or losing the workflow draft', async mt => {
+  const requests = []; let payload = {}, effects
+  mt.mock.method(React, 'useEffect', (fn, deps) => { effects.push({ fn, deps }) })
+  mt.mock.method(sandbox, 'fetch', async (url, init) => {
+    requests.push([url, init.method || 'GET']); return { ok: true, text: async () => JSON.stringify(payload) }
+  })
+  const props = { t, project: { id: 'cache-demo' }, branch: 'main' }
+  function draw(state) {
+    effects = []
+    return render(probe.LaunchWorkflowCard, props, state)
+  }
+  let tree = draw([{ executor: 'flagscale', profile: '', goal: 'keep this draft' }, null, []])
+  const runCacheEffect = async () => {
+    effects.find(e => e.deps.includes(props.project.id) && e.deps.length === 2).fn()
+    await new Promise(resolve => setImmediate(resolve))
+    tree = draw(hookValues)
+  }
+  assert.match(text(tree), /Loading/i)
+  await runCacheEffect()
+  assert.match(text(tree), /Could not read the device cache/)
+  const reload = () => find(tree, 'button').find(b => text(b).trim() === t.reloadMachines).props.onClick()
+  reload(); tree = draw(hookValues); payload = { machines: [] }; await runCacheEffect()
+  assert.match(text(tree), /No matching compute machines/)
+  reload(); tree = draw(hookValues); payload = { machines: [MACHINE] }; await runCacheEffect()
+  assert.match(text(tree), /Choose a machine \(1\)/)
+  assert.equal(find(tree, 'textarea')[0].props.value, 'keep this draft')
+  assert.deepEqual(find(tree, 'input').filter(el => el.props.type === 'radio').map(el => el.props.value), [MACHINE.id])
+  assert.deepEqual(requests, Array(3).fill(['/fl-upgrade/task-options?project=cache-demo', 'GET']))
+})
+
 test('workflow execution targets one real session or one dashboard task, never both', async t => {
   const calls = []
   const session = {
@@ -787,7 +897,11 @@ test('workflow execution targets one real session or one dashboard task, never b
   }
   const ctx = { get: key => services[key] }
   t.mock.method(React, 'useContext', () => ctx)
+  let existingTasks = []
   t.mock.method(sandbox, 'fetch', async (url, init) => {
+    if (decodeURIComponent(url).includes('/api/adaptation-tasks')) {
+      return { ok: true, text: async () => JSON.stringify({ tasks: existingTasks }) }
+    }
     const body = JSON.parse(init.body)
     calls.push([body.state || body.op || url.split('/').pop(), body])
     if (body.op === 'create') return { ok: true, text: async () => JSON.stringify({
@@ -801,11 +915,12 @@ test('workflow execution targets one real session or one dashboard task, never b
     const tree = render(probe.LaunchWorkflowCard, props, [form, options, []])
     return find(tree, 'button').at(-1)
   }
-  const form = { executor: 'harness', backend: 'cuda', goal: 'Check kernels', upstream: 'v1.2', profile: '' }
+  const form = { executor: 'harness', backend: '', goal: 'Check kernels', upstream: 'v1.2', profile: '' }
   const button = launch(form, {})
   assert.equal(button.props.disabled, false, 'no FlagScale or machine required')
   await button.props.onClick()
   assert.deepEqual(calls.map(c => c[0]), ['create', 'adopt-repo', 'create', 'created', 'prompt', 'accepted', 'open'])
+  assert.equal(calls[0][1].backend, 'cuda')
   assert.deepEqual(calls[1][1], { project: 'demo' })
   assert.equal(calls[2][1], 'project-ws')
   assert.equal(calls[4][1], 'queue')
@@ -814,16 +929,22 @@ test('workflow execution targets one real session or one dashboard task, never b
   assert.equal(calls[6][2], true, 'acceptance saved before navigation unmounts the panel')
   probe.dropCache('launch:demo\u0000receipt')
   calls.length = 0
+  existingTasks = [{ backend: 'cuda', branch: 'main' }]
+  await launch(form, {}).props.onClick()
+  assert.deepEqual(calls, [], 'a taken pair blocks direct submission before it starts a session')
   await launch({ ...form, dry: true }, {}).props.onClick()
   assert.deepEqual(calls, [])
   const remote = { ...form, executor: 'flagscale', profile: MACHINE.id }
   const options = { machines: [MACHINE], providers: { flagscale: { available: true } }, workspaceSupported: true }
   assert.equal(launch(remote, {}).props.disabled, true)
-  assert.equal(launch({ ...remote, backend: 'other' }, options).props.disabled, true)
+  assert.equal(launch({ ...remote, kind: 'backend_adapt', backend: 'other' }, options).props.disabled, true)
+  assert.equal(launch({ ...form, kind: 'backend_adapt' }, options).props.disabled, true)
+  assert.equal(launch(remote, { ...options, machines: [{ ...MACHINE, backend: 'other' }] }).props.disabled, true)
   await launch(remote, options).props.onClick()
   assert.deepEqual(calls.map(c => c[0]), ['launch-task'])
   assert.equal(calls[0][1].provider, 'flagscale')
   assert.equal(calls[0][1].profile, MACHINE.id)
+  assert.equal(calls[0][1].workflow.backend, 'cuda')
   calls.length = 0
   session.prompt = async () => ({ ok: false, error: { message: 'refused' } })
   await assert.rejects(probe.runNative(ctx, 'project-ws', 'title', 'goal', id => calls.push(['saved', id])), /refused/)

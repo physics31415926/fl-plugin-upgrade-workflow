@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from fl_dashboard.monitoring.branch_monitor import MonitorError
@@ -37,9 +38,7 @@ TEMPLATE = {
 FORWARD_WORKFLOW = re.compile(r"^\.github/workflows/forward-sync(?:-\d+\.\d+-to-\d+\.\d+)?\.yml$")
 CI_BRANCHES = re.compile(r"(\non:\n  pull_request:\n    branches: \[)([^\]\n]*)(\])")
 
-# The upstream script requires a merged sync PR before it will run. A brand
-# new branch has none, so a seeded state file written at creation stands in
-# for it until the first sync PR merges.
+# Read the immutable cut checkpoint from source, never seed the target.
 SEED_FROM = (
     '  const reviewedSource = completed ? marker(completed, SOURCE_MARKER) : null;\n'
     '  if (!reviewedSource) throw new Error("A reviewed source checkpoint is required to initialize native sync.");\n'
@@ -47,13 +46,14 @@ SEED_FROM = (
     '  if (!(await included(completed.head.sha, targetSha))) throw new Error("The merged sync head is missing from target; preserve merge ancestry.");\n'
 )
 SEED_TO = (
-    '  let reviewedSource = completed ? marker(completed, SOURCE_MARKER) : null;\n'
-    '  if (!reviewedSource) {\n'
-    '    // A newly cut branch has no merged sync PR yet; its creation seeded the state.\n'
-    '    const seeded = await jsonAt(STATE_PATH, targetSha, true);\n'
-    '    if (!seeded || seeded.seeded !== true) throw new Error("A reviewed source checkpoint is required to initialize native sync.");\n'
-    '    reviewedSource = validateState(seeded).sourceCheckpoint;\n'
+    '  const cut = await jsonAt(STATE_PATH, sourceSha, true);\n'
+    '  if (cut) {\n'
+    '    validateState(cut);\n'
+    '    if (cut.sourceCheckpoint !== cut.projectionCheckpoint || !(await included(cut.sourceCheckpoint, targetSha)))\n'
+    '      throw new Error("The configured branch cut is not a shared checkpoint.");\n'
     '  }\n'
+    '  const reviewedSource = completed ? marker(completed, SOURCE_MARKER) : cut?.sourceCheckpoint;\n'
+    '  if (!reviewedSource) throw new Error("A reviewed source checkpoint is required to initialize native sync.");\n'
     '  if (!(await included(reviewedSource, sourceSha))) throw new Error("Source history was rewritten since the reviewed checkpoint.");\n'
     '  if (completed && !(await included(completed.head.sha, targetSha))) throw new Error("The merged sync head is missing from target; preserve merge ancestry.");\n'
 )
@@ -61,18 +61,39 @@ PROJECTION_FROM = "  const completedProjection = marker(completed, PROJECTION_MA
 PROJECTION_TO = "  const completedProjection = completed ? marker(completed, PROJECTION_MARKER, false) : null;\n"
 SEED_TEST = '''
 
-test("a freshly cut branch syncs from its seeded state before any sync PR merged", async () => {
-  const f = fixture({ prs: [], state: baseline({ seeded: true }) });
+test("the source configuration bootstraps a clean target", async () => {
+  const f = fixture({ prs: [], state: null, comparisons: { [T + "..." + OLD]: "behind" } });
+  f.contents[S + ":" + STATE_PATH] = baseline({ projectionCheckpoint: OLD });
   const result = await f.run();
   assert.equal(result.status, "pr-created");
   assert.equal(firstProject(f).sourceCheckpoint, OLD);
-  assert.equal(firstProject(f).projectionCheckpoint, P);
+  assert.equal(firstProject(f).projectionCheckpoint, OLD);
   assert.equal(f.refs["heads/" + TARGET], T);
 });
 
 test("an unseeded branch without a merged sync PR still refuses to start", async () => {
   const f = fixture({ prs: [], state: baseline() });
   await assert.rejects(f.run(), /reviewed source checkpoint is required/);
+});
+
+test("later cycles use the merged projection without a target state file", async () => {
+  const completed = mergedPr({ body: [MARKER, sourceMarker(OLD), projectionMarker(P)].join("\\n") });
+  const f = fixture({ state: null, prs: [completed], comparisons: { [T + "..." + INITIAL]: "behind" } });
+  f.contents[S + ":" + STATE_PATH] = baseline({ sourceCheckpoint: INITIAL, projectionCheckpoint: INITIAL });
+  assert.equal((await f.run()).status, "pr-created");
+  assert.equal(firstProject(f).sourceCheckpoint, OLD);
+  assert.equal(firstProject(f).projectionCheckpoint, P);
+  assert.equal(f.refs["heads/" + TARGET], T);
+});
+
+test("a setup-only source push never opens an empty PR", async () => {
+  const f = fixture({ prs: [], state: null, comparisons: { [T + "..." + OLD]: "behind" } });
+  f.contents[S + ":" + STATE_PATH] = baseline({ projectionCheckpoint: OLD });
+  const result = await forwardSync({ github: f.github, core: { info() {}, setOutput() {} },
+    context: { repo: { owner: "org", repo: "repo" }, payload: {} },
+    project: async () => ({ projectionSha: OLD, commits: [], noContentChange: true }) });
+  assert.equal(result.status, "already-processed");
+  assert.deepEqual(f.writes(), []);
 });
 '''
 
@@ -106,6 +127,7 @@ def pair_files(source: str, target: str) -> dict[str, str]:
     pair = f"{short(source)}-to-{short(target)}"
     return {
         "script": f".github/scripts/forward-sync-{pair}.cjs",
+        "projection": f".github/scripts/forward-sync-projection-{pair}.cjs",
         "test": f".github/scripts/tests/forward-sync-{pair}.test.cjs",
         "workflow": f".github/workflows/forward-sync-{pair}.yml",
         "state": f".github/forward-sync-{pair}.json",
@@ -124,7 +146,7 @@ def sync_prefix(source: str, target: str) -> str:
     return f"codex/sync-{short(source)}-to-{short(target)}-"
 
 
-def generate(templates: dict[str, str], source: str, target: str) -> dict[str, str]:
+def generate(templates: dict[str, str], source: str, target: str, cut_sha: str) -> dict[str, str]:
     """Derive the new pair's workflow, script and test from the existing pair.
 
     Every edit is an exact replacement that must match, so an upstream rewrite
@@ -143,26 +165,42 @@ def generate(templates: dict[str, str], source: str, target: str) -> dict[str, s
         f"{old_pair[0]} to {old_pair[1]}": f"{new_pair[0]} to {new_pair[1]}",
         TEMPLATE["workflow"]: files["workflow"], TEMPLATE["script"]: files["script"],
         TEMPLATE["test"]: files["test"], TEMPLATE_STATE: files["state"], '"../forward-sync.cjs"': f'"../{files["script"].rsplit("/", 1)[1]}"',
+        '"./forward-sync-projection.cjs"': f'"./{files["projection"].rsplit("/", 1)[1]}"',
     }
     pattern = re.compile("|".join(re.escape(key) for key in sorted(mapping, key=len, reverse=True)))
 
     def apply(text: str) -> str:
         return pattern.sub(lambda match: mapping[match.group(0)], text)
 
-    for needle in (SEED_FROM, PROJECTION_FROM):
+    state_from = '  let state = await jsonAt(STATE_PATH, targetSha, true);'
+    projected_sha = '  const projectionSha = projected.projectionSha;'
+    for needle in (SEED_FROM, PROJECTION_FROM, state_from, projected_sha, 'require("./forward-sync-projection.cjs")'):
         if script.count(needle) != 1:
-            raise MonitorError("The forward-sync script changed shape; the seeded-start patch no longer applies")
-    script = script.replace(SEED_FROM, SEED_TO).replace(PROJECTION_FROM, PROJECTION_TO)
+            raise MonitorError("The forward-sync script changed shape; the branch-cut patch no longer applies")
+    script = script.replace(SEED_FROM, SEED_TO).replace(PROJECTION_FROM, PROJECTION_TO).replace(
+        state_from, '  let state = cut || await jsonAt(STATE_PATH, targetSha, true);')
+    script = script.replace(projected_sha, '  if (!open && projected.noContentChange) return result("already-processed");\n' + projected_sha)
     script = re.sub(r"the target's [0-9.]+ behavior", "the target's behavior", script)
     if script.count(f'const STATE_PATH = "{TEMPLATE_STATE}";') != 1:
         raise MonitorError("The forward-sync script no longer keeps its state in the expected file")
     out = {files["script"]: apply(script), files["test"]: apply(templates["test"]).rstrip("\n") + "\n" + SEED_TEST,
            files["workflow"]: apply(templates["workflow"])}
+    # Keep watching the shared implementation; the adapter and checkpoint are
+    # also inputs to this pair's tests/workflow.
+    test_path = f"      - {files['test']}\n"
+    if out[files['workflow']].count(test_path) != 1:
+        raise MonitorError('The workflow test path filter changed; cannot register setup inputs')
+    out[files['workflow']] = out[files['workflow']].replace(test_path, test_path +
+        f"      - {files['projection']}\n      - {files['state']}\n")
     for path, text in out.items():
         if old_source in text and old_source not in (source, target):
             raise MonitorError(f"Generated {path} still names {old_source}")
     if files["script"] not in out[files["workflow"]] or files["test"] not in out[files["workflow"]]:
         raise MonitorError("The forward-sync workflow no longer references its script and test; update the generator")
+    out[files['state']] = json.dumps({'version': 1, 'source': source, 'target': target,
+                                      'sourceCheckpoint': cut_sha, 'projectionCheckpoint': cut_sha}, indent=2) + '\n'
+    from fl_dashboard.monitoring.sync_projection import generate_projection
+    out[files['projection']] = generate_projection(files)
     return out
 
 
@@ -224,14 +262,43 @@ def gh_transport(method: str, path: str, body: dict[str, Any] | None = None) -> 
 
 class DevBranchManager:
     def __init__(self, github_repo: str, transport: Callable[..., Any] | None = None,
-                 fetch: Callable[[str], None] | None = None):
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", github_repo or ""):
+                 fetch: Callable[[str], None] | None = None, receipt_dir: Path | None = None):
+        if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", github_repo or "") or
+                any(part in ('.', '..') for part in github_repo.split('/'))):
             raise MonitorError("A GitHub repository is required for dev branch management")
         self.repo = github_repo
         self.call = transport or gh_transport
         self.fetch = fetch
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._receipt_dir = receipt_dir / github_repo if receipt_dir else None
+        self._cuts: dict[str, tuple[str, str]] = {}
+
+    def _remember_cut(self, source: str, target: str, sha: str) -> None:
+        self._cuts[target] = (source, sha)
+        if self._receipt_dir:
+            self._receipt_dir.mkdir(parents=True, exist_ok=True)
+            path = self._receipt_dir / (target + '.json')
+            tmp = path.with_suffix(f'.{os.getpid()}.{threading.get_ident()}.tmp')
+            tmp.write_text(json.dumps([source, sha]), encoding='utf-8')
+            tmp.replace(path)
+
+    def _cut(self, target: str) -> tuple[str, str] | None:
+        if not DEV.fullmatch(target):
+            return None
+        if target in self._cuts:
+            return self._cuts[target]
+        if self._receipt_dir:
+            try:
+                source, sha = json.loads((self._receipt_dir / (target + '.json')).read_text(encoding='utf-8'))
+                if DEV.fullmatch(source) and re.fullmatch('[a-f0-9]{40}', sha):
+                    return source, sha
+            except (FileNotFoundError, TypeError, ValueError):
+                pass
+        return None
+
+    def _includes(self, sha: str, head: str) -> bool:
+        return sha == head or self._api('GET', f'compare/{sha}...{head}?per_page=1').get('status') in ('ahead', 'identical')
 
     # -- small GitHub helpers -------------------------------------------------
     def _api(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
@@ -260,10 +327,13 @@ class DevBranchManager:
             raise MonitorError(f"Unexpected content answer for {path}")
         return base64.b64decode(data["content"]).decode("utf-8")
 
-    def _commit_files(self, parent: str, files: dict[str, str], message: str) -> str:
+    def _expected_tree(self, parent: str, files: dict[str, str]) -> str:
         tree = self._api("GET", f"git/commits/{parent}")["tree"]["sha"]
-        new_tree = self._api("POST", "git/trees", {"base_tree": tree, "tree": [
+        return self._api("POST", "git/trees", {"base_tree": tree, "tree": [
             {"path": path, "mode": "100644", "type": "blob", "content": text} for path, text in files.items()]})["sha"]
+
+    def _commit_files(self, parent: str, files: dict[str, str], message: str) -> str:
+        new_tree = self._expected_tree(parent, files)
         return self._api("POST", "git/commits", {"message": message, "tree": new_tree, "parents": [parent]})["sha"]
 
     def _create_ref(self, branch: str, sha: str) -> None:
@@ -310,6 +380,18 @@ class DevBranchManager:
         result["ci"] = {"enabled": names is not None and branch in names, "known": names is not None,
                         "pr": self._open_pr(branch, ci_branch(branch)) if DEV.fullmatch(branch) else None}
         state, workflow = self._sync_state(branch, head)
+        if not state and DEV.fullmatch(branch):
+            # No marker on the target. The setup PR also identifies its source
+            # on other installations, even after merging and deleting its head.
+            cut = self._cut(branch)
+            source = cut[0] if cut and self._includes(cut[1], head) else None
+            if not source:
+                owner = self.repo.split('/', 1)[0]
+                prs = self._api('GET', f'pulls?state=all&head={owner}:{setup_branch(branch)}&per_page=100') or []
+                source = next((pr['base']['ref'] for pr in prs if (pr.get('merged_at') or pr.get('state') == 'open')
+                               and DEV.fullmatch((pr.get('base') or {}).get('ref', ''))), None)
+            if source:
+                state, workflow = {'source': source}, pair_files(source, branch)['workflow']
         if state:
             source = state["source"]
             source_head = self._ref(source)
@@ -354,63 +436,46 @@ class DevBranchManager:
         source_sha = self._ref(source)
         if source_sha is None:
             raise MonitorError(f"Source branch {source} does not exist")
-        generated = None
-        if sync:
-            templates = {name: self._file(path, source_sha) for name, path in TEMPLATE.items()}
-            missing = [TEMPLATE[name] for name, text in templates.items() if text is None]
-            if missing:
-                raise MonitorError(f"{source} has no forward-sync template ({', '.join(missing)}); create without sync")
-            generated = generate(templates, source, target)
         steps: list[str] = []
+        warnings: list[str] = []
+        cut_sha = source_sha
         target_sha = self._ref(target)
         if target_sha is None:
+            self._create_ref(target, cut_sha)
             if sync:
-                state = {"version": 1, "source": source, "target": target, "sourceCheckpoint": source_sha,
-                         "projectionCheckpoint": source_sha, "seeded": True}
-                head = self._commit_files(source_sha, {pair_files(source, target)["state"]: json.dumps(state, indent=2) + "\n"},
-                                          f"Seed forward-sync state for {source} into {target}\n\n"
-                                          "Records where the new branch was cut so the first forward sync "
-                                          "projects only later source commits.")
-            else:
-                head = source_sha
-            self._create_ref(target, head)
+                try:
+                    self._remember_cut(source, target, cut_sha)
+                except OSError:
+                    warnings.append('Could not persist the branch cut receipt; retry in this dashboard process.')
             steps.append("branch-created")
         elif sync:
-            existing = self._file(pair_files(source, target)["state"], target_sha)
-            try:
-                state = json.loads(existing) if existing else {}
-            except ValueError:
-                state = {}
-            if not (state.get("source") == source and state.get("target") == target):
+            cut = self._cut(target)
+            if not cut or cut[0] != source or not self._includes(cut[1], target_sha) or not self._includes(cut[1], source_sha):
                 raise MonitorError(f"Branch {target} already exists and was not created here for {source}")
+            cut_sha = cut[1]
             steps.append("branch-exists")
         else:
             raise MonitorError(f"Branch {target} already exists")
         result: dict[str, Any] = {"source": source, "target": target, "steps": steps, "setup_pr": None,
-                                  "retired": [], "warnings": []}
-        if generated:
+                                  "retired": [], "warnings": warnings}
+        if sync:
             files = pair_files(source, target)
-            result["setup_pr"] = self._ensure_pr(
-                source, setup_branch(target), source_sha, generated,
-                f"ci: forward-sync {source} into {target}",
-                f"ci: forward-sync {source} into {target}",
-                "\n".join([
-                    "### Purpose",
-                    f"Open reviewable forward-sync PRs from `{source}` into the newly cut `{target}` "
-                    "whenever the source branch moves.",
-                    "",
-                    "### Changes",
-                    f"- `{files['workflow']}`: triggers on pushes to the source branch.",
-                    f"- `{files['script']}`: the existing forward-sync reconciler for this branch pair. "
-                    "It also starts from the state file seeded when the target was cut, because a new "
-                    "branch has no merged sync PR yet.",
-                    f"- `{files['test']}`: the existing tests for this pair, plus the seeded start.",
-                    "",
-                    "No runtime files change. The sync never merges automatically.",
-                ]))
-            steps.append("setup-pr")
-            if retire:
-                result["retired"] = self._retire(files["workflow"], result["warnings"])
+            try:
+                if self._file(files['workflow'], source_sha) is not None:
+                    if ('branch-created' in steps or not self._matches_cut(source_sha, source, target, cut_sha)):
+                        raise MonitorError('A workflow already occupies the setup path; it was left untouched')
+                    steps.append('setup-active')
+                else:
+                    result['setup_pr'] = self._setup(source, target, source_sha, cut_sha)
+                    steps.append('setup-pr')
+            except MonitorError as exc:
+                result['recovery'] = {'kind': 'forward-sync-setup', 'repo': self.repo, 'source': source, 'target': target,
+                                      'source_sha': cut_sha, 'setup_branch': setup_branch(target), 'reason': str(exc)}
+            if retire and 'recovery' not in result:
+                try:
+                    result['retired'] = self._retire(files['workflow'], warnings)
+                except MonitorError as exc:
+                    warnings.append(f'Could not inspect previous workflows: {exc}')
         if self.fetch:
             try:
                 self.fetch(target)
@@ -419,6 +484,51 @@ class DevBranchManager:
         with self._lock:
             self._cache.pop(target, None)
         return result
+
+    def _matches_cut(self, ref: str, source: str, target: str, cut_sha: str) -> bool:
+        try:
+            state = json.loads(self._file(pair_files(source, target)['state'], ref) or 'null')
+        except ValueError:
+            return False
+        return (isinstance(state, dict) and state.get('version') == 1 and state.get('source') == source and
+                state.get('target') == target and state.get('sourceCheckpoint') == cut_sha == state.get('projectionCheckpoint'))
+
+    def _setup(self, source: str, target: str, source_sha: str, cut_sha: str) -> dict[str, Any]:
+        templates = {name: self._file(path, source_sha) for name, path in TEMPLATE.items()}
+        missing = [TEMPLATE[name] for name, text in templates.items() if text is None]
+        if missing:
+            raise MonitorError(f"Missing forward-sync template: {', '.join(missing)}")
+        generated = generate(templates, source, target, cut_sha)
+        if self._file('.github/scripts/forward-sync-projection.cjs', source_sha) is None:
+            raise MonitorError('Missing shared forward-sync projection implementation on the source')
+        for path in generated:
+            if self._file(path, source_sha) is not None or (source_sha != cut_sha and self._file(path, cut_sha) is not None):
+                raise MonitorError(f'Setup path {path} already exists on the source; it was left untouched')
+        head = setup_branch(target)
+        tip = self._ref(head)
+        title = 'ci: configure reviewed forward synchronization'
+        if tip:
+            # Compare the whole tree, not just the intended files: never
+            # attach an unrelated or subsequently edited head to a new PR.
+            existing = self._open_pr(source, head)
+            if existing:
+                if not self._matches_cut(tip, source, target, cut_sha):
+                    raise MonitorError('Existing setup PR does not identify this branch cut; it was left untouched')
+                return existing
+            commit = self._api('GET', f'git/commits/{tip}')
+            parents = commit.get('parents', [])
+            if len(parents) != 1 or commit.get('message') != title:
+                raise MonitorError('Unexpected existing setup branch; it was left untouched')
+            parent = parents[0]['sha']
+            if not self._includes(cut_sha, parent) or not self._includes(parent, source_sha):
+                raise MonitorError('Existing setup branch has unexpected ancestry')
+            if self._expected_tree(parent, generated) != commit['tree']['sha']:
+                raise MonitorError('Existing setup branch differs from the expected setup; it was left untouched')
+        else:
+            self._create_ref(head, self._commit_files(source_sha, generated, title))
+        return self._pr(self._api('POST', 'pulls', {'base': source, 'head': head, 'title': title, 'draft': False,
+            'body': 'Configure a source-side workflow, reconciler, tests and a reviewed branch-cut checkpoint. '
+                    'Incoming changes require a pull request. The target is not modified by this setup.'}))
 
     def _retire(self, keep: str, warnings: list[str]) -> list[str]:
         retired = []

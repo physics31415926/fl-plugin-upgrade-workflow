@@ -45,13 +45,19 @@ window.__ModuleLoader__.load({
         devSetupPending: number => `Sync setup PR #${number} is waiting for merge; sync starts once merged`,
         devSource: 'Source branch',
         devTarget: 'New branch',
-        devWithSync: 'Also set up forward sync (workflow files go through a PR)',
+        devWithSync: 'Set up forward sync through a PR into the source branch',
+        devHandoffNote: (source, target) => `The setup PR targets ${source}; no setup commit is added to ${target}. Sync starts after merge. If the script cannot submit the PR, a new project session will be asked to submit it.`,
+        devPrMissing: 'Setup PR not confirmed',
+        devAccepted: 'The session accepted the task; this is not confirmation of a PR.',
+        devOpen: 'Open setup session',
+        devHandoff: 'Continue setup in a session',
+        devGoal: 'Session instructions',
         devRetire: 'Disable the previous sync workflow',
         devCreate: 'Create branch',
         devCreating: 'Creating…',
         devCreateConfirm: (source, target) => `This creates ${target} on GitHub from the latest commit of ${source}. CI stays off on the new branch. Continue?`,
         devCreated: target => `Created ${target}`,
-        devStep: step => ({ 'branch-created': 'branch created', 'branch-exists': 'branch already existed', 'setup-pr': 'sync setup PR opened' })[step] || step,
+        devStep: step => ({ 'branch-created': 'branch created', 'branch-exists': 'branch already existed', 'setup-pr': 'sync setup PR open', 'setup-active': 'forward sync already active' })[step] || step,
         devNote: 'The new branch starts at the latest source commit. CI does not run on it until you enable it.',
         gateStale: commit => `Gate evidence exists, but for older commit ${commit}; the gate counts only runs at the current branch HEAD.`,
         gateMissing: 'No gate evidence has been uploaded for the current branch HEAD.',
@@ -351,6 +357,11 @@ window.__ModuleLoader__.load({
         launchBackend: 'Backend',
         launchPickBackend: 'All backends',
         launchMachine: 'Machine',
+        machineChoices: n => `Choose a machine (${n})`,
+        noMachine: 'Do not specify a machine',
+        reloadMachines: 'Re-read device cache',
+        noCachedMachines: 'No matching compute machines in the device cache. Check the Devices page.',
+        cacheReadFailed: 'Could not read the device cache. Check that the dashboard is running and up to date.',
         launchUpstream: 'Target upstream version',
         launchUpstreamHint: 'e.g. v0.8.5',
         launchGoal: 'Goal (optional)',
@@ -434,13 +445,19 @@ window.__ModuleLoader__.load({
         devSetupPending: number => `同步配置 PR #${number} 待合并，合并后开始同步`,
         devSource: '来源分支',
         devTarget: '新分支',
-        devWithSync: '同时配置自动同步 PR（通过 PR 提交工作流）',
+        devWithSync: '同时配置自动同步 PR（向源分支提交工作流）',
+        devHandoffNote: (source, target) => `配置 PR 的合入分支是 ${source}，不会向 ${target} 增加配置提交；合并后才启用同步。如果脚本无法提 PR，将新建项目会话代为提交。`,
+        devPrMissing: '尚未确认配置 PR',
+        devAccepted: '会话已接收任务，尚不能据此认定 PR 已提交。',
+        devOpen: '打开配置会话',
+        devHandoff: '在会话中继续提交配置',
+        devGoal: '会话任务说明',
         devRetire: '停用旧的同步工作流',
         devCreate: '创建分支',
         devCreating: '创建中…',
         devCreateConfirm: (source, target) => `将在 GitHub 上从 ${source} 的最新提交直接创建 ${target}，新分支默认不跑 CI。继续？`,
         devCreated: target => `已创建 ${target}`,
-        devStep: step => ({ 'branch-created': '分支已创建', 'branch-exists': '分支已存在', 'setup-pr': '同步配置 PR 已提交' })[step] || step,
+        devStep: step => ({ 'branch-created': '分支已创建', 'branch-exists': '分支已存在', 'setup-pr': '同步配置 PR 待合并', 'setup-active': '同步配置已启用' })[step] || step,
         devNote: '新分支从来源分支最新提交切出；CI 默认不触发，需要时点“开启 CI”。',
         gateStale: commit => `已有门禁证据，但属于旧提交 ${commit}；门禁只认当前分支 HEAD 上的运行。`,
         gateMissing: '当前分支 HEAD 上还没有上传过门禁证据。',
@@ -739,6 +756,11 @@ window.__ModuleLoader__.load({
         launchBackend: '目标 Backend',
         launchPickBackend: '全部后端',
         launchMachine: '执行机器',
+        machineChoices: n => `选择机器（${n} 台）`,
+        noMachine: '不指定机器',
+        reloadMachines: '重读设备缓存',
+        noCachedMachines: '设备缓存中没有匹配的计算机器，请到设备页查看。',
+        cacheReadFailed: '无法读取设备缓存，请确认看板已启动且版本为最新。',
         launchUpstream: '目标上游版本',
         launchUpstreamHint: '如 v0.8.5',
         launchGoal: '目标（可选）',
@@ -1224,6 +1246,11 @@ window.__ModuleLoader__.load({
   .flup-btn-primary:hover:not(:disabled) { background: #234bc4; }
   .flup-btn, .flup-input, .flup-select { font-size: 13px; }
   .flup-summary { margin-bottom: 14px; }
+    .nwf-machine-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 10px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:var(--rs);text-align:start;cursor:pointer;}
+    .nwf-machine-picker{position:relative;min-width:0;}
+    .nwf-machine-toggle .machine-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .nwf-machines{position:absolute;z-index:5;inset-inline:0;top:calc(100% + 3px);box-sizing:border-box;overflow:auto;max-height:min(14rem,40vh);background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:var(--rs);padding:4px;}
+    .nwf-machines label{display:flex;gap:8px;align-items:center;padding:5px;cursor:pointer;color:var(--ink);overflow-wrap:anywhere;}
   .nwf-form-grid { padding: 0; margin: 0; border: none; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nwf-form-grid .field { min-width: 0; }
   .nwf-form-grid :is(select,input,textarea) { min-width: 0; }
@@ -3454,7 +3481,7 @@ window.__ModuleLoader__.load({
           tab === 'tasks'
             ? h(React.Fragment, null,
               h(RepoCard, { t, project }),
-              h(CreateTask, { t, project, onCreated: load }),
+              h(CreateTask, { t, project, tasks, branches, onCreated: load }),
               h(TaskTable, {
                 tasks,
                 t,
@@ -3491,7 +3518,64 @@ window.__ModuleLoader__.load({
      * created directly; workflow changes (sync setup, enabling CI) go through
      * PRs, so the shown state stays "pending" until those merge.
      */
+    function setupGoal(r) {
+      return [
+        `Submit only the forward-sync configuration PR for ${r.repo}. The target ${r.target} already exists; its cut commit is ${r.source_sha}.`,
+        `Use a separate worktree from the source branch ${r.source}. Verify the repository, cut commit, and existing PRs/refs first. Reuse a matching PR, including one opened despite a lost API response.`,
+        `PR base = ${r.source}; preferred head = ${r.setup_branch}. Do not overwrite an existing head, force-push, directly push to source or target, recreate the target, or merge the PR.`,
+        `Put the source-triggered workflow, projection logic/tests and source-side bootstrap checkpoints (sourceCheckpoint and projectionCheckpoint = ${r.source_sha}) in this setup PR. Do not add a setup commit to ${r.target}. Future content-sync PRs target ${r.target}.`,
+        'Exclude only this pair’s setup files from subsequent content sync; preserve unrelated files, including other .github changes. Do not open an empty PR for setup-only changes.',
+        'Preserve unrelated changes and existing workflows. If credentials, templates, or ownership cannot be verified, stop and explain. Use a generic PR title/body without branch names or private information. Report the verified PR URL and base.',
+      ].join('\n')
+    }
+
+    function setupRecovery(body, source, target) {
+      const r = body?.recovery
+      if (body?.setup_pr || r?.kind !== 'forward-sync-setup' || r.source !== source || r.target !== target ||
+          !/^\d+\.\d+\.\d+-dev$/.test(source) || !/^\d+\.\d+\.\d+-dev$/.test(target) || source === target ||
+          !/^[\w.-]+\/[\w.-]+$/.test(r.repo || '') || !/^[a-f\d]{40}$/i.test(r.source_sha || '') ||
+          r.setup_branch !== `codex/forward-sync-setup-${target}`) return null
+      return { repo: r.repo, source, target, source_sha: r.source_sha, setup_branch: r.setup_branch }
+    }
+
+    // Choose the id BEFORE the RPC. A lost reply, a second tab or a double
+    // click must not create another session or queue the task a second time.
+    async function handOffSetup(ctx, project, r, record, previousId) {
+      const sessions = ctx?.get('sessions')
+      if (!sessions?.create || !sessions.using || !ctx.get('uiWorkspace')?.openSession) throw new Error('Harness sessions unavailable')
+      const repo = await callJson(BASE + 'adopt-repo', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project }),
+      })
+      if (!repo?.ok || !repo.workspace) throw new Error('Missing project workspace')
+      const key = ['fl-forward-sync-setup-v1', repo.workspace, r.repo.toLowerCase(), r.source, r.target, r.source_sha].join(':')
+      const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))
+      const hex = Array.from(bytes.slice(0, 16), b => b.toString(16).padStart(2, '0')).join('')
+      const id = `session-${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20)}`
+      const submit = async () => {
+        const knownId = previousId || VIEW_CACHE.get(key)
+        if (knownId !== id && !sessionMember(ctx, repo.workspace, id)) {
+          try {
+            const created = await sessions.create({ workspaceId: repo.workspace, sessionId: id })
+            if (created !== id) throw new Error('Unexpected session identity')
+          } catch (failure) {
+            if (sessionMember(ctx, repo.workspace, id)) record({ id })
+            throw failure
+          }
+        }
+        VIEW_CACHE.set(key, id)
+        record({ id })
+        await renameSession(ctx, id, `Forward sync · ${r.source} → ${r.target}`)
+        // Replaying the same request ID recovers a lost acceptance without a
+        // second prompt. A catalog row alone is not evidence of acceptance.
+        await sendGoal(sessions, id, setupGoal(r), id.slice('session-'.length))
+        record({ id, accepted: true })
+      }
+      if (window.navigator?.locks) await window.navigator.locks.request(key, submit)
+      else await submit()
+    }
+
     function DevBranchCard({ t, project, branch, epoch, onCreated }) {
+      const ctx = React.useContext(PluginContext)
       const scope = `dev:${project.id}`
       const [info, setInfo] = useCached(scope, `info:${branch || ''}`, null)
       const [error, setError] = React.useState(null)
@@ -3501,7 +3585,8 @@ window.__ModuleLoader__.load({
       const [retire, setRetire] = React.useState(true)
       const [confirming, setConfirming] = React.useState(null)
       const [busy, setBusy] = React.useState(null)
-      const [done, setDone] = React.useState(null)
+      const [done, remember] = useCached(scope, 'setup-receipt', null)
+      const writing = React.useRef(false)
 
       const load = React.useCallback(async fresh => {
         try {
@@ -3527,7 +3612,6 @@ window.__ModuleLoader__.load({
       const post = async (action, payload) => {
         setBusy(action)
         setError(null)
-        setDone(null)
         try {
           const body = await callJson(`${BASE}${action}`, {
             method: 'POST',
@@ -3545,11 +3629,29 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const handOff = async receipt => {
+        setBusy('handoff')
+        try {
+          await handOffSetup(ctx, project.id, receipt.recovery, patch => {
+            receipt = { ...receipt, ...patch, failure: null }; remember(receipt)
+          }, receipt.id)
+        } catch (failure) {
+          remember({ ...receipt, failure: String(failure.message) })
+        } finally { setBusy(null) }
+      }
       const create = async () => {
-        const body = await post('dev-branch-create', { source, target, sync, retire })
-        if (!body) return
-        setDone([t.devCreated(target), ...(body.steps || []).map(t.devStep)].join(' · '))
-        onCreated(target)
+        if (writing.current) return
+        writing.current = true
+        try {
+          const body = await post('dev-branch-create', { source, target, sync, retire })
+          if (!body) return
+          const recovery = sync && setupRecovery(body, source, target)
+          const receipt = { target, source, steps: body.steps || [], warnings: [...new Set([...(body.warnings || []), ...(recovery && body.recovery.reason ? [body.recovery.reason] : [])])],
+            pr: body.setup_pr, missing: sync && !body.setup_pr && !(body.steps || []).includes('setup-active'), recovery }
+          remember(receipt)
+          onCreated(target)
+          if (recovery) await handOff(receipt)
+        } finally { writing.current = false }
       }
 
       const enableCi = async () => {
@@ -3609,6 +3711,7 @@ window.__ModuleLoader__.load({
               t.devRetire)
             : null,
           h('p', { className: 'flup-meta' }, t.devNote),
+          sync && source && target ? h('p', { className: 'flup-meta' }, t.devHandoffNote(source, target)) : null,
           h('div', null,
             confirming === 'create'
               ? h('button', {
@@ -3618,7 +3721,17 @@ window.__ModuleLoader__.load({
                 className: 'flup-btn', type: 'button', disabled: Boolean(busy) || !valid,
                 onClick: () => setConfirming('create'),
               }, t.devCreate)),
-          done ? h('p', { className: 'flup-ok' }, `✓ ${done}`) : null,
+          done ? h('div', { role: 'status' },
+            h('p', { className: done.missing ? 'flup-warn' : 'flup-ok' },
+              [done.target, ...done.steps.map(t.devStep), ...(done.missing ? [t.devPrMissing] : [])].join(' · ')),
+            done.pr?.url ? h('a', { className: 'flup-link', href: done.pr.url, target: '_blank', rel: 'noreferrer noopener' },
+              `PR #${done.pr.number} → ${done.source}`) : null,
+            done.warnings.map((warning, i) => h('p', { className: 'flup-warn', key: i }, warning)),
+            done.failure ? h('p', { className: 'flup-err' }, done.failure) : null,
+            done.accepted ? h('p', { className: 'flup-meta' }, t.devAccepted) : null,
+            done.id ? h('button', { type: 'button', className: 'flup-btn', onClick: () => ctx.get('uiWorkspace').openSession(done.id) }, t.devOpen) : null,
+            !done.accepted && done.recovery ? h('button', { type: 'button', className: 'flup-btn', disabled: Boolean(busy), onClick: () => handOff(done) }, t.devHandoff) : null,
+            done.recovery ? h('details', null, h('summary', null, t.devGoal), h('pre', null, setupGoal(done.recovery))) : null) : null,
           error ? h('p', { className: 'flup-err' }, `${t.error}: ${error}`) : null))
     }
 
@@ -3839,10 +3952,10 @@ window.__ModuleLoader__.load({
       return item?.sessionIds?.includes(id) ? ctx.get('sessions').list.getSnapshot().byId[id] : null
     }
 
-    async function sendGoal(sessions, id, goal) {
+    async function sendGoal(sessions, id, goal, requestId) {
       await sessions.using(id, { source: 'gateway' }, async ref => {
         const { session } = await ref.ready
-        const result = await session.prompt([{ type: 'text', text: goal }], 'queue')
+        const result = await session.prompt([{ type: 'text', text: goal }], 'queue', undefined, requestId)
         if (!result?.ok || !result.value?.accepted) {
           throw new Error(result?.error?.message || 'Harness did not accept the prompt')
         }
@@ -4321,11 +4434,17 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState(null)
       const [receipt, setReceipt] = useCached(scope, 'receipt', null)
       const [checked, setChecked] = React.useState(null)
+      const [machinesOpen, setMachinesOpen] = React.useState(false)
+      const [cacheRevision, rereadMachines] = React.useState(0)
       React.useEffect(() => {
         let live = true
         callJson(BASE + 'task-options?project=' + encodeURIComponent(project.id))
-          .then(body => { if (live) setOptions(body) })
-          .catch(() => { if (live) setOptions({}) })
+          .then(body => { if (live) setOptions(Array.isArray(body?.machines) ? body : { cacheError: true }) })
+          .catch(() => { if (live) setOptions({ cacheError: true }) })
+        return () => { live = false }
+      }, [project.id, cacheRevision])
+      React.useEffect(() => {
+        let live = true
         callJson(readPath('/api/upstream-tags', { project: project.id }))
           .then(body => { if (live) setTags(body.tags || []) }).catch(() => {})
         return () => { live = false }
@@ -4339,15 +4458,16 @@ window.__ModuleLoader__.load({
       const machines = (options?.machines || []).filter(row => row.usable)
       const backends = [...new Set([...(options?.backends || []), ...machines.map(row => row.backend),
         ...(status?.backends || []).map(row => row.id)].filter(Boolean))].sort()
-      const choices = machines.filter(row => !form.backend || row.backend === form.backend)
+      const kind = form.kind || 'version_upgrade'
+      const upgrading = kind === 'version_upgrade'
+      const selectedBackend = upgrading ? form.upgradeBackend || 'cuda' : form.backend
+      const choices = machines.filter(row => !selectedBackend || row.backend === selectedBackend)
       const machine = choices.find(row => row.id === form.profile)
-      const backend = form.backend || machine?.backend
+      const backend = selectedBackend || machine?.backend
       const upstream = form.upstream ?? String(!branch || status?.branch === branch ? status?.upstream_version || '' : '')
       const target = branch || status?.branch || options?.defaultBranch || project.default_branch || ''
-      const targets = [...new Set([target, ...branches, ...(options?.branches || [])].filter(Boolean))]
+      const targets = [...new Set([target, ...branches].filter(Boolean))]
       const policy = options?.policies?.[backend]
-      const taken = backend && options?.takenPairs?.some(pair => pair.backend === backend && pair.branch === target)
-      const kind = form.kind || 'version_upgrade'
       const issue = !target ? t.wfNeedBranch
         : kind === 'backend_adapt' && !backend ? t.wfChooseBackend
         : native && !sessionReady ? t.repoNoSession
@@ -4355,7 +4475,7 @@ window.__ModuleLoader__.load({
             : (!native || form.profile) && !machine ? t.createPickMachine
               : !native && !machine.hasWorkspace ? t.createNeedsWorkspace
                 : policy?.mode === 'monitor' && policy.branch === target ? t.createMonitorOnly
-                  : taken ? t.createPairTaken : null
+                  : null
       const edit = patch => {
         setForm(prev => ({ ...prev, ...patch }))
         setChecked(false)
@@ -4377,8 +4497,15 @@ window.__ModuleLoader__.load({
         try {
           const workflow = { request_id: crypto.randomUUID().replaceAll('-', ''), kind,
             backend: backend || '', upstream: upstream.trim(), head: head || '' }
-          if (native) {
-            const { command } = await workflowControl({ op: 'create', project: project.id, direct: true,
+           if (native) {
+            // Direct Harness runs bypass the adaptation-task create endpoint.
+            // Recheck its pair guard here, never while loading the picker.
+            if (backend) {
+              const data = await callJson(readPath('/api/adaptation-tasks', { project: project.id }))
+              if (!Array.isArray(data.tasks)) throw new Error(t.createFailed)
+              if (data.tasks.some(task => task.backend === backend && task.branch === target)) throw new Error(t.createPairTaken)
+            }
+             const { command } = await workflowControl({ op: 'create', project: project.id, direct: true,
               ...workflow, branch: target, goal: form.goal.trim(), machine: machine?.label || '' })
             await deliver(ctx, command, setReceipt)
           } else {
@@ -4411,7 +4538,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'nwf-form-card' },
         h('h3', null, t.launchTitle + ' · ' + (project.label || project.id)),
         h('fieldset', { className: 'nwf-form-grid', disabled: busy || Boolean(receipt) },
-          field('type', t.wfType, select('type', kind, kind => edit({ kind }), [
+          field('type', t.wfType, select('type', kind, kind => edit({ kind, profile: '' }), [
             option('version_upgrade', t.wfUpgrade), option('backend_adapt', t.wfAdapt)])),
           field('branch', t.createBranch, select('branch', target, setBranch, targets.map(name => option(name, name))), t.branchHint),
           field('upstream', t.launchUpstream, h(React.Fragment, null,
@@ -4419,10 +4546,30 @@ window.__ModuleLoader__.load({
               placeholder: t.launchUpstreamHint, onChange: e => edit({ upstream: e.target.value }) }),
             h('datalist', { id: 'nwf-versions' }, tags.map(tag => option(tag, tag)))), t.versionHint),
           field('head', t.wfHead, h('input', { id: 'nwf-head', className: 'mono', type: 'text', readOnly: true, value: head || '—' })),
-          field('backend', t.launchBackend, select('backend', form.backend, backend => edit({ backend, profile: '' }),
-            [option('', t.launchPickBackend), ...backends.map(name => option(name, name))]), t.backendHint),
-          field('machine', t.launchMachine, select('machine', form.profile, profile => edit({ profile }),
-            [option('', native ? t.wfOptional : t.createPickMachine), ...choices.map(row => option(row.id, row.label))])),
+          field('backend', t.launchBackend, select('backend', selectedBackend,
+            value => edit({ [upgrading ? 'upgradeBackend' : 'backend']: value, profile: '' }), upgrading
+              ? [option('cuda', 'NVIDIA CUDA'), ...backends.filter(name => name !== 'cuda').map(name => option(name, name))]
+              : [option('', t.launchPickBackend), ...backends.map(name => option(name, name))]), t.backendHint),
+          field('machine', t.launchMachine, h(React.Fragment, null,
+            h('div', { className: 'nwf-machine-picker', onBlur: e => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setMachinesOpen(false)
+            }, onKeyDown: e => {
+              if (machinesOpen && e.key === 'Escape') { e.stopPropagation(); setMachinesOpen(false); e.currentTarget.querySelector('button').focus() }
+            } },
+            h('button', { type: 'button', id: 'nwf-machine', className: 'nwf-machine-toggle',
+              'aria-expanded': machinesOpen, 'aria-controls': 'nwf-machines', onClick: () => setMachinesOpen(open => !open) },
+              h('span', { className: 'machine-name', title: machine?.label }, machine ? machine.label : !options ? t.loading : t.machineChoices(choices.length)),
+              h('span', { 'aria-hidden': true }, machinesOpen ? '▴' : '▾')),
+            h('div', { id: 'nwf-machines', className: 'nwf-machines', role: 'group', 'aria-label': t.launchMachine,
+              hidden: !machinesOpen },
+              ...(native ? [{ id: '', label: t.noMachine }] : []).concat(choices).map(row =>
+                h('label', { key: row.id }, h('input', { type: 'radio', name: 'nwf-machine-choice', value: row.id,
+                  checked: form.profile === row.id, onChange: () => { edit({ profile: row.id }); setMachinesOpen(false) } }),
+                  row.label, row.stale ? ` · ${t.stale}` : null)))),
+            !options ? null : h('button', { type: 'button', className: 'btn small', onClick: () => {
+              setOptions(null); rereadMachines(n => n + 1)
+            } }, t.reloadMachines)),
+            !options ? t.loading : options.cacheError ? t.cacheReadFailed : !choices.length ? t.noCachedMachines : native ? t.wfOptional : null),
           field('executor', t.wfExecutor, select('executor', form.executor, executor => edit({ executor, profile: '' }), [
             option('harness', t.wfNative), option('flagscale', 'FlagScale'),
           ])),
@@ -4448,7 +4595,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function CreateTask({ t, project, onCreated }) {
+    function CreateTask({ t, project, tasks = [], branches = [], onCreated }) {
       /*
        * Cached per project, including the draft.
        *
@@ -4481,12 +4628,13 @@ window.__ModuleLoader__.load({
         let alive = true
         callJson(`${BASE}task-options?project=${encodeURIComponent(project.id)}`)
           .then(body => {
-            if (!alive) return
-            setOptions(body)
+             if (!alive) return
+             setOptions(body)
+             setError(null)
             // Default to the branch the dashboard already tracks.
             setForm(current => ({ ...current, branch: current.branch || body.defaultBranch || '' }))
           })
-          .catch(failure => { if (alive) setError(String(failure.message)) })
+          .catch(() => { if (alive) { setOptions(null); setError(t.cacheReadFailed) } })
         return () => { alive = false }
       }, [open, project.id])
 
@@ -4498,12 +4646,12 @@ window.__ModuleLoader__.load({
         ? (options.policies || {})[machine.backend]
         : null
       const policyBlocks = Boolean(policy && policy.mode === 'monitor' && policy.branch === form.branch)
-      const pairTaken = Boolean(machine && machine.backend && (options.takenPairs || [])
+      const pairTaken = Boolean(machine && machine.backend && (tasks || [])
         .some(pair => pair.backend === machine.backend && pair.branch === form.branch))
       // Manual creation needs a remote workspace, which the profile supplies.
       const needsWorkspace = Boolean(machine && !machine.hasWorkspace)
 
-      const blocked = !form.profile || !form.branch.trim() || policyBlocks || pairTaken || needsWorkspace
+      const blocked = !machine?.usable || !form.branch.trim() || policyBlocks || pairTaken || needsWorkspace
 
       const submit = async () => {
         setBusy(true)
@@ -4594,7 +4742,9 @@ window.__ModuleLoader__.load({
 
         // No profile carrying a remote workspace means creation cannot work on
         // this deployment at all. Say that once, up front.
-        options && !options.anyManualPossible
+        options && !options.machines?.some(row => row.usable)
+          ? h('p', { className: 'flup-warn flup-mt2' }, t.noCachedMachines)
+          : options && !options.anyManualPossible
           ? h('p', { className: 'flup-warn flup-mt2' }, `⚠ ${t.createNoWorkspaces}`)
           : null,
 
@@ -4611,7 +4761,7 @@ window.__ModuleLoader__.load({
                 (options.machines || []).filter(row => row.usable).map(row => h('option', {
                   key: row.id,
                   value: row.id,
-                }, `${row.label}${row.backend ? ` · ${row.backend}` : ` · ${t.createNoBackend}`}`)),
+                }, `${row.label} · ${row.backend || t.createNoBackend}${row.stale ? ` · ${t.stale}` : ''}`)),
               ),
             ),
             h('div', { className: 'flup-field' },
@@ -4619,16 +4769,16 @@ window.__ModuleLoader__.load({
               // A dropdown of the branches the dashboard tracks, not a free
               // text box: a typo there silently targets a branch that does not
               // exist. Falls back to just the default when the list is empty.
-              (options.branches && options.branches.length)
+              branches.length
                 ? h('select', {
                   className: 'flup-select',
                   value: form.branch,
                   onChange: event => edit('branch', event.target.value),
                 },
-                  form.branch && !options.branches.includes(form.branch)
+                  form.branch && !branches.includes(form.branch)
                     ? h('option', { value: form.branch }, form.branch)
                     : null,
-                  options.branches.map(name => h('option', { key: name, value: name }, name)),
+                  branches.map(name => h('option', { key: name, value: name }, name)),
                 )
                 : h('input', {
                   className: 'flup-input',
@@ -5583,7 +5733,7 @@ window.__ModuleLoader__.load({
      * functions of their props and hold no credential, so exposing them costs
      * nothing; it is what lets the blocking rules be tested without a browser.
      */
-    globalThis.__probe = { deliver, startWorkflowBridge, Panel, WorkflowPage, TaskDetail, ProjectView, CreateTask, LaunchWorkflowCard, PipelineBar, WorkflowRuns, WorkspaceSessions, workflowStages, runNative, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
+    globalThis.__probe = { deliver, startWorkflowBridge, Panel, WorkflowPage, TaskDetail, ProjectView, DevBranchCard, CreateTask, LaunchWorkflowCard, PipelineBar, WorkflowRuns, WorkspaceSessions, workflowStages, runNative, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
 
     return {
       inject: ['slots'],

@@ -105,8 +105,18 @@ class GatewayTests(unittest.TestCase):
         status, _, data = self.request("/api/capabilities")
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(data)["read_only"])
+        self.assertTrue(json.loads(data)["public_workflow"])
+        self.assertEqual(200, self.request("/workflow")[0])
+        self.assertEqual(405, self.request("/api/workflow-control", method="POST", body={})[0])
         self.assertEqual(self.request("/api/codex-sessions")[0], 404)
         self.assertEqual(self.request("/api/codex-sessions", method="POST", body={})[0], 405)
+        self.assertEqual(self.calls, [])
+
+    def test_public_workflows_does_not_expand_control_gateway_allowlists(self):
+        for path in ("/api/public-workflows", "/api/workflow-runs", "/assets/react/public_workflow.js"):
+            self.assertEqual(403, self.request(path, token=self.created["token"])[0], path)
+        for path in ("/api/public-workflows", "/api/workflow-control"):
+            self.assertEqual(403, self.request(path, method="POST", body={}, token=self.created["token"])[0], path)
         self.assertEqual(self.calls, [])
 
     def test_public_device_refresh_preserves_task_control_permissions(self):
@@ -144,6 +154,10 @@ class GatewayTests(unittest.TestCase):
             self.assertIn("Max-Age=0", headers["Set-Cookie"])
             if path.startswith("/api/devices") or path == "/api/capabilities":
                 self.assertTrue(json.loads(raw)["read_only"])
+            if path == "/api/capabilities":
+                self.assertFalse(json.loads(raw)["public_workflow"])
+        for path in ("/workflow", "/workflow.html", "/assets/react/public_workflow.js", "/api/public-workflows", "/api/adaptation-tasks"):
+            self.assertEqual(401, self.request(path, token=self.created["token"])[0], path)
         status, headers, raw = self.request("/api/devices/refresh", method="POST", body={}, token=self.created["token"])
         self.assertEqual(202, status)
         self.assertIn("Max-Age=0", headers["Set-Cookie"])

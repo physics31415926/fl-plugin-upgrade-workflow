@@ -1251,7 +1251,8 @@ class BranchMonitor:
         """The GitHub-side dev branch manager for this monitored repository."""
         if getattr(self, "_dev_branches", None) is None:
             from fl_dashboard.monitoring.dev_branches import DevBranchManager
-            self._dev_branches = DevBranchManager(self.github_repo, fetch=self.fetch_branch)
+            self._dev_branches = DevBranchManager(self.github_repo, fetch=self.fetch_branch,
+                                                  receipt_dir=self.evidence_dir.parent / 'dev-branch-cuts')
         return self._dev_branches
 
     def refresh_branch(self, branch: str | None = None) -> dict[str, Any]:

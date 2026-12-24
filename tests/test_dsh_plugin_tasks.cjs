@@ -248,23 +248,25 @@ test('credential readiness reports booleans, not values', () => {
 
 test('the machine list reaches the browser without machine identity', () => {
   const block = route('task-options', 'deploy-preflight');
-  // `?view=cards` is a size optimisation, not redaction: the source payload
-  // still carries ssh_connection, identity_file, worktree and rollout_path.
+  // Project only the fields needed for the picker even if upstream adds more.
   const emitted = block.slice(block.indexOf('.map(row => ({'));
   for (const field of ['ssh_connection', 'identity_file', 'ssh_alias', 'rollout_path', 'model_paths', 'worktree']) {
     assert.equal(emitted.includes(field), false, 'must not emit ' + field);
   }
   // A remote workspace decides whether creation can work, so its presence is
   // reported as a boolean rather than its value.
-  assert(/hasWorkspace: typeof row\.remote_workspace/.test(emitted));
+  assert(/hasWorkspace: row\.has_workspace === true/.test(emitted));
   assert(/redactText\(row\.label/.test(emitted), 'an operator label can name a host');
 });
 
-test('every creation blocker is resolved by the host, not the browser', () => {
+test('task options only read the device cache; other page data is advisory', () => {
   const block = route('task-options', 'deploy-preflight');
   // A stale panel must not offer a combination upstream would refuse.
   assert(/backend_task_policies/.test(block), 'reports monitor policies');
-  assert(/takenPairs/.test(block), 'reports the one-per-(backend,branch) guard');
+  assert.deepEqual([...code(block).matchAll(/await ([\w]+)/g)].map(match => match[1]), ['callUpstream']);
+  assert(block.includes('`/api/task-options?project='));
+  assert(block.includes('!Array.isArray(cards?.machine_profiles)') && block.includes('sendJson(res, 502'),
+    'a failed or malformed cache read is not presented as an empty cache');
   assert(/anyManualPossible/.test(block), 'reports whether creation is possible at all');
   // A policy only bites on its own branch, so the branch must travel with it.
   assert(/branch: scalar\(policy\.branch\)/.test(block));

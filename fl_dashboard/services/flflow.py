@@ -1045,6 +1045,17 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 except Exception:
                     self._json(503, {"error": "JumpServer 设置暂时不可用"})
                 return
+            if target.path == "/api/task-options":
+                # Loopback control only. The share gateway must not forward this route.
+                if set(parse_qs(target.query, keep_blank_values=True)) - {"project"}:
+                    self._json(400, {"error": "Invalid task options query"})
+                    return
+                from fl_dashboard.services.task_options import task_options
+                try:
+                    self._json(200, task_options(project, device_fleet))
+                except Exception:
+                    self._json(503, {"error": "Cached task options are temporarily unavailable"})
+                return
             if target.path == "/api/devices":
                 if sessions is None:
                     self._json(503, {"error": "Device profiles are not configured for this project"})

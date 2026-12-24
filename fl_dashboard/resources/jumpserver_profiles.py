@@ -149,6 +149,11 @@ class JumpServerProfiles:
                 row.update(jumpserver_asset_id=asset_id, jumpserver_generation=catalog.get("generation"),
                            backend_recognition="inferred" if row.get("backend_source") == BACKEND_SOURCE
                            else "configured" if row.get("backend") else "unknown")
+                if purpose == "monitor":
+                    # Telemetry and tasks may use different accounts. Cache only
+                    # whether the task connection can be built, never its details.
+                    _, task_error = self._connection(catalog, asset, asset_id, default_host, purpose="task")
+                    row["task_configuration_invalid"] = bool(error or task_error)
                 current.append(row)
             return current
 

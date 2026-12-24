@@ -23,16 +23,19 @@ import ssl
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from fl_dashboard.paths import PUBLIC_SCRIPTS, TEMPLATES, installed_script
+from fl_dashboard.paths import PUBLIC_SCRIPTS, TEMPLATES, installed_script, react_script
 from fl_dashboard.monitoring.branch_monitor import BranchMonitor
 from fl_dashboard.monitoring.snapshot_cache import MonitorSnapshotCache
 from fl_dashboard.projects.project_registry import ProjectRegistry
 from fl_dashboard.monitoring.pr_acceptance import public_acceptance_tables, detail_text
 from fl_dashboard.services.public_devices import PublicDeviceRefresher, read_public_devices
+from fl_dashboard.services.public_workflows import read_public_workflows
 from fl_dashboard.services.share_gateway import validate_control_url
 
 
 CAPABILITIES = {"read_only": True, "sessions": False, "refresh": True, "evidence": False}
+# Do not expand the assets available to the gateway's device-only fallback.
+SHARE_SCRIPTS = PUBLIC_SCRIPTS | {react_script("public_workflow")}
 STATUS_FIELDS = {"status", "scope", "commit", "target_commit", "tree", "tree_matches_head", "run_id", "attempt"}
 GATE_FIELDS = {"status", "passed", "total", "failed", "missing", "requests_passed", "requests_total",
                "latest_commit", "evidence_type", "tree_matches_head", "recorded_cases", "raw_results_available"}
@@ -361,8 +364,8 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
         raise ValueError("base_path must contain simple URL path segments")
     if access_shares is not None and control_url is None:
         raise ValueError("Access sharing requires the control URL")
-    device_control_url = validate_control_url(control_url) if control_url is not None else None
-    device_refresher = PublicDeviceRefresher(device_control_url) if device_control_url else None
+    control_url = validate_control_url(control_url) if control_url is not None else None
+    device_refresher = PublicDeviceRefresher(control_url) if control_url else None
     gateway = None
     if access_shares is not None:
         from fl_dashboard.services.share_gateway import ShareGateway
@@ -373,6 +376,7 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
     devices_page = (TEMPLATES / "devices.html").read_bytes()
     vllm_page = (TEMPLATES / "vllm.html").read_bytes()
     sglang_page = (TEMPLATES / "sglang.html").read_bytes()
+    workflow_page = (TEMPLATES / "public_workflow.html").read_bytes()
     def public_projects():
         return {"projects": [_fields(project.metadata(read_only=True),
                                      {"id", "label", "engine", "default_branch", "github_repo", "sessions", "workflow"})
@@ -464,7 +468,9 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
                 self._send(200, vllm_page, content_type="text/html; charset=utf-8")
             elif path in ("/sglang", "/sglang.html"):
                 self._send(200, sglang_page, content_type="text/html; charset=utf-8")
-            elif path in PUBLIC_SCRIPTS:
+            elif path in ("/workflow", "/workflow.html"):
+                self._send(200, workflow_page, content_type="text/html; charset=utf-8")
+            elif path in SHARE_SCRIPTS:
                 asset = installed_script(path)
                 if not asset.is_file():
                     self._send(404, {"error": "Script is not installed"})
@@ -482,11 +488,11 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
                 except ValueError:
                     self._send(400, {"error": "Invalid device query"})
                     return
-                if device_control_url is None:
+                if control_url is None:
                     self._send(503, {"error": "设备资源服务尚未配置，请联系管理员。"})
                     return
                 try:
-                    data = read_public_devices(device_control_url, project.id)
+                    data = read_public_devices(control_url, project.id)
                     data["public_refresh_retry_after"] = device_refresher.retry_after()
                     self._send(200, data)
                 except Exception:
@@ -506,12 +512,26 @@ def make_server(cache, host="127.0.0.1", port=8765, *, username="viewer", passwo
                     self._send(200, {"projects": [result]})
             elif path == "/api/adaptation-tasks":
                 self._send(200, {"tasks": project.adaptation_tasks(read_only=True), "error": None})
+            elif path == "/api/public-workflows":
+                # registry.select above already checked for an unknown/duplicate project.
+                if set(parse_qs(parsed.query, keep_blank_values=True)) - {"project"}:
+                    self._send(400, {"error": "Invalid workflow query"})
+                elif control_url is None:
+                    self._send(503, {"error": "Workflow 状态服务尚未配置，请联系管理员。"})
+                else:
+                    try:
+                        data = read_public_workflows(control_url, project.id)
+                    except Exception:
+                        self._send(503, {"error": "Workflow 状态暂不可用，请稍后重试。"})
+                    else:
+                        self._send(200, data)
             elif path == "/api/capabilities":
                 self._send(200, {**CAPABILITIES, "refresh": project.monitor is not None, "default_branch": _scalar(project.default_branch),
                                  "project_id": _scalar(project.id), "label": _scalar(project.label), "multi_project": registry.multi_project,
                                  "engine": _scalar(project.engine_name), "workflow": False,
-                                 "devices": device_control_url is not None, "device_refresh": device_control_url is not None,
-                                 "devices_refresh": device_control_url is not None, "jumpserver_settings": False,
+                                 "public_workflow": not getattr(self, "_expired_share_cookie", False),
+                                 "devices": control_url is not None, "device_refresh": control_url is not None,
+                                 "devices_refresh": control_url is not None, "jumpserver_settings": False,
                                  "adaptation_tasks": project.native_tasks is not None or project.readonly_sessions is not None})
             elif path == "/healthz":
                 self._send(200, {"ok": True, "read_only": True})

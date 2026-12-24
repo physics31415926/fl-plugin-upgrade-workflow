@@ -38,8 +38,10 @@ const presets = {
     'v0.4.2',
   ],
 };
+const machineUsable = (p) => p.role === 'compute' && !p.configuration_error;
 const machineLabel = (p) =>
-  (p.label || p.id) + (p.usable === false ? ' （不可用）' : '') + (p.hasWorkspace ? '' : ' · 未配置工作目录');
+  (p.label || p.id) + (machineUsable(p) ? '' : ' （不可用）') +
+  (p.has_workspace ? '' : ' · 未配置工作目录') + (p.stale ? ' · 缓存已过期' : '');
 function Field({ id, label, hint, children, full }) {
   return (
     <div className={'field' + (full ? ' field-full' : '')}>
@@ -50,7 +52,7 @@ function Field({ id, label, hint, children, full }) {
     </div>
   );
 }
-function ProjectForm({ project, devices, plans, online, onStarted, verifiedModel }) {
+function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
   const pid = project.id;
   const branches = useResource(scoped('/api/branches', pid)),
     tags = useResource(scoped('/api/upstream-tags', pid));
@@ -68,7 +70,7 @@ function ProjectForm({ project, devices, plans, online, onStarted, verifiedModel
   const detail = details.data?.branch === branch ? details.data : null,
     head = detail?.head?.slice(0, 12) || '';
   const [manualUpstream, setUpstream] = useState(null),
-    [backend, setBackend] = useState(''),
+    [backend, setBackend] = useState('cuda'),
     [machine, setMachine] = useState(''),
     [dry, setDry] = useState(false),
     [model, setModel] = useState(''),
@@ -83,18 +85,21 @@ function ProjectForm({ project, devices, plans, online, onStarted, verifiedModel
       ...(tags.data?.tags || []),
     ]),
   ];
+  const isUpgrade = kind === 'version_upgrade';
+  const profiles = useResource(scoped('/api/task-options', pid));
+  const machines = profiles.data?.machine_profiles || [];
   const backends = [
     ...new Set(
       [
+        ...(isUpgrade ? ['cuda'] : []),
         ...(detail?.backends || []).map((b) => (typeof b === 'string' ? b : b.id)),
-        ...devices.map((h) => h.backend),
+        ...(profiles.data?.backends || []),
       ].filter(Boolean),
     ),
   ].sort();
-  const activeBackend = backends.includes(backend) ? backend : '';
-  const profiles = useResource(activeBackend ? scoped('/api/codex-sessions?view=cards', pid) : null);
-  const choices = (profiles.data?.machine_profiles || []).filter((p) => p.backend === activeBackend);
-  const chosen = choices.find((p) => p.id === machine && p.usable !== false);
+  const activeBackend = backends.includes(backend) ? backend : (isUpgrade ? 'cuda' : '');
+  const choices = machines.filter((p) => p.backend === activeBackend && profiles.data?.backends?.includes(activeBackend));
+  const chosen = choices.find((p) => p.id === machine && machineUsable(p));
   const [manualGoal, setGoal] = useState(null),
     [preview, setPreview] = useState(''),
     [result, setResult] = useState(''),
@@ -201,7 +206,15 @@ function ProjectForm({ project, devices, plans, online, onStarted, verifiedModel
       <h3>配置 Workflow 运行 — {project.label || pid}</h3>
       <div className="nwf-form-grid">
         <Field id="nwf-wf-type" label="Workflow 类型">
-          <select id="nwf-wf-type" value={kind} onChange={(e) => setKind(e.target.value)}>
+          <select
+            id="nwf-wf-type"
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value);
+              setBackend(e.target.value === 'version_upgrade' ? 'cuda' : '');
+              setMachine('');
+            }}
+          >
             <option value="version_upgrade">版本升级</option>
             <option value="backend_adapt">单后端适配</option>
           </select>
@@ -254,15 +267,13 @@ function ProjectForm({ project, devices, plans, online, onStarted, verifiedModel
               setMachine('');
             }}
           >
-            <option value="">— 选择 Backend（可选）—</option>
+            {!isUpgrade && <option value="">— 选择 Backend（可选）—</option>}
             {backends.map((b) => {
-              const hosts = devices.filter((h) => h.backend === b);
+              const hosts = machines.filter((p) => p.backend === b);
               return (
                 <option key={b} value={b}>
-                  {b}
-                  {hosts.length
-                    ? `  (${hosts.filter((h) => h.verdict === 'free' && !h.stale).length}/${hosts.length} 空闲)`
-                    : '（本地）'}
+                  {isUpgrade && b === 'cuda' ? 'NVIDIA CUDA' : b}
+                  {hosts.length ? `（${hosts.length} 台已缓存）` : ''}
                 </option>
               );
             })}
@@ -272,20 +283,20 @@ function ProjectForm({ project, devices, plans, online, onStarted, verifiedModel
           <select
             id="nwf-machine"
             value={chosen?.id || ''}
-            disabled={!activeBackend || !profiles.data || !!profiles.error}
+            disabled={!choices.length || !!profiles.error}
             onChange={(e) => setMachine(e.target.value)}
           >
             <option value="">
               {!activeBackend
                 ? '— 先选择 Backend —'
                 : profiles.error
-                  ? '（机器列表加载失败）'
+                  ? '未指定（设备缓存读取失败）'
                   : profiles.data
-                    ? '未指定'
-                    : '正在加载机器…'}
+                    ? (choices.length ? '未指定' : '未指定（设备缓存中没有此后端的机器）')
+                    : '正在读取设备缓存…'}
             </option>
             {choices.map((p) => (
-              <option key={p.id} value={p.id} disabled={p.usable === false}>
+              <option key={p.id} value={p.id} disabled={!machineUsable(p)}>
                 {machineLabel(p)}
               </option>
             ))}
@@ -366,8 +377,7 @@ function ProjectForm({ project, devices, plans, online, onStarted, verifiedModel
   );
 }
 export function CreateWorkflow({ project, selected, setSelected, ...props }) {
-  const projects = useResource('/api/projects'),
-    devices = useResource('/api/devices');
+  const projects = useResource('/api/projects');
   const choices = (projects.data?.projects || []).filter((p) => p.engine),
     current = choices.find((p) => p.id === (selected || project)) || choices[0];
   useEffect(() => {
@@ -375,7 +385,7 @@ export function CreateWorkflow({ project, selected, setSelected, ...props }) {
   }, [current?.id, selected, setSelected]);
   return (
     <>
-      <Notice error>{projects.error || devices.error}</Notice>
+      <Notice error>{projects.error}</Notice>
       <p className="nwf-section-label">选择项目</p>
       <div className="nwf-proj-row">
         {choices.map((p) => (
@@ -395,7 +405,7 @@ export function CreateWorkflow({ project, selected, setSelected, ...props }) {
           (projects.data ? '暂无可用项目，请在 projects.json 中配置 workflow_config。' : '正在加载…')}
       </div>
       {current && (
-        <ProjectForm key={current.id} project={current} devices={devices.data?.hosts || []} {...props} />
+        <ProjectForm key={current.id} project={current} {...props} />
       )}
     </>
   );

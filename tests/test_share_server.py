@@ -463,7 +463,9 @@ class ShareServerTests(unittest.TestCase):
 
     def test_control_routes_and_raw_artifacts_are_denied(self):
         self.serve(password="test-long-password")
-        for path in ("/sessions", "/workflow", "/api/codex-sessions", "/api/codex-machines", "/api/branch-evidence?branch=0.4.0-dev", "/api/logs", "/runs/gate-evidence/cuda/acceptance.json", "/../branch-monitor.json"):
+        for path in ("/sessions", "/assets/react/workflow.js", "/api/workflow-preview", "/api/workflow-runs",
+                     "/api/codex-sessions", "/api/codex-machines", "/api/branch-evidence?branch=0.4.0-dev",
+                     "/api/logs", "/runs/gate-evidence/cuda/acceptance.json", "/../branch-monitor.json"):
             self.assertEqual(self.request(path, authorization=self.auth())[0], 404, path)
         for method in ("POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
             status, headers, _ = self.request("/api/codex-sessions", method=method, authorization=self.auth())
@@ -716,8 +718,49 @@ class ShareServerTests(unittest.TestCase):
             self.assertEqual({key: capabilities[key] for key in ("read_only", "sessions", "refresh", "evidence", "default_branch")},
                              {"read_only": True, "sessions": False, "refresh": True, "evidence": False, "default_branch": "0.4.0-dev"})
             self.assertFalse(capabilities["workflow"])
+            self.assertTrue(capabilities["public_workflow"])
             self.assertEqual(self.request(prefix + "/api/branch-status?branch=0.4.0-dev")[0], 200)
         self.assertEqual(self.request("/other/api/branch-status")[0], 404)
+
+    def test_public_workflow_page_and_asset_use_existing_auth_and_prefix(self):
+        self.serve(base_path="/fl/dashboard", password="test-long-password")
+        for prefix in ("", "/fl/dashboard"):
+            for route in ("/workflow", "/workflow.html", "/assets/react/public_workflow.js"):
+                path = prefix + route + "?project=vllm"
+                with self.subTest(path=path):
+                    self.assertEqual(self.request(path)[0], 401)
+                    status, headers, data = self.request(path, authorization=self.auth())
+                    self.assertEqual(status, 200)
+                    if route.endswith(".js"):
+                        self.assertIn("javascript", headers["Content-Type"])
+                    else:
+                        self.assertIn("text/html", headers["Content-Type"])
+                        self.assertIn(b"assets/react/public_workflow.js", data)
+                    head, _, body = self.request(path, method="HEAD", authorization=self.auth())
+                    self.assertEqual((head, body), (200, b""))
+            self.assertEqual(self.request(prefix + "/workflow?project=unknown", authorization=self.auth())[0], 400)
+            self.assertEqual(self.request(prefix + "/api/public-workflows", authorization=self.auth())[0], 503)
+            for route in ("/workflow", "/api/public-workflows", "/api/workflow-control", "/api/start"):
+                self.assertEqual(self.request(prefix + route, method="POST", authorization=self.auth(), body={})[0], 405)
+
+    def test_public_workflows_only_reads_the_selected_project(self):
+        origin = "http://127.0.0.1:8764"
+        self.serve(base_path="/team", control_url=origin, password="test-long-password")
+        path = "/team/api/public-workflows"
+        public = {"runs": [{"kind": "workflow", "status": "running"}]}
+        with patch("fl_dashboard.services.share_server.read_public_workflows", return_value=public) as reader:
+            self.assertEqual(self.request(path)[0], 401)
+            for query in ("project=unknown", "project=vllm&project=vllm", "project=vllm&run_id=hidden"):
+                self.assertEqual(self.request(path + "?" + query, authorization=self.auth())[0], 400)
+            reader.assert_not_called()
+            status, _, data = self.request(path + "?project=vllm", authorization=self.auth())
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(data), public)
+            reader.assert_called_once_with(origin, "vllm")
+            reader.side_effect = RuntimeError("private diagnostic")
+            status, _, data = self.request(path, authorization=self.auth())
+            self.assertEqual(status, 503)
+            self.assertNotIn(b"private diagnostic", data)
 
     def test_manual_refresh_reads_once_and_returns_new_sanitized_snapshot(self):
         self.serve(base_path="/fl/dashboard", password="test-long-password")

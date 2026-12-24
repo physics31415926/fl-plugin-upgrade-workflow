@@ -2492,11 +2492,8 @@ export function apply(ctx, rawConfig) {
         /*
          * What a new task could be created with, and what currently blocks it.
          *
-         * Every guard is resolved here from upstream rather than in the
-         * browser, so a stale panel cannot offer an option the dashboard will
-         * refuse. The reply names machines by id and label only: the source
-         * route also carries SSH aliases, connection details and identity-file
-         * paths, none of which the panel needs.
+         * Read the device page's cache only. Creation revalidates the selected
+         * profile upstream; opening the picker must never initiate discovery.
          */
         if (req.method === 'GET' && action === 'task-options') {
           const projectId = scalar(url.searchParams.get('project'))
@@ -2504,60 +2501,15 @@ export function apply(ctx, rawConfig) {
             sendJson(res, 400, { error: 'project is required' })
             return
           }
-          if (!current && !(await syncAdoption())) {
-            sendJson(res, 503, { error: 'dashboard is not running' })
-            return
-          }
           let cards
           try {
-            const reply = await callUpstream(
-              config.port,
-              'GET',
-              `/api/codex-sessions?view=cards&project=${encodeURIComponent(projectId)}`,
-              undefined,
-              SLOW_UPSTREAM_TIMEOUT_MS,
-            )
-            if (reply.status >= 400) {
-              sendJson(res, 502, { error: 'cannot read the machine list' })
-              return
-            }
+            const reply = await callUpstream(config.port, 'GET', `/api/task-options?project=${encodeURIComponent(projectId)}`)
+            if (reply.status !== 200) throw new Error('unavailable')
             cards = JSON.parse(reply.text)
-          } catch (failure) {
-            sendJson(res, 502, { error: redactText(failure.message, 300) ?? 'cannot read the machine list' })
+            if (!Array.isArray(cards?.machine_profiles)) throw new Error('invalid response')
+          } catch {
+            sendJson(res, 502, { error: 'cannot read the cached machine list' })
             return
-          }
-          let tasks = []
-          try {
-            tasks = await listTasks(projectId)
-          } catch {
-            // The pair guard degrades to "unknown" rather than blocking the
-            // whole view; upstream enforces it again on create anyway.
-          }
-          /*
-           * The branch list, so the panel can offer a dropdown instead of a
-           * free-text field where a typo silently targets a non-existent
-           * branch. It lives on branch-status, not on the sessions cards, so
-           * it is read separately and degrades to just the default branch when
-           * that read fails — a dropdown of one is still better than a box.
-           */
-          let branches = []
-          try {
-            const reply = await callUpstream(config.port, 'GET', `/api/branch-status?project=${encodeURIComponent(projectId)}`)
-            if (reply.status < 400) {
-              const parsed = JSON.parse(reply.text)
-              if (Array.isArray(parsed?.branches)) {
-                branches = parsed.branches.filter(b => typeof b === 'string')
-              }
-            }
-          } catch {
-            // Leave it empty; the client falls back to the default branch.
-          }
-          // A (backend, branch) pair that already has a live task cannot take
-          // another one. Soft-deleted tasks free their pair, and they are
-          // already absent from this list.
-          const taken = new Set()
-          for (const task of tasks) {
-            if (task?.backend && task?.branch) taken.add(`${task.backend}\u0000${task.branch}`)
           }
           const policies = {}
           for (const [backend, policy] of Object.entries(cards?.backend_task_policies ?? {})) {
@@ -2571,7 +2523,7 @@ export function apply(ctx, rawConfig) {
               pr_url: typeof policy.pr_url === 'string' ? policy.pr_url : null,
             }
           }
-          const machines = (Array.isArray(cards?.machine_profiles) ? cards.machine_profiles : [])
+          const machines = cards.machine_profiles
             .filter(row => row && typeof row.id === 'string')
             .map(row => ({
               id: row.id,
@@ -2581,13 +2533,9 @@ export function apply(ctx, rawConfig) {
               role: scalar(row.role) || null,
               // Upstream rejects a non-compute machine for an adaptation task.
               usable: (scalar(row.role) || 'compute') === 'compute' && !row.configuration_error,
-              // Every profile on this deployment has an empty remote_workspace,
-              // which manual creation requires. Report it so the panel can say
-              // why, instead of letting the user hit a 400.
-              hasWorkspace: typeof row.remote_workspace === 'string' && row.remote_workspace.trim() !== '',
-              // Name-inferred backends are not hardware-verified; automatic
-              // mode re-detects over SSH and may disagree.
-              backendVerified: !/推断|infer/i.test(String(row.backend_source ?? '')),
+              hasWorkspace: row.has_workspace === true,
+              stale: row.stale === true,
+              backendVerified: row.backend_verified === true,
               configError: redactText(row.configuration_error, 200),
             }))
           sendJson(res, 200, {
@@ -2595,21 +2543,9 @@ export function apply(ctx, rawConfig) {
             available: cards?.available === true,
             workspaceSupported: Boolean(ctx.get('workspaceRegistry')),
             defaultBranch: scalar(cards?.default_branch) || null,
-            // Every branch the dashboard knows, for the new-task dropdown. The
-            // default is guaranteed present even when the list read failed.
-            branches: (() => {
-              const seen = branches.slice()
-              const def = scalar(cards?.default_branch)
-              if (def && !seen.includes(def)) seen.unshift(def)
-              return seen
-            })(),
             backends: Array.isArray(cards?.backends) ? cards.backends.filter(b => typeof b === 'string') : [],
             machines,
             policies,
-            takenPairs: [...taken].map(key => {
-              const [backend, branch] = key.split('\u0000')
-              return { backend, branch }
-            }),
             providers: Object.entries(cards?.providers ?? {}).reduce((out, [name, row]) => {
               out[name] = {
                 available: row?.available === true,

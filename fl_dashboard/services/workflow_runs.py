@@ -73,6 +73,8 @@ def specification(project, body):
     if not isinstance(kind, str) or kind not in PLANS or branch.startswith("-") or re.search(r"\s", branch):
         raise ValueError("Invalid workflow type or branch")
     backend = field(body, "backend", required=kind == "backend_adapt")
+    if kind == "version_upgrade" and not backend:
+        backend = "cuda"
     upstream = field(body, "upstream")
     raw_goal = body.get("goal", "")
     wrapped = isinstance(raw_goal, str) and raw_goal.startswith("本次任务：")

@@ -49,6 +49,23 @@ class DeviceRouteTests(unittest.TestCase):
         self.fleet.snapshot.assert_called_once_with("vllm")
         self.fleet.refresh.assert_not_called()
 
+    def test_task_options_are_private_cache_only_and_reject_refresh_parameters(self):
+        self.sessions.snapshot = Mock(side_effect=AssertionError("unexpected owner scan"))
+        self.sessions.backends = {"cuda", "musa"}
+        self.fleet.cached_task_profiles.return_value = []
+        status, data = self.request("/api/task-options?project=vllm")
+        self.assertEqual(200, status)
+        self.assertTrue(data["available"])
+        self.assertEqual(["cuda", "musa"], data["backends"])
+        self.assertEqual([], data["machine_profiles"])
+        for query in ("?project=missing", "?project=vllm&project=vllm", "?fresh=1"):
+            self.assertEqual(400, self.request("/api/task-options" + query)[0])
+        self.sessions.snapshot.assert_not_called()
+        self.fleet.cached_task_profiles.assert_called_once_with("vllm")
+        self.fleet.refresh.assert_not_called()
+        from fl_dashboard.services.share_gateway import GET_ROUTES
+        self.assertNotIn("/api/task-options", GET_ROUTES)
+
     def test_refresh_only_accepts_saved_profile_and_preserves_project_scope(self):
         code, data = self.request("/api/devices/refresh?project=vllm", {"profile_id": "ssh-demo"})
         self.assertEqual(202, code)

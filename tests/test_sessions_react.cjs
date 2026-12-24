@@ -174,29 +174,45 @@ test('workflow creation validates backend, keeps dry-run local, and does not all
       '/api/projects': {
         projects: [{ id: 'p', label: 'Project', engine: true, status: { branch: 'main' } }],
       },
-      '/api/devices': { hosts: [] },
       '/api/branches': { branches: ['main'] },
       '/api/upstream-tags': { tags: ['v1'] },
       '/api/branch-status': {
         branch: 'main',
         head: '123456789012345',
         upstream_version: 'v1',
-        backends: ['cuda'],
+        backends: ['ascend'],
       },
-      '/api/codex-sessions': {
-        machine_profiles: [{ id: 'busy', label: 'Not usable', backend: 'cuda', usable: false }],
+      '/api/task-options': {
+        backends: ['cuda', 'ascend'],
+        machine_profiles: [
+          { id: 'busy', label: 'Not usable', backend: 'ascend', role: 'compute', configuration_error: 'invalid' },
+          { id: 'gpu', label: 'GPU A', backend: 'cuda', role: 'compute', has_workspace: true, stale: true },
+        ],
       },
       '/api/workflow-control': {},
     };
     return result[call.url.pathname];
   });
   await wait(() => p.$('#nwf-head')?.value === '123456789012');
+  assert.equal(p.$('#nwf-backend').value, 'cuda');
+  assert.match(p.$('#nwf-backend').selectedOptions[0].textContent, /NVIDIA CUDA/);
+  const gpu = await wait(() => p.$('#nwf-machine option[value="gpu"]'));
+  assert.equal(gpu.disabled, false);
+  assert.equal(gpu.textContent, 'GPU A · 缓存已过期');
+  p.select(p.$('#nwf-machine'), 'gpu');
+  p.select(p.$('#nwf-backend'), 'ascend');
+  assert.equal(p.$('#nwf-machine').value, '');
+  assert.equal(p.$('#nwf-backend').value, 'ascend');
   p.select(p.$('#nwf-wf-type'), 'backend_adapt');
   p.$('#nwf-dryrun').click();
   p.$('#nwf-submit').click();
   await wait(() => p.doc.body.textContent.includes('单后端适配需要选择一个目标后端。'));
-  p.select(p.$('#nwf-backend'), 'cuda');
+  p.select(p.$('#nwf-backend'), 'ascend');
   await wait(() => p.$('#nwf-machine option[value="busy"]')?.disabled);
+  p.select(p.$('#nwf-wf-type'), 'version_upgrade');
+  assert.equal(p.$('#nwf-backend').value, 'cuda');
+  p.select(p.$('#nwf-wf-type'), 'backend_adapt');
+  p.select(p.$('#nwf-backend'), 'ascend');
   p.$('#nwf-submit').click();
   await wait(() => p.doc.body.textContent.includes('表单检查通过'));
   assert.equal(
@@ -210,8 +226,28 @@ test('workflow creation validates backend, keeps dry-run local, and does not all
   assert.equal(sent.url.search, '?project=p');
   assert.equal(sent.body.machine, '');
   assert.equal(sent.body.kind, 'backend_adapt');
+  assert.equal(sent.body.backend, 'ascend');
   assert.equal(sent.body.head, '123456789012');
   assert.match(sent.body.request_id, /^[a-f0-9]{32}$/);
+  const snapshots = p.calls.filter((c) => c.url.pathname === '/api/task-options');
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].url.search, '?project=p');
+  assert.ok(!p.calls.some((c) => ['/api/codex-sessions', '/api/devices'].includes(c.url.pathname)));
+});
+test('unavailable device cache leaves the machine optional without starting discovery', async (t) => {
+  const p = page(t, '?project=p#tab-new-workflow', (call) => {
+    if (call.url.pathname === '/api/task-options') throw Error('cache unavailable');
+    if (call.url.pathname === '/api/projects') return { projects: [{ id: 'p', engine: true }] };
+    if (call.url.pathname === '/api/branches') return { branches: ['main'] };
+    return {};
+  });
+  await wait(() => p.$('#nwf-machine')?.textContent.includes('设备缓存读取失败'));
+  assert.equal(p.$('#nwf-machine').disabled, true);
+  p.$('#nwf-submit').click();
+  const sent = await wait(() => p.calls.find((c) => c.method === 'POST'));
+  assert.equal(sent.body.backend, 'cuda');
+  assert.equal(sent.body.machine, '');
+  assert.ok(!p.calls.some((c) => ['/api/codex-sessions', '/api/devices'].includes(c.url.pathname)));
 });
 test('settings never try an existing credential against an edited service address', async (t) => {
   const p = page(t, `?session=${id}&project=p`, (call) =>
@@ -267,7 +303,7 @@ test('FlagScale creation sends edited prompt and local-only profile, without Har
       '/api/projects': { projects: [{ id: 'p', engine: true }] },
       '/api/branches': { branch: 'main', branches: ['main'] },
       '/api/branch-status': { branch: 'main', upstream_version: 'v1' },
-      '/api/devices': { hosts: [] },
+      '/api/task-options': { backends: ['cuda'], machine_profiles: [] },
       '/api/upstream-tags': { tags: [] },
       '/api/agent-settings': { model: 'default' },
       '/api/workflow-preview': { prompt: 'Generated preview' },
@@ -276,8 +312,10 @@ test('FlagScale creation sends edited prompt and local-only profile, without Har
     return fixtures[call.url.pathname];
   });
   await wait(() => p.$('#nwf-upstream')?.value === 'v1');
+  assert.match(p.$('#nwf-machine').textContent, /设备缓存中没有此后端的机器/);
   p.select(p.$('#nwf-executor'), 'flagscale');
   await wait(() => p.$('#nwf-goal').value === 'Generated preview');
+  assert.equal(p.calls.find((c) => c.url.pathname === '/api/workflow-preview').url.searchParams.get('backend'), 'cuda');
   p.input(p.$('#nwf-goal'), 'Local validation only');
   p.input(p.$('#nwf-upstream'), 'v2');
   await wait(() =>
@@ -292,7 +330,7 @@ test('FlagScale creation sends edited prompt and local-only profile, without Har
   assert.equal(sent.url.search, '?project=p');
   assert.deepEqual(
     { ...sent.body.workflow, request_id: 'test' },
-    { request_id: 'test', kind: 'version_upgrade', backend: '', upstream: 'v2', head: '' },
+    { request_id: 'test', kind: 'version_upgrade', backend: 'cuda', upstream: 'v2', head: '' },
   );
   assert.deepEqual(
     { ...sent.body, workflow: null },

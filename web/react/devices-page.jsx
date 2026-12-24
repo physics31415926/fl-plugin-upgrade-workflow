@@ -1,5 +1,6 @@
 import React from 'react';
 import {Host,Detail} from './devices-table';
+import {SiteNav} from './site-nav';
 export function FleetPage({f,passwordInput}){
 const {state:s,jumpserver:j,fields,view:v}=f, data=j.data,enabled=data?.enabled===true,credential=f.hasJumpserverCredential(data),saved=data?.password_saved===true,canRemember=data?.can_remember_password===true,paused=saved&&!credential,disabled=!!j.mutating||data?.refreshing===true||s.switching;
 const {number,refreshInterval}=f, summary=f.summarize(),hosts=f.shownHosts(),wait=f.refreshWait(),busy=s.requesting||s.data?.refreshing||f.resourceRequests.has(s.project),refreshDisabled=!s.canRefresh||s.switching||busy||wait>0||!!j.mutating||data?.refreshing===true;
@@ -34,7 +35,7 @@ return (<>
 <div className="shell">
 <header className="topbar"><div className="brand"><span className="mark" aria-hidden="true">FL</span>Plugin-Workflow</div><div style={{display:'flex',gap:8,alignItems:'center'}}><button type="button" className="tb-btn" id="fs-settings-open">FlagScale 设置</button><button type="button" className="tb-btn" id="check-update">检查更新</button></div></header>
 <div id="update-info" className="notice" role="status" hidden style={{margin:'12px 0 0'}}></div>
-  <nav className="sitenav" aria-label="全站导航"><a href="/" className="current" aria-current="page">设备</a><a href="/sessions">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
+  <SiteNav page="devices" project={s.project} publicWorkflow={s.publicWorkflow === true}/>
 <main>
 <section className="hero"><div><div className="eyebrow">Fleet availability · jms-top</div><h1>先看资源，再开始任务</h1><p>查看各设备的可用卡、显存和负载，从 JumpServer 同步授权机器，或使用工作台已有的 SSH 连接。</p></div><div id="collection-actions" className="actions" hidden={!s.canRefresh}><button id="refresh-devices" className="button primary" type="button" disabled={refreshDisabled} onClick={f.refreshResources}>{busy?'正在采集…':wait>0?f.number(wait)+' 秒后可刷新':'立即刷新资源'}</button></div></section>
 <div id="error" className="notice" role="status" aria-live="polite" hidden={!v.error}>{v.error}</div>

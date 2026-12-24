@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from fl_dashboard.monitoring.branch_monitor import MonitorError
@@ -17,7 +19,9 @@ const TARGET = "0.5.0-dev";
 const SYNC_PREFIX = "codex/sync-0.4-to-0.5-";
 const STATE_PATH = ".github/forward-sync-baseline.json";
 module.exports = async function forwardSync() {
-''' + dev.SEED_FROM + dev.PROJECTION_FROM + '''  "preserve the target's 0.32 behavior";
+  const build = project || require("./forward-sync-projection.cjs");
+  const projectionSha = projected.projectionSha;
+''' + dev.SEED_FROM + '  let state = await jsonAt(STATE_PATH, targetSha, true);\n' + dev.PROJECTION_FROM + '''  "preserve the target's 0.32 behavior";
 };
 '''
 WORKFLOW = '''name: Forward sync 0.4 to 0.5
@@ -48,8 +52,10 @@ class FakeGitHub:
     def __init__(self):
         self.refs = {"0.5.0-dev": HEX("a"), "main": HEX("b")}
         self.files = {(HEX("a"), dev.TEMPLATE["script"]): SCRIPT, (HEX("a"), dev.TEMPLATE["workflow"]): WORKFLOW,
-                      (HEX("a"), dev.TEMPLATE["test"]): TEST, (HEX("a"), dev.CI_PATH): CI}
+                      (HEX("a"), dev.TEMPLATE["test"]): TEST, (HEX("a"), dev.CI_PATH): CI,
+                      (HEX('a'), '.github/scripts/forward-sync-projection.cjs'): 'module.exports = project;'}
         self.trees = {HEX("a"): {}}
+        self.commits = {}
         self.pulls = []
         self.workflows = [{"id": 7, "path": ".github/workflows/forward-sync.yml", "state": "active"},
                           {"id": 8, "path": ".github/workflows/ci.yml", "state": "active"}]
@@ -79,14 +85,20 @@ class FakeGitHub:
                 raise GitHubError("Not Found", 404)
             return {"encoding": "base64", "content": base64.b64encode(self.files[key].encode()).decode()}
         if method == "GET" and route.startswith("git/commits/"):
-            return {"tree": {"sha": "tree-" + route.rsplit("/", 1)[1]}}
+            sha = route.rsplit('/', 1)[1]
+            return self.commits.get(sha, {"tree": {"sha": "tree-" + sha}})
         if method == "POST" and route == "git/trees":
+            tree = (body['base_tree'], {item['path']: item['content'] for item in body['tree']})
+            for sha, existing in self.trees.items():
+                if existing == tree:
+                    return {'sha': sha}
             sha = self._sha()
-            self.trees[sha] = (body["base_tree"], {item["path"]: item["content"] for item in body["tree"]})
+            self.trees[sha] = tree
             return {"sha": sha}
         if method == "POST" and route == "git/commits":
             sha = self._sha()
             parent = body["parents"][0]
+            self.commits[sha] = {'parents': [{'sha': parent}], 'tree': {'sha': body['tree']}, 'message': body['message']}
             for (owner, path), text in list(self.files.items()):
                 if owner == parent:
                     self.files[(sha, path)] = text
@@ -100,7 +112,7 @@ class FakeGitHub:
             return {}
         if method == "GET" and route == "pulls":
             head = params.get("head", "").split(":", 1)[-1]
-            return [pr for pr in self.pulls if pr["state"] == "open" and pr["base"]["ref"] == params["base"]
+            return [pr for pr in self.pulls if params['state'] in ('all', pr['state']) and (not params.get('base') or pr['base']['ref'] == params['base'])
                     and (not head or pr["head"]["ref"] == head)]
         if method == "POST" and route == "pulls":
             pr = {"number": 900 + len(self.pulls), "html_url": "u", "title": body["title"], "state": "open",
@@ -130,12 +142,14 @@ class DevBranchTests(unittest.TestCase):
         self.assertEqual(suggest(["main"]), {"source": None, "target": None})
 
     def test_generate_renames_the_pair_and_patches_the_seeded_start(self):
-        files = generate({"script": SCRIPT, "workflow": WORKFLOW, "test": TEST}, "0.5.0-dev", "0.6.0-dev")
+        files = generate({"script": SCRIPT, "workflow": WORKFLOW, "test": TEST}, "0.5.0-dev", "0.6.0-dev", HEX('a'))
         script = files[".github/scripts/forward-sync-0.5-to-0.6.cjs"]
         self.assertIn('const SOURCE = "0.5.0-dev";', script)
         self.assertIn('const TARGET = "0.6.0-dev";', script)
         self.assertIn('const STATE_PATH = ".github/forward-sync-0.5-to-0.6.json";', script)
-        self.assertIn("seeded.seeded !== true", script)
+        self.assertIn('const cut = await jsonAt(STATE_PATH, sourceSha, true)', script)
+        self.assertIn('require("./forward-sync-projection-0.5-to-0.6.cjs")', script)
+        self.assertIn('.github/scripts/forward-sync-projection-0.5-to-0.6.cjs', files)
         self.assertNotIn("0.32", script)
         workflow = files[".github/workflows/forward-sync-0.5-to-0.6.yml"]
         self.assertIn("branches: [0.5.0-dev]\n", workflow)
@@ -147,15 +161,14 @@ class DevBranchTests(unittest.TestCase):
     def test_generate_refuses_a_changed_template(self):
         with self.assertRaisesRegex(MonitorError, "changed shape"):
             generate({"script": SCRIPT.replace("let ", "var ").replace("const reviewedSource", "var x"),
-                      "workflow": WORKFLOW, "test": TEST}, "0.5.0-dev", "0.6.0-dev")
+                      "workflow": WORKFLOW, "test": TEST}, "0.5.0-dev", "0.6.0-dev", HEX('a'))
 
-    def test_create_cuts_branch_seeds_state_opens_setup_pr_and_retires_old_sync(self):
+    def test_create_cuts_exact_branch_and_opens_source_owned_setup_pr(self):
         result = self.manager.create("0.5.0-dev", "0.6.0-dev")
         self.assertEqual(result["steps"], ["branch-created", "setup-pr"])
         new = self.gh.refs["0.6.0-dev"]
-        state = json.loads(self.gh.files[(new, ".github/forward-sync-0.5-to-0.6.json")])
-        self.assertEqual(state, {"version": 1, "source": "0.5.0-dev", "target": "0.6.0-dev",
-                                 "sourceCheckpoint": HEX("a"), "projectionCheckpoint": HEX("a"), "seeded": True})
+        self.assertEqual(new, HEX('a'))
+        self.assertNotIn((new, '.github/forward-sync-0.5-to-0.6.json'), self.gh.files)
         # CI stays off: ci.yml is copied unchanged, so the new branch is not in its list.
         self.assertEqual(self.gh.files[(new, dev.CI_PATH)], CI)
         # The source branch only changes through the setup PR.
@@ -164,6 +177,9 @@ class DevBranchTests(unittest.TestCase):
         self.assertEqual((pr["base"]["ref"], pr["head"]["ref"]), ("0.5.0-dev", "codex/forward-sync-setup-0.6.0-dev"))
         self.assertNotIn("0.4.0-dev", pr["body"])
         setup_head = self.gh.refs["codex/forward-sync-setup-0.6.0-dev"]
+        state = json.loads(self.gh.files[(setup_head, '.github/forward-sync-0.5-to-0.6.json')])
+        self.assertEqual(state, {'version': 1, 'source': '0.5.0-dev', 'target': '0.6.0-dev',
+                                 'sourceCheckpoint': new, 'projectionCheckpoint': new})
         self.assertIn((setup_head, ".github/workflows/forward-sync-0.5-to-0.6.yml"), self.gh.files)
         self.assertEqual(result["retired"], [".github/workflows/forward-sync.yml"])
         self.assertEqual(self.gh.workflows[1]["state"], "active")
@@ -176,7 +192,7 @@ class DevBranchTests(unittest.TestCase):
         self.assertEqual(len(self.gh.pulls), 1)
 
     def test_create_refuses_foreign_existing_branch_and_backwards_versions(self):
-        self.gh.refs["0.6.0-dev"] = HEX("c")
+        self.gh.refs["0.6.0-dev"] = HEX("a")  # Equal SHA alone does not prove ownership.
         with self.assertRaisesRegex(MonitorError, "already exists"):
             self.manager.create("0.5.0-dev", "0.6.0-dev")
         with self.assertRaisesRegex(MonitorError, "later version"):
@@ -190,6 +206,65 @@ class DevBranchTests(unittest.TestCase):
         self.assertEqual(self.gh.refs["0.6.0-dev"], HEX("a"))
         self.assertEqual(self.gh.pulls, [])
         self.assertEqual(self.gh.workflows[0]["state"], "active")
+
+    def test_missing_template_returns_recovery_and_persistent_receipt_allows_retry(self):
+        src, target = '0.5.0-dev', '0.6.0-dev'
+        with TemporaryDirectory() as directory:
+            def manager():
+                return DevBranchManager(self.manager.repo, transport=self.gh, receipt_dir=Path(directory))
+            key = HEX('a'), dev.TEMPLATE['script']
+            del self.gh.files[key]
+            result = manager().create(src, target)
+            self.assertEqual(result['steps'], ['branch-created'])
+            self.assertEqual(result['recovery']['kind'], 'forward-sync-setup')
+            self.assertEqual(result['recovery']['source_sha'], self.gh.refs[target])
+            self.assertEqual(result['retired'], [])
+            self.gh.files[key] = SCRIPT
+            self.assertEqual(manager().create(src, target)['steps'], ['branch-exists', 'setup-pr'])
+
+    def test_retry_of_failed_pr_post_reuses_verified_setup_tree(self):
+        src, target = '0.5.0-dev', '0.6.0-dev'
+        def fail_post(method, path, body):
+            if method == 'POST' and path.endswith('/pulls'):
+                raise GitHubError('no PR permission', 403)
+            return self.gh(method, path, body)
+        self.manager.call = fail_post
+        result = self.manager.create(src, target)
+        self.assertIsNone(result['setup_pr'])
+        self.assertIn('permission', result['recovery']['reason'])
+        self.manager.call = self.gh
+        self.assertEqual(self.manager.create(src, target)['setup_pr']['number'], 900)
+        self.assertEqual(len(self.gh.commits), 1)
+
+    def test_foreign_setup_ref_is_never_opened_or_updated(self):
+        target = '0.6.0-dev'
+        self.gh.refs[dev.setup_branch(target)] = HEX('f')
+        result = self.manager.create('0.5.0-dev', target)
+        self.assertIn('left untouched', result['recovery']['reason'])
+        self.assertEqual(self.gh.refs[dev.setup_branch(target)], HEX('f'))
+        self.assertEqual(self.gh.pulls, [])
+        self.assertEqual(result['retired'], [])
+
+    def test_source_owned_files_must_be_new(self):
+        src, target = '0.5.0-dev', '0.6.0-dev'
+        for name, path in dev.pair_files(src, target).items():
+            with self.subTest(name=name):
+                gh = FakeGitHub()
+                gh.files[(HEX('a'), path)] = 'existing file'
+                result = DevBranchManager(self.manager.repo, transport=gh).create(src, target)
+                self.assertIn('left untouched', result['recovery']['reason'])
+                self.assertEqual(result['retired'], [])
+                self.assertEqual(gh.pulls, [])
+                self.assertEqual(gh.commits, {})
+
+    def test_other_dashboard_discovers_open_and_merged_setup_without_target_marker(self):
+        src, target = '0.5.0-dev', '0.6.0-dev'
+        self.manager.create(src, target)
+        other = DevBranchManager(self.manager.repo, transport=self.gh)
+        self.assertEqual(other.status(target)['sync']['setup_pr']['number'], 900)
+        self.gh.refs[src] = self.gh.refs.pop(dev.setup_branch(target))
+        self.gh.pulls[0].update(state='closed', merged_at='now')
+        self.assertTrue(other.status(target, force=True)['sync']['active'])
 
     def test_status_reports_ci_off_then_enable_ci_opens_one_pr(self):
         self.manager.create("0.5.0-dev", "0.6.0-dev", retire=False)

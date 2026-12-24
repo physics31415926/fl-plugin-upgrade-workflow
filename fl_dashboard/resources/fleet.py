@@ -321,6 +321,33 @@ class DeviceFleet:
                     "updated_at": state["updated_at"], "refresh_interval": REFRESH_INTERVAL,
                     "error": state["error"], "summary": summary, "hosts": hosts}
 
+    def cached_task_profiles(self, project_id):
+        """Display options from the device page's inventory, not a task readiness check."""
+        with self._lock:
+            source = self._reconcile_source()
+            state = self._states[project_id]
+            result = []
+            now = self._monotonic()
+            for collected in state["profiles"]:
+                profile = collected.get("profile") or {}  # absent on disk-restored history
+                entry = self._cache.get(collected["key"])
+                stale = bool(not entry or entry.get("retained") or state["inventory_error"]
+                             or now - entry["observed"] > STALE_SECONDS)
+                view = (entry or {}).get("view") or {}
+                verified = not stale and view.get("reachable") is True and view.get("collection_complete") is True
+                detail = observation(entry, stale=stale, verified=verified) if entry else {}
+                backend = detail.get("backend") or collected["backend"]
+                invalid = (profile.get("task_configuration_invalid") if source["enabled"] else
+                           collected.get("configuration_error"))
+                result.append({"id": collected["id"], "label": collected["label"], "role": "compute",
+                               "backend": backend, "backend_verified": bool(detail.get("verified")),
+                               "backend_source": "设备资源采集实测" if detail.get("backend") else "配置或名称提示",
+                               "has_workspace": bool((profile.get("remote_workspace") or "").strip()),
+                               "configuration_error": ("任务连接配置不可用，请检查设备设置。"
+                                                       if invalid or not source["valid"] else None),
+                               "stale": stale})
+            return result
+
     def task_devices(self, project_id, profiles):
         """Project current profiles onto collected hardware without changing owners."""
         from fl_dashboard.tasks.ssh_profile_sync import SOURCE as SSH_SOURCE, read_config
