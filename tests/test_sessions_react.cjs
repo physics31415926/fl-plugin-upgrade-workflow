@@ -23,7 +23,7 @@ const wait = async (test) => {
   }
   assert.fail('timed out: ' + test);
 };
-function page(t, url, api) {
+function page(t, url, api, { polls } = {}) {
   const errors = [],
     virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => errors.push(e.message));
@@ -46,6 +46,7 @@ function page(t, url, api) {
   w.HTMLDialogElement.prototype.close = function () {
     this.open = false;
   };
+  if (polls) w.setInterval = (fn, interval) => { polls.set(interval, fn); return 1; };
   w.fetch = async (path, opts = {}) => {
     const call = {
       url: new URL(path, w.location),
@@ -126,6 +127,155 @@ test('send uses trimmed scoped payload, clears successful input and exposes inte
   assert.equal(p.$('#fs-send').disabled, true);
   assert.equal(p.$('#fs-history p').textContent, 'hello');
 });
+test('workflow shows only an explicitly reported step, not accepted earlier steps', async (t) => {
+  const steps = ['环境准备', '版本基线', '差异分析'];
+  const rows = [null, {current: 2, total: 3, label: '版本基线'}, {current: 3, total: 3, label: '版本基线'}];
+  const p = page(t, '?project=p#tab-workflow', (call) => call.url.pathname === '/api/capabilities' ? {} : ({
+    runs: rows.map((step_progress, i) => ({project_id: 'p', executor: 'harness', run_id: String(i),
+      steps, step_progress, status: 'running'})),
+  }));
+  await wait(() => p.$('.run-progress'));
+  const cards = Array.from(p.doc.querySelectorAll('.run-item'));
+  assert.deepEqual(cards.map(c => c.querySelector('.run-progress').textContent), [
+    '运行中 · 尚未上报当前步骤', '第 2 步 / 共 3 步 · 版本基线', '运行中 · 尚未上报当前步骤',
+  ]);
+  assert.equal(p.doc.querySelectorAll('.chip.active').length, 1);
+  assert.equal(p.$('.chip.active .chip-lbl').textContent, '版本基线');
+  assert.equal(p.$('.chip.done'), null);
+  assert.equal(p.doc.querySelectorAll('button.chip').length, 9);
+  assert.equal(p.$('button button'), null);
+  cards[1].querySelector('.chip.active').click();
+  await wait(() => p.$('.checkpoint-history')?.textContent.includes('暂无检查点'));
+});
+test('checkpoint history is append-only in the view; only the latest reported attempt can be reviewed locally', async (t) => {
+  const event = (step, attempt, status) => ({ step, attempt, status, label: 'step' + step,
+    summary: 'summary ' + step + '/' + attempt, evidence: '<b>check ' + step + '/' + attempt + '</b>',
+    source: status === 'reported' ? 'agent' : 'operator', at: '2026-04-01T12:15:00Z' });
+  const checkpoints = [event(1, 1, 'verified'), event(2, 1, 'verified'), { ...event(2, 2, 'reported'), source: 'auto', reason: '没有匹配的测试结果' }, event(3, 1, 'failed')];
+  const p = page(t, '?project=p#tab-workflow', call => {
+    if (call.url.pathname === '/api/capabilities') return {};
+    if (call.method === 'POST') {
+      assert.equal(call.url.pathname + call.url.search, '/api/workflow-checkpoint-review?project=p');
+      assert.deepEqual(call.body, { run_id: 'run', step: 2, attempt: 2, confirmed: true, review_key: 'test-only-input', status: 'failed' });
+      checkpoints.push(event(2, 2, 'failed'));
+      return { ok: true };
+    }
+    return { checkpoint_review_enabled: true, runs: [{ project_id: 'p', executor: 'harness', run_id: 'run',
+      status: 'idle', steps: ['step1', 'step2', 'step3'], checkpoints }] };
+  });
+  await wait(() => p.$('button.chip'));
+  const steps = [...p.doc.querySelectorAll('button.chip')];
+  assert.deepEqual(steps.map(el => el.className), ['chip done', 'chip review', 'chip fail']);
+  assert.deepEqual(steps.map(el => !!el.querySelector(':scope > .step-link[aria-hidden=true]')), [true,true,false]);
+  assert.ok(steps.every(el => el.querySelector(':scope > .chip-dot') && el.querySelector(':scope > .chip-lbl')));
+  assert.equal(p.$('.checkpoint-history'), null);
+  steps[0].click();
+  await wait(() => p.$('.checkpoint-step pre')?.textContent === '<b>check 1/1</b>');
+  steps[1].click();
+  const region = await wait(() => p.$('.checkpoint-history form')?.closest('section'));
+  assert.match(region.textContent, /第 2 次 · 已上报，待核验/);
+  assert.match(region.textContent, /自动核验.*核验原因：没有匹配的测试结果/);
+  assert.doesNotMatch(region.textContent, /summary (1|3)\//);
+  assert.equal(p.doc.querySelectorAll('.checkpoint-step').length, 1);
+  assert.deepEqual(steps.map(b => b.getAttribute('aria-expanded')), ['false','true','false']);
+  assert.deepEqual(steps.map(el => el.className), ['chip done', 'chip review', 'chip fail']);
+  assert.equal(p.doc.getElementById(steps[1].getAttribute('aria-controls')), region);
+  assert.equal(p.$('.run-more').getAttribute('aria-expanded'), 'false');
+  assert.equal(region.querySelectorAll('pre').length, 1);
+  assert.equal(region.querySelector('pre').textContent, '<b>check 2/2</b>');
+  const prior = region.querySelector('li');
+  assert.equal(prior.querySelector('pre'), null);
+  prior.querySelector('button').click();
+  await wait(() => prior.querySelector('pre')?.textContent === '<b>check 2/1</b>');
+  assert.equal(region.querySelector('pre b'), null);
+  const form = region.querySelector('form');
+  form.querySelector('button').click();
+  assert.equal(p.calls.filter(c => c.method === 'POST').length, 0);
+  form.elements.confirmed.click();
+  p.select(form.elements.verdict, 'failed');
+  p.input(form.elements.secret, 'test-only-input');
+  form.querySelector('button').click();
+  await wait(() => p.doc.querySelectorAll('.chip.fail').length === 2);
+  assert.equal(p.$('.checkpoint-history, input[type=password]'), null);
+});
+test('blocked upstream step prevents confirmation, not checkpoint work; disclosures do not follow a run switch', async t => {
+  const rows = ['p', 'q'].map((project_id, i) => ({ executor: 'harness', project_id, run_id: 'same', status: 'waiting_approval',
+    steps: ['基线', '新版本支持模型测试'], checkpoint_gate: { blocked: true, step: i+1, label: ['基线','新版本支持模型测试'][i], status: i ? 'missing' : 'stale' },
+    stale_checkpoint_steps: i ? [] : [1], checkpoints: [{ step: 1, label: '基线', attempt: 1, status: 'reported', summary: project_id, evidence: 'private-' + project_id }] }));
+  const p = page(t, '#tab-workflow', call => call.url.pathname === '/api/capabilities' ? {} : { runs: rows, checkpoint_review_enabled: true });
+  await wait(() => p.doc.querySelectorAll('.run-item').length === 2);
+  const cards = [...p.doc.querySelectorAll('.run-item')];
+  cards[0].querySelector('.run-more').click();
+  await wait(() => p.btn('确认范围并继续')?.disabled);
+  assert.match(p.$('.drawer').textContent, /此步通过核验后才能进入后续步骤/);
+  assert.match(cards[0].textContent, /需重新上报/);
+  cards[0].querySelector('.chip').click();
+  await wait(() => p.$('.checkpoint-step pre')?.textContent === 'private-p');
+  assert.equal(p.$('.checkpoint-step form'), null);
+  cards[1].querySelector('.run-more').click();
+  cards[1].querySelectorAll('.chip')[1].click();
+  await wait(() => p.$('.checkpoint-history')?.textContent.includes('本步骤暂无检查点记录'));
+  assert.equal(p.btn('确认范围并继续').disabled, false);
+  assert.equal(p.$('.checkpoint-step pre, .checkpoint-step form'), null);
+  cards[1].querySelectorAll('.chip')[1].click();
+  await wait(() => !p.$('.checkpoint-history'));
+  assert.equal(p.calls.filter(c => c.method === 'POST').length, 0);
+});
+test('polling keeps the selected checkpoint open but does not open a new attempt or its review form', async t => {
+  const polls = new Map(), cp = (step, attempt) => ({step, attempt, label: `s${step}`, status:'reported', summary:`summary ${attempt}`, evidence:`evidence ${step}:${attempt}`});
+  const checkpoints = [cp(1,1), cp(2,1)];
+  let snapshot = 0;
+  const p = page(t, '?project=p#tab-workflow', call => call.url.pathname === '/api/capabilities' ? {} : {
+    checkpoint_review_enabled:true, runs:[{ executor:'harness', project_id:'p', run_id:'poll', steps:['s1','s2'], branch:'b' + ++snapshot, checkpoints }],
+  }, { polls });
+  (await wait(() => p.$('.run-more'))).click();
+  p.$('button.chip').click();
+  await wait(() => p.$('.checkpoint-step pre')?.textContent === 'evidence 1:1');
+  await polls.get(3000)();
+  await wait(() => p.$('.meta-grid').textContent.includes('b2'));
+  assert.equal(p.doc.querySelectorAll('.checkpoint-step form').length, 1);
+  assert.equal(p.doc.querySelectorAll('.checkpoint-step pre').length, 1);
+  checkpoints.push(cp(1,2));
+  await polls.get(3000)();
+  await wait(() => !p.$('.checkpoint-history'));
+  assert.equal(p.$('.checkpoint-step pre, .checkpoint-step form'), null);
+  p.$('button.chip').click();
+  await wait(() => p.$('.checkpoint-step pre')?.textContent === 'evidence 1:2');
+});
+test('legacy checkpoint preview is an explicit read-only request scoped to one attempt', async t => {
+  const polls = new Map(), calls = [];
+  const event = (step, attempt) => ({ step, label: `s${step}`, attempt, source: 'agent', status: 'reported' });
+  const checkpoints = [event(1,1), event(1,2), event(2,1)];
+  const p = page(t, '?project=p#tab-workflow', call => {
+    if (call.url.pathname === '/api/capabilities') return {};
+    if (call.method === 'POST') {
+      assert.equal(call.url.pathname + call.url.search, '/api/workflow-checkpoint-preview?project=p');
+      calls.push(call.body);
+      return { ...call.body, status: 'verified', reason: '独立复核结果' };
+    }
+    return { checkpoint_preview_enabled: true, runs: [{ project_id:'p', executor:'harness', run_id:'run', steps:['s1','s2'], checkpoints }] };
+  }, { polls });
+  (await wait(() => p.$('button.chip'))).click();
+  const previous = await wait(() => [...p.doc.querySelectorAll('.checkpoint-history li button')].find(b=>b.textContent==='只读复核'));
+  await polls.get(3000)(); assert.equal(calls.length, 0);
+  previous.click(); await wait(() => p.$('.checkpoint-history li')?.textContent.includes('只读预览：核验通过 · 独立复核结果'));
+  assert.deepEqual(calls,[{ run_id:'run', step:1, attempt:1 }]);
+  assert.ok(p.$('button.chip').classList.contains('review')); assert.equal(p.$('.checkpoint-history form'),null);
+  p.doc.querySelectorAll('button.chip')[1].click(); await wait(() => p.$('.checkpoint-step strong')?.textContent.includes('第 2 步'));
+  assert.doesNotMatch(p.$('.checkpoint-history').textContent,/独立复核结果/);
+});
+test('absent review capability leaves checkpoint history read-only', async (t) => {
+  const p = page(t, '?project=p#tab-workflow', call => call.url.pathname === '/api/capabilities' ? {} : ({
+    runs: [{ project_id: 'p', executor: 'harness', run_id: 'run', steps: ['test'], checkpoints: [
+      { step: 1, label: 'test', source:'agent', status: 'reported', attempt: 1, summary: 'testing', evidence: 'test output' },
+    ] }],
+  }));
+  (await wait(() => p.$('button.chip'))).click();
+  await wait(() => p.$('.checkpoint-history')?.textContent.includes('此页面仅供查看'));
+  assert.equal(p.$('.checkpoint-history form'), null);
+  assert.equal(p.btn('只读复核'), undefined);
+  assert.equal(p.calls.filter(c => c.method === 'POST').length, 0);
+});
 test('workflow approvals require an explicitly entered scope; subsequent refresh does not repeat approval', async (t) => {
   let approved = false;
   const p = page(t, '?project=p#tab-workflow', (call) => {
@@ -156,7 +306,7 @@ test('workflow approvals require an explicitly entered scope; subsequent refresh
       ],
     };
   });
-  (await wait(() => p.$('.run-toggle'))).click();
+  (await wait(() => p.$('.run-more'))).click();
   (await wait(() => p.btn('确认范围并继续'))).click();
   await wait(() => p.doc.body.textContent.includes('请填写模型和测试范围'));
   assert.equal(approved, false);

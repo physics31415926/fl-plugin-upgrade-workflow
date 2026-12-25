@@ -183,16 +183,19 @@
     .field textarea{color:var(--ink);background:var(--soft);border:1px solid var(--line);padding:8px 10px;border-radius:var(--rs);resize:vertical;}
     .drawer details{margin-top:14px;}
     .drawer summary{cursor:pointer;}
+    .checkpoint-history{margin:16px 0;overflow-wrap:anywhere;}
+    .checkpoint-history ol{list-style:none;padding:0;}
+    .checkpoint-history li{border-top:1px solid var(--line);padding:12px 0;}
+    .checkpoint-history li > div{color:var(--muted);font-size:12px;}
+    .checkpoint-history li > p{white-space:pre-wrap;}
+    .checkpoint-history fieldset{margin:8px 0;border:1px solid var(--line);border-radius:var(--rs);}
     .run-list{display:grid;gap:12px;}
     .run-item{min-width:0;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;}
-    .run-toggle{border:0;display:block;width:100%;padding:16px 20px 18px;cursor:pointer;text-align:left;color:var(--ink);background:transparent;}
-    .run-toggle:hover,.run-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--a-soft) 28%,var(--panel));}
-    .run-toggle:focus-visible{outline-offset:-3px;}
-    .run-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;margin-bottom:16px;}
+    .run-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;padding:16px 20px 12px;}
     .run-top strong{font-size:15px;font-weight:650;}
     .run-more{display:flex;gap:6px;align-items:center;margin-left:auto;color:var(--accent);font-size:12px;}
     .run-more::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:-3px 3px 0;}
-    .run-toggle[aria-expanded=true] .run-more::after{transform:rotate(225deg);margin-top:3px;}
+    .run-more[aria-expanded=true]::after{transform:rotate(225deg);margin-top:3px;}
     .run-item .drawer{margin:0;padding:18px 20px;border-width:1px 0 0;border-radius:0;}
     .run-item .drawer[hidden]{display:none;}
     .run-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
@@ -202,25 +205,23 @@
     .run-metrics .stat{display:flex;align-items:center;flex-direction:row-reverse;gap:4px;padding:0;background:none;box-shadow:none;min-width:0;flex:none;border:none;}
     .run-metrics .stat-val{font-size:13px;}
     .run-metrics .stat-lbl{font-size:12px;margin:0;white-space:nowrap;}
-    .run-toggle .chips{display:flex;align-items:start;justify-content:space-between;}
-    .run-toggle .chip{flex:1;min-width:0;gap:7px;position:relative;}
-    .run-toggle .chip-conn{display:none;}
-    .run-toggle .chip:not(:last-child)::before{content:"";position:absolute;height:2px;top:13px;left:50%;width:100%;background:var(--line);}
-    .run-toggle .chip.done::before{background:var(--ok);}
-    .run-toggle .chip-dot{position:relative;width:28px;height:28px;opacity:1;font-size:12px;border-width:1px;font-weight:650;box-shadow:0 0 0 5px var(--panel);color:var(--muted);z-index:1;}
-    .run-toggle .chip-lbl{max-width:none;white-space:normal;overflow-wrap:anywhere;opacity:1;line-height:1.45;font-size:12px;padding:0 3px;}
-    .run-toggle .chip.active .chip-dot{background:#315bdb;color:white;border-color:#315bdb;}
-    .run-toggle .chip.review .chip-dot{background:var(--warn-bg);color:var(--warn);border-color:var(--warn);}
-    .run-toggle .chip.review .chip-lbl{color:var(--warn);font-weight:650;}
-    .run-toggle .chip.done .chip-dot{color:var(--ok);}
-    .run-toggle .chip.fail .chip-dot{color:var(--err);}
+    .checkpoint-buttons{display:flex;align-items:stretch;flex-wrap:nowrap;gap:0;padding:0 20px 16px;}
+    .checkpoint-buttons .chip{position:relative;flex:1 1 0;min-width:0;gap:7px;padding:4px 2px;border:0;background:transparent;font:inherit;cursor:pointer;}
+    .checkpoint-buttons .step-link{position:absolute;pointer-events:none;left:50%;top:17px;width:100%;height:2px;background:var(--line);}
+    .checkpoint-buttons .done .step-link{background:var(--ok);}
+    .checkpoint-buttons .chip:hover .chip-lbl,.checkpoint-buttons .chip[aria-expanded=true] .chip-lbl{text-decoration:underline;text-underline-offset:3px;}
+    .checkpoint-buttons .chip[aria-expanded=true] .chip-dot{outline:2px solid var(--accent);outline-offset:2px;}
+    .checkpoint-buttons .chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+    .checkpoint-buttons .chip-dot{position:relative;z-index:1;flex:none;width:28px;height:28px;opacity:1;font-size:12px;border-width:1px;box-shadow:0 0 0 4px var(--panel);}
+    .checkpoint-buttons .chip-lbl{max-width:none;white-space:normal;overflow-wrap:anywhere;opacity:1;line-height:1.45;font-size:12px;}
+    .checkpoint-buttons .chip.active .chip-dot{background:#315bdb;color:white;border-color:#315bdb;}
+    .checkpoint-buttons .chip.review .chip-dot{background:var(--warn-bg);color:var(--warn);border-color:var(--warn);}
+    .checkpoint-buttons .chip.review .chip-lbl{color:var(--warn);font-weight:650;}
     @media(max-width:720px){
-      .run-toggle{padding:14px;}
-      .run-toggle .chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
-      .run-toggle .chip{flex-direction:row;gap:4px;}
-      .run-toggle .chip-lbl{text-align:left;}
-      .run-toggle .chip-dot{flex-shrink:0;width:23px;height:23px;}
-      .run-toggle .chip:not(:last-child)::before{display:none;}
+      .checkpoint-buttons{padding:0 14px 14px;flex-direction:column;}
+      .checkpoint-buttons .chip{flex:auto;flex-direction:row;align-items:flex-start;gap:10px;padding:6px 4px;}
+      .checkpoint-buttons .step-link{left:17px;top:20px;width:2px;height:100%;}
+      .checkpoint-buttons .chip-lbl{text-align:left;}
       .run-metrics .refresh-ts{display:none;}
     }
   </style>

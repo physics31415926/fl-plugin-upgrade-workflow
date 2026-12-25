@@ -1032,4 +1032,103 @@ test('workflow stages keep failed backend and pending gate distinct', () => {
   }, t)
   assert.equal(stages.map(row => row.state).join(','), 'done,done,done,fail,pending')
 })
+
+test('reported session step is visible in the card and drawer without implying acceptance', () => {
+  const props = { t: probe.dictFor({ getSnapshot: () => ({ active: 'zh-CN' }) }), projects: [{ id: 'sample' }] }
+  const run = { id: '1', project: 'sample', key: 'sample/1', executor: 'harness', status: 'running',
+    platforms: [], phase: 'models', steps: ['新版本支持模型测试', 'Check results'],
+    step_progress: { current: 2, total: 2, label: 'Check results' } }
+  const tree = render(probe.WorkflowRuns, props, [[run]])
+  const button = find(tree, 'button').find(b => b.props.className === 'run-toggle')
+  assert.match(text(button), /第 2 步（共 2 步）：Check results/)
+  assert.match(text(button), /运行中/)
+  assert.equal(probe.workflowStages(run, t).map(s => s.state).join(','), 'pending,active')
+  button.props.onClick()
+  const expanded = render(probe.WorkflowRuns, props, hookValues)
+  const drawer = find(expanded, 'div').find(el => el.props.className === 'drawer')
+  assert.match(text(drawer), /第 2 步（共 2 步）：Check results/)
+  assert.equal(classes(drawer).has('checkpoint-history'), false)
+  assert.ok(find(drawer, 'dd').some(el => text(el).trim() === 'Check results'))
+  for (const status of ['accepted', 'idle', 'waiting_approval', 'completed', 'failed']) {
+    assert.ok(probe.workflowStages({ ...run, status }, t).every(s => s.state !== 'active'))
+  }
+  const missing = probe.workflowStages({ ...run, step_progress: null }, t)
+  assert.ok(missing.every(s => s.state === 'pending'))
+})
+
+test('private plugin checkpoint history preserves earlier evidence without showing an unverified retry as done', () => {
+  const props = { t, projects: [{ id: 'sample' }] }
+  const event = (step, attempt, status) => ({ step, label: 'step' + step, attempt, status, summary: `result ${step}/${attempt}`,
+    evidence: `<test ${step}/${attempt}>`, source: status === 'reported' ? 'agent' : 'operator', at: '2026-04-01T12:15:00Z' })
+  const run = { id: '1', project: 'sample', key: 'sample/1', executor: 'harness', status: 'completed', platforms: [],
+    steps: ['step1', 'step2', 'step3', '环境准备'], checkpoints: [event(1, 1, 'verified'), event(2, 1, 'verified'),
+      { ...event(2, 2, 'reported'), source: 'auto', reason: 'No matching result' }, event(3, 1, 'failed')] }
+  let tree = render(probe.WorkflowRuns, props, [[run]])
+  const buttons = () => find(find(tree, 'div').find(d => d.props.className === 'checkpoint-buttons'), 'button')
+  const records = () => find(tree, probe.CheckpointEntry)
+  const click = i => { buttons()[i].props.onClick(); tree = render(probe.WorkflowRuns, props, hookValues) }
+  assert.equal(probe.workflowStages(run, t).map(s => s.state).join(','), 'done,review,fail,pending')
+  assert.equal(buttons().length, 4)
+  assert.deepEqual(buttons().map(b => b.props.className), ['chip done','chip review','chip fail','chip skip'])
+  const dots = buttons().map(b => find(b, 'span').find(n => n.props.className === 'chip-dot'))
+  assert.deepEqual(dots.map(n => text(n).trim()), ['✓','?','✕','4'])
+  assert.ok(buttons().every(b => classes(b).has('chip-lbl')))
+  assert.match(src, /\.checkpoint-buttons\{display:flex;[^}]*overflow-x:auto/)
+  assert.match(src, /:is\(\.run-toggle,\.checkpoint-buttons\) \.chip:not\(:last-child\)::before/)
+  assert.ok(buttons().every((b, i) => b.props.type === 'button' && !b.props['aria-expanded'] && text(b).includes(run.steps[i])))
+  assert.equal(find(find(tree, 'button').find(b => b.props.className === 'run-toggle'), 'button').length, 1)
+  assert.equal(records().length, 0)
+  click(1)
+  assert.equal(classes(tree).has('drawer'), false)
+  assert.ok(buttons()[1].props['aria-expanded'])
+  assert.equal(buttons()[1].props.className, 'chip review')
+  assert.equal(records().map(r => r.props.c.step).join(','), '2,2')
+  assert.equal(find(tree, 'details').length, 1)
+  const selectedState = hookValues
+  assert.match(text(render(probe.CheckpointEntry, records()[0].props)), /<test 2\/2>/)
+  assert.match(text(render(probe.CheckpointEntry, records()[0].props)), /Automatic verification.*Reason: No matching result/)
+  assert.match(text(render(probe.CheckpointEntry, records()[1].props)), /<test 2\/1>/)
+  tree = render(probe.WorkflowRuns, props, selectedState)
+  click(2)
+  assert.equal(buttons().filter(b => b.props['aria-expanded']).length, 1)
+  assert.equal(records().map(r => r.props.c.step).join(','), '3')
+  click(3)
+  assert.equal(records().length, 0)
+  assert.match(text(tree), /No checkpoint recorded for this step/)
+  assert.match(text(tree), /env <probe_id> <40-hex commit SHA>.*regression run cannot substitute/)
+  click(3)
+  assert.equal(classes(tree).has('checkpoint-history'), false)
+  assert.equal(probe.workflowStages({ ...run, stale_checkpoint_steps: [1] }, t)[0].state, 'review')
+})
+
+test('workflow gate blocks only a transition past the first unverified checkpoint', async () => {
+  const base = { session: 'test', executor: 'harness', status: 'waiting_approval', steps: ['Prerequisite', '新版本支持模型测试'] }
+  for (const [step,status,blocked] of [[1,'reported',true],[1,'failed',true],[1,'stale',true],[2,'missing',false]]) {
+    const run = { ...base, checkpoint_gate: { blocked:true, step, status, label:base.steps[step-1] } }
+    const tree = render(probe.RunActions, { run, t }, ['approved scope'])
+    assert.match(text(tree), /Verify this step before entering later steps/)
+    const confirm = find(tree,'button').find(button => text(button).trim() === t.wfConfirm)
+    assert.equal(confirm.props.disabled, blocked)
+    assert.equal(find(tree,'button').find(button => text(button).trim() === t.wfOpen).props.disabled, false)
+  }
+})
+
+test('invalid or absent session reports do not invent a step or hide engine progress', () => {
+  const props = { t, projects: [{ id: 'sample' }] }
+  const run = { id: '1', project: 'sample', key: 'sample/1', status: 'running', phase: 'backend', platforms: [] }
+  const card = row => find(render(probe.WorkflowRuns, props, [[row]]), 'article')[0]
+  const report = { current: 1, total: 2, label: 'check' }
+  for (const step_progress of [null, undefined, {}, { ...report, current: 0 }, { ...report, current: 3 },
+    { ...report, current: '1' }, { ...report, total: 1.5 }, { ...report, label: ' ' }, { ...report, label: 1 },
+    { ...report, label: 'other' }, { ...report, total: 3 }]) {
+    const result = text(card({ ...run, executor: 'harness', steps: ['check', 'test'], step_progress }))
+    assert.match(result, /No step reported yet/)
+    assert.doesNotMatch(result, /Step \d+ of/)
+  }
+  assert.doesNotMatch(text(card({ ...run, executor: 'harness', status: 'failed' })), /No step reported yet/)
+  const engine = card(run)
+  assert.doesNotMatch(text(engine), /No step reported yet/)
+  assert.equal(find(engine, probe.PipelineBar)[0].props.stages[3].state, 'active')
+  assert.doesNotMatch(text(card({ ...run, executor: 'flagscale' })), /No step reported yet/)
+})
 check('no secret in any client URL', !/\$\{BASE\}[^`]*(secret|api_key|password)/.test(src))

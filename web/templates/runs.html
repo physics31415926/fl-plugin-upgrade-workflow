@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -36,6 +36,30 @@
     .pill.cancelled, .pill.idle, .pill.unknown { background: light-dark(#edf1f6, #2b3850); color: light-dark(#64748b, #c0cbe0); }
     .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
     .step-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+    .checkpoint-buttons { display:flex; flex-wrap:nowrap; align-items:stretch; gap:0; min-width:13rem; --line:light-dark(#dce3eb,#475972); --accent:light-dark(#315bdb,#9bb8ff); }
+    .checkpoint-buttons .chip { position:relative; display:flex; flex:1 0 4em; flex-direction:column; align-items:center; gap:7px; padding:4px 2px; border:0; background:transparent; color:light-dark(#64748b,#a0aec2); font:inherit; cursor:pointer; }
+    .checkpoint-buttons .step-link { position:absolute; pointer-events:none; left:50%; top:17px; width:100%; height:2px; background:var(--line); }
+    .checkpoint-buttons .done .step-link { background:light-dark(#1f7542,#85dda4); }
+    .checkpoint-buttons .chip-dot { position:relative; z-index:1; flex:none; display:grid; place-items:center; width:28px; height:28px; border:1px solid var(--line); border-radius:50%; font-size:12px; font-weight:650; background:light-dark(#f4f7fb,#273548); box-shadow:0 0 0 4px light-dark(#fff,#1b2637); }
+    .checkpoint-buttons .chip-lbl { font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+    .checkpoint-buttons .done { color:light-dark(#1f7542,#85dda4); }
+    .checkpoint-buttons .done .chip-dot { border-color:currentColor; background:light-dark(#e2f5ec,#163526); }
+    .checkpoint-buttons .review { color:light-dark(#856300,#f0cd75); }
+    .checkpoint-buttons .review .chip-dot { border-color:currentColor; background:light-dark(#fff4d9,#4a3b18); }
+    .checkpoint-buttons .fail { color:light-dark(#a63f3f,#ff9b9b); }
+    .checkpoint-buttons .fail .chip-dot { border-color:currentColor; background:light-dark(#fce9eb,#4a2429); }
+    .checkpoint-buttons .active { color:var(--accent); }
+    .checkpoint-buttons .active .chip-dot { color:white; border-color:#315bdb; background:#315bdb; }
+    .checkpoint-buttons .chip:hover .chip-lbl,.checkpoint-buttons .chip[aria-expanded=true] .chip-lbl { text-decoration:underline; text-underline-offset:3px; }
+    .checkpoint-buttons .chip[aria-expanded=true] .chip-dot { outline:2px solid var(--accent); outline-offset:2px; }
+    .checkpoint-buttons .chip:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+    @media(max-width:720px){
+      .checkpoint-buttons { flex-direction:column; }
+      .checkpoint-buttons .chip { flex:auto; flex-direction:row; align-items:flex-start; gap:10px; padding:6px 4px; text-align:left; }
+      .checkpoint-buttons .step-link { left:17px; top:20px; width:2px; height:100%; }
+    }
+    .checkpoint-history { margin-top:10px; overflow-wrap:anywhere; }
+    .checkpoint-history pre { white-space:pre-wrap; }
     .step-chip { padding: 3px 9px; border-radius: 8px; border: 1px solid light-dark(#dce3eb, #344154); font-size: 11px; white-space: nowrap; }
     .step-chip.passed { border-color: #3ca66a; color: light-dark(#1f7542, #85dda4); }
     .step-chip.failed { border-color: #d35b5b; color: light-dark(#a63f3f, #ff9b9b); }

@@ -849,10 +849,40 @@ function summarizeBranch(status) {
 function workflowRows(body, project) {
   if (!Array.isArray(body?.runs)) throw new Error('invalid workflow response')
   const token = value => typeof value === 'string' && /^[\w.+-]{1,120}$/.test(value) ? value : null
+  const progress = run => {
+    const p = run.step_progress
+    if (run.executor !== 'harness' || !Array.isArray(run.steps) || !Number.isInteger(p?.current) ||
+        p.current < 1 || p.current > p.total || p.total !== run.steps.length || p.total > 15 ||
+        typeof p.label !== 'string' || !p.label.length || p.label.length >= 30 || p.label !== run.steps[p.current - 1]) return null
+    return { current: p.current, total: p.total, label: p.label }
+  }
+  const checkpoints = run => {
+    if (run.executor !== 'harness' || !Array.isArray(run.steps) || !Array.isArray(run.checkpoints)) return []
+    return run.checkpoints.filter(c => Number.isInteger(c?.step) && c.step >= 1 && c.step <= 15 &&
+      typeof c.label === 'string' && c.label.length < 30 && c.label === run.steps[c.step - 1] &&
+      Number.isInteger(c.attempt) && c.attempt > 0 && c.attempt <= 100 &&
+      ((c.source === 'agent' && c.status === 'reported') ||
+       (c.source === 'auto' && ['verified', 'failed', 'reported'].includes(c.status) && typeof c.reason === 'string') ||
+       (c.source === 'operator' && ['verified', 'failed'].includes(c.status))) &&
+      typeof c.at === 'string' && /^\d{4}-\d\d-\d\dT[\d:.+-]+Z?$/.test(c.at) &&
+      typeof c.summary === 'string' && typeof c.evidence === 'string').map(c => ({
+        step: c.step, attempt: c.attempt, label: c.label, status: c.status, source: c.source, at: c.at,
+        summary: redactText(c.summary, 240), evidence: redactText(c.evidence, 240),
+        ...(c.source === 'auto' ? { reason: redactText(c.reason, 240) } : {}),
+      }))
+  }
+  const gate = run => {
+    const g = run.checkpoint_gate
+    if (run.executor !== 'harness' || !Array.isArray(run.steps) || g?.blocked !== true ||
+        !Number.isInteger(g.step) || g.step < 1 || g.step > 15 || typeof g.label !== 'string' ||
+        g.label.length >= 30 || g.label !== run.steps[g.step - 1] || !['missing', 'reported', 'failed', 'stale'].includes(g.status)) return null
+    return { blocked: true, step: g.step, label: g.label, status: g.status }
+  }
   return body.runs.filter(run => run?.project_id === project).map(run => ({
     id: token(String(run.run_id ?? '')),
     status: token(run.status) || 'idle',
     phase: token(run.phase),
+    step_progress: progress(run),
     target: token(run.target_vllm_ref) || token(run.target_vllm_commit)?.slice(0, 10),
     base: token(run.plugin_base_sha)?.slice(0, 10),
     ...(['harness', 'flagscale'].includes(run.executor) ? {
@@ -861,6 +891,10 @@ function workflowRows(body, project) {
       opened: token(run.open_result),
       branch: typeof run.branch === 'string' ? run.branch.slice(0, 200) : null,
       approved: Boolean(run.approval?.at),
+      checkpoints: checkpoints(run),
+      checkpoint_gate: gate(run),
+      stale_checkpoint_steps: Array.isArray(run.stale_checkpoint_steps) ? run.stale_checkpoint_steps.filter(n =>
+        Number.isInteger(n) && n >= 1 && n <= 15 && n <= (run.steps?.length || 0)).slice(0, 15) : [],
       steps: Array.isArray(run.steps) ? run.steps.filter(v => typeof v === 'string' && v.length < 30).slice(0, 15) : [],
     } : {}),
     platforms: Object.entries(run.platforms || {}).map(([name, row]) => ({
@@ -1321,6 +1355,7 @@ export function apply(ctx, rawConfig) {
     const manager = ctx.get('pluginManager')
     const { release, error } = await latestRelease(options)
     const newer = Boolean(release && installedVersion && compareVersions(installedVersion, release.version) < 0)
+    const bindingBlocked = Boolean(newer && manager && installMode === 'copy' && !await linkedPluginEntry(manager))
     return {
       installed: installedVersion,
       checkError: error ?? null,
@@ -1339,7 +1374,8 @@ export function apply(ctx, rawConfig) {
       supported: Boolean(manager),
       linked: linkedInstall,
       mode: installMode,
-      installable: Boolean(manager) && newer && !linkedInstall,
+      bindingBlocked,
+      installable: Boolean(manager) && newer && !linkedInstall && !bindingBlocked,
     }
   }
 
@@ -1374,6 +1410,10 @@ export function apply(ctx, rawConfig) {
     if (!release) return { ok: false, error: error ?? 'no release found' }
     if (!installedVersion || compareVersions(installedVersion, release.version) >= 0) {
       return { ok: true, changed: false, installed: installedVersion, latest: release.version }
+    }
+    if (installMode === 'copy' && !await linkedPluginEntry(manager)) {
+      return { ok: false, changed: false, bindingBlocked: true,
+        error: 'active plugin and profile binding do not uniquely match; restart Harness and check the enabled workbench bundle; no files were changed' }
     }
 
     let response
@@ -1506,8 +1546,11 @@ export function apply(ctx, rawConfig) {
     try {
       if (typeof manager.setPluginEnabled !== 'function') return null
       const candidates = []
+      const owners = []
       for (const bundle of await manager.listBundles()) {
-        if (!bundle.installed || !bundle.enabled || bundle.error || typeof bundle.source !== 'string') continue
+        if (!bundle.enabled) continue
+        for (const row of bundle.rows ?? []) if (row.entryId) owners.push(row.entryId)
+        if (!bundle.installed || bundle.error || typeof bundle.source !== 'string') continue
         const prefix = `${bundle.name}@`
         const spec = bundle.source.startsWith(prefix) ? bundle.source.slice(prefix.length) : bundle.source
         if (!spec.startsWith('link:') && !isAbsolute(spec)) continue
@@ -1519,8 +1562,10 @@ export function apply(ctx, rawConfig) {
       }
       if (candidates.length !== 1) return null
       const { entryId } = candidates[0]
-      const row = (await manager.listPlugins()).find(item => item.entryId === entryId)
-      return row?.enabled && row.fiberPhase === 'active' && row.patchId && row.moduleName === PLUGIN_PACKAGE ? entryId : null
+      if (owners.filter(id => id === entryId).length !== 1) return null
+      const matches = (await manager.listPlugins()).filter(item => item.entryId === entryId)
+      const row = matches.length === 1 ? matches[0] : null
+      return row?.enabled && row.fiberPhase === 'active' && !row.readOnlyReason && row.patchId === candidates[0].rowId && row.moduleName === PLUGIN_PACKAGE ? entryId : null
     } catch {
       return null
     }
@@ -4078,6 +4123,8 @@ export function apply(ctx, rawConfig) {
       'Control and read the FL plugin adaptation workbench (the fl-plugin-upgrade-workflow dashboard).',
       'Actions: `status` reports whether the local dashboard process runs and whether it is configured;',
       '`start` and `stop` manage that process; `read` fetches one of its read-only JSON endpoints.',
+      'Before working on a step use `report_step`; stop on rejection. Every preceding step needs a verified latest result.',
+      'After each step use `report_checkpoint` with the result and evidence. The dashboard independently checks supported references. A missing or inconclusive verdict does not grant a pass.',
       'Use `read` with path `/api/projects-status` for the cross-project overview, `/api/branch-status`',
       'with a `branch` for PR/CI/acceptance detail, and `/api/devices` for GPU fleet state.',
       'A `read` returns a compact per-backend summary; set `full: true` only when you need the raw',
@@ -4086,7 +4133,11 @@ export function apply(ctx, rawConfig) {
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['status', 'start', 'stop', 'read'], description: 'The operation to perform.' },
+        action: { type: 'string', enum: ['status', 'start', 'stop', 'read', 'report_step', 'report_checkpoint'], description: 'The operation to perform.' },
+        step: { type: 'integer', description: 'For workflow reports: 1-based step number from the workflow prompt; also provide its project id.' },
+        attempt: { type: 'integer', minimum: 1, maximum: 100, description: 'For report_checkpoint: start at 1 per step; reuse for exact retries, increment for a new result.' },
+        summary: { type: 'string', maxLength: 240, description: 'For report_checkpoint: short non-sensitive result, not plans or raw logs.' },
+        evidence: { type: 'string', maxLength: 240, description: 'For report_checkpoint: environment preparation requires `env <probe_id> <SHA>` for automatic verification; a regression run cannot substitute. For other steps: `git <SHA>` (baseline), `ci <Actions run ID> <SHA>`, or `flflow <run ID> <SHA>`. SHA is the full 40-hex commit ID. Other references may need manual review. No paths, URLs, secrets or hosts.' },
         path: { type: 'string', description: 'For `read`: the dashboard endpoint, such as /api/projects-status.' },
         project: { type: 'string', description: 'Optional project id, such as vllm or sglang.' },
         branch: { type: 'string', description: 'Optional branch name for /api/branch-status.' },
@@ -4099,8 +4150,36 @@ export function apply(ctx, rawConfig) {
       schema: { type: 'object' },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
     },
-    async execute(args) {
+    async execute(args, exec) {
       const action = args?.action
+      if (action === 'report_step' || action === 'report_checkpoint') {
+        const session = exec?.agent?.id
+        if (!session || typeof args.project !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(args.project) ||
+            !Number.isInteger(args.step) || args.step < 1) return { error: 'A workflow session, project and step are required' }
+        const payload = { op: action, session, step: args.step }
+        if (action === 'report_checkpoint') {
+          if (!Number.isInteger(args.attempt) || args.attempt < 1 || args.attempt > 100 ||
+              ![args.summary, args.evidence].every(v => typeof v === 'string' && v.trim() && v.length <= 240)) {
+            return { error: 'Provide an attempt, actual result and checkable evidence reference' }
+          }
+          Object.assign(payload, { attempt: args.attempt, summary: args.summary, evidence: args.evidence })
+        }
+        if (!current && !adopted && !(await syncAdoption())) return { error: 'dashboard is not running' }
+        const reply = await callUpstream(config.port, 'POST', '/api/workflow-control?project=' + encodeURIComponent(args.project),
+          JSON.stringify(payload))
+        const result = JSON.parse(reply.text)
+        if (reply.status === 200 && result?.ok === true) {
+          const v = result.verification
+          if (action === 'report_checkpoint' && v?.source === 'auto' && ['verified', 'failed', 'reported'].includes(v.status)) {
+            return { ok: true, verification: { source: 'auto', status: v.status, reason: redactText(v.reason, 240) } }
+          }
+          return { ok: true }
+        }
+        const retry = /^Use attempt (\d{1,3}) for a new result$/.exec(result?.error)
+        const gate = /^Checkpoint gate: step (\d{1,2}) \((missing|reported|failed|stale)\)\./.exec(result?.error)
+        return { error: gate ? `${gate[0]} Stop; inspect this step's latest evidence and verdict in the dashboard.` :
+          retry ? retry[0] : 'Workflow report rejected; check step, project, model approval and non-sensitive fields. Do not proceed.' }
+      }
       if (action === 'status') {
         await syncAdoption()
         return snapshot()

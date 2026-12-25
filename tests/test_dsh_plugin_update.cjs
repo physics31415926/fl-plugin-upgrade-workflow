@@ -289,11 +289,11 @@ test('linked self-update verifies row ownership and waits for the manager verdic
   const row = { rowId: 'fl-upgrade-workflow', entryId, moduleName: pkg };
   const name = '@local/workbench';
   const bundle = { name, installed: true, enabled: true, source: `${name}@link:../release copy`, rows: [row] };
-  let bundles = [bundle], active = true, application = 'applied';
+  let bundles = [bundle], active = true, application = 'applied', patchId = row.rowId;
   const calls = [];
   const manager = {
     listBundles: async () => bundles,
-    listPlugins: async () => [{ ...row, patchId: row.rowId, enabled: active, fiberPhase: 'active' }],
+    listPlugins: async () => [{ ...row, patchId, enabled: active, fiberPhase: 'active' }],
     setPluginEnabled: async (...args) => { calls.push(args); return { application, changed: false }; },
   };
   let route;
@@ -321,15 +321,26 @@ test('linked self-update verifies row ownership and waits for the manager verdic
   assert.equal(fetches, 0);
 
   for (const invalid of [[{ ...bundle, source: `${name}@link:../somewhere-else` }], [bundle, bundle],
+    [bundle, { ...bundle, name: pkg, source: 'file:new-workbench.tgz' }], // Two owners declare the same row.
+    [{ ...bundle, name: pkg, source: 'file:new-workbench.tgz' }], // The old linked module is still running.
     [{ ...bundle, enabled: false }], [{ ...bundle, rows: [{ ...row, moduleName: 'other' }] }]]) {
     bundles = invalid;
-    assert.equal((await request('POST', 'self-update')).ok, false);
+    const state = await request('GET', 'update-state');
+    assert.equal(state.installable, false);
+    assert.equal(state.bindingBlocked, true);
+    const before = fetches;
+    assert.equal((await request('POST', 'self-update')).bindingBlocked, true);
+    assert.equal(fetches, before, 'never download an archive for an unverified copy');
     assert.equal(fs.existsSync(path.join(dir, 'client.js')), false);
   }
   bundles = [bundle]; active = false;
   assert.equal((await request('POST', 'self-update')).ok, false);
   assert.equal(calls.length, 0);
   active = true;
+  patchId = 'some-other-row';
+  assert.equal((await request('GET', 'update-state')).installable, false);
+  patchId = row.rowId;
+  assert.equal((await request('GET', 'update-state')).installable, true);
   for (const verdict of ['applied', 'restart-required', 'failed', 'overridden', 'cancelled']) {
     application = verdict;
     const reply = await request('POST', 'self-update');

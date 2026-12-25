@@ -7,6 +7,7 @@ import re
 import secrets
 import threading
 import time
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,6 +19,20 @@ PLANS = {
     "backend_adapt": ["环境准备", "范围确认", "复现定位", "后端适配", "定向验收", "PR 与 CI 核查"],
 }
 SESSION_ID = re.compile(r"(?:session-)?(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{32})")
+
+# Keep short result descriptions and neutral references, not raw logs, paths,
+# commands or URLs. Reject rather than persisting or echoing sensitive input.
+CHECKPOINT_TEXT = re.compile(r"[\w \-.,:;()#%+，。；：（）【】、]+")
+PRIVATE_TEXT = re.compile(r"password|passwd|credential|private[ _-]?key|secret|api[ _-]?key|"
+                          r"(?:access[ _-]?)?token\s*[:：]|access[ _-]?token|authorization|bearer|令牌|密钥|密码|gh[pousr]_|github_pat_|sk-|AKIA|"
+                          r"\b(?:\d{1,3}\.){3}\d{1,3}\b", re.I)
+
+
+def checkpoint_text(body, name):
+    value = field(body, name, 240, required=True)
+    if not CHECKPOINT_TEXT.fullmatch(value) or PRIVATE_TEXT.search(value):
+        raise ValueError(f"Use a short non-sensitive {name}; omit paths, URLs, credentials and logs")
+    return value
 
 
 def stamp():
@@ -107,13 +122,15 @@ def specification(project, body):
 class WorkflowRuns:
     """One local dashboard owns its private state. Never replay a claimed prompt."""
 
-    def __init__(self, state, save):
+    def __init__(self, state, save, *, recover=True):
         self.path = state / "workflow-receipts.json"
         self.save = save
         self.lock = threading.RLock()
         self.rows = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         self.last_seen = 0
         self.pending = {}
+        if not recover:  # Offline maintenance does not own any queued deliveries.
+            return
         for row in self.rows.values():
             if row["status"] in ("queued", "starting"):
                 row["status"] = "interrupted"
@@ -126,6 +143,52 @@ class WorkflowRuns:
     def persist(self):
         self.save(self.path, self.rows)
 
+    @staticmethod
+    def checkpoint_admission(row):
+        """Derive admission from append order, not clocks, cursor or delivery state."""
+        if row.get("executor") != "harness":
+            return None, []
+        latest, reported_at, report_attempt, retry_at = {}, {}, {}, {}
+        for i, c in enumerate(row.get("checkpoints", [])):
+            n = c["step"]
+            latest[n] = c
+            if c["source"] == "agent" and c["status"] == "reported":
+                reported_at[n] = i
+                report_attempt[n] = c["attempt"]
+                if c["attempt"] > 1:
+                    retry_at[n] = i
+        last_retry, gate, stale = -1, None, []
+        for n, label in enumerate(row["steps"], 1):
+            c = latest.get(n, {})
+            state = c.get("status", "missing")
+            if n in reported_at and reported_at[n] < last_retry:
+                state = "stale"  # Earlier-stage rework supersedes downstream evidence.
+                stale.append(n)
+            if gate is None and (state != "verified" or c.get("source") not in ("operator", "auto") or n not in reported_at
+                                 or c.get("attempt") != report_attempt[n]):
+                gate = dict(blocked=True, step=n, label=label, status=state if state in ("reported", "failed", "stale") else "missing")
+            last_retry = max(last_retry, retry_at.get(n, -1))
+        return gate, stale
+
+    @classmethod
+    def checkpoint_gate(cls, row):
+        return cls.checkpoint_admission(row)[0]
+
+    @classmethod
+    def require_predecessors(cls, row, target):
+        gate = cls.checkpoint_gate(row)
+        if gate and gate["step"] < target:
+            raise ValueError(f"Checkpoint gate: step {gate['step']} ({gate['status']}). "
+                             "Stop; resolve the checkpoint in the local operator dashboard before continuing.")
+
+    @classmethod
+    def idle_state(cls, row):
+        if row["kind"] == "version_upgrade" and not row.get("approval"):
+            gate = cls.checkpoint_gate(row)
+            if not gate or gate["step"] >= row["steps"].index("新版本支持模型测试") + 1:
+                return "waiting_approval"
+        return "idle"
+
     def view(self, projects):
         with self.lock:
             labels = {p.id: p.label for p in projects}
@@ -136,7 +199,12 @@ class WorkflowRuns:
                 if row.get("archived") or (row["executor"] == "harness" and row["status"] == "missing"):
                     continue
                 item = {k: v for k, v in row.items() if k not in ("ticket", "prompt")}
-                item.update(label=labels[row["project_id"]], platforms={})
+                item.update(label=labels[row["project_id"]], platforms={}, step_progress=row.get("step_progress"),
+                            checkpoints=list(row.get("checkpoints", [])))
+                if row["executor"] == "harness":
+                    item["checkpoint_gate"], item["stale_checkpoint_steps"] = self.checkpoint_admission(row)
+                    if row["status"] in ("idle", "waiting_approval"):
+                        item["status"] = self.idle_state(row)  # Normalize legacy idle receipts for display.
                 if row["executor"] == "harness" and not self.online() and row["status"] in ("running", "accepted"):
                     item["status"] = "disconnected"
                 result.append(item)
@@ -152,7 +220,7 @@ class WorkflowRuns:
         if executor == "harness" and not self.online() and body.get("direct") is not True:
             raise ValueError("DeepSeek Harness 未连接，请加载新版插件后再提交")
         row = dict(**spec, project_id=project.id, run_id=key, executor=executor, status="queued",
-                   started_at=stamp(), updated_at=stamp(), phase="queued")
+                   started_at=stamp(), updated_at=stamp(), phase="queued", checkpoints=[])
         self.rows[key] = row
         return row
 
@@ -164,6 +232,18 @@ class WorkflowRuns:
         cmd = dict(action=action, project=row["project_id"], run_id=key, ticket=ticket,
                    session=row.get("session"), branch=row["branch"], prompt=prompt)
         if action != "open":
+            row.pop("step_progress", None)  # A resumed turn hasn't reported its own step yet.
+            plan = "；".join(f"{n}. {label}" for n, label in enumerate(row["steps"], 1))
+            cmd["prompt"] += (f"\n工作台步骤编号：{plan}。每一步开始工作前先调用 fl_upgrade_dashboard，"
+                              f"action=report_step，project={row['project_id']}，step=该步骤编号。"
+                              "只报告实际执行的步骤，不报告计划、跳过或待确认的步骤。完成该阶段后调用 action=report_checkpoint，"
+                              "提供相同 project 和 step、attempt（每步从1起，重试加1）、summary（实际结果）与 evidence"
+                              "（GitHub Actions 使用 ci <run_id> <40位提交SHA>，本机验收用 flflow <run_id> <40位提交SHA>，"
+                              "环境探针用 env <probe_id> <40位提交SHA>，Git 基线用 git <40位提交SHA>，其他引用留待人工复核）。"
+                              "不含日志、路径、凭据。上报本身不授予权限。"
+                              "服务端独立核验并返回 verification.status 和 reason。仅 verified 放行；reported 请补充证据或申请人工核验，"
+                              "failed 请解决问题并上报新 attempt。report_step 被拒绝时立即停止，不得执行后续步骤或外部命令。"
+                              "自动核验不代替新版本模型测试的人工范围授权。")
             row["ticket"] = ticket
             row["status"] = "starting" if direct else "queued"
         row["updated_at"] = stamp()
@@ -185,6 +265,14 @@ class WorkflowRuns:
                     row["open_result"] = "expired"
                 dirty = True
             elif not claimed and command is None:
+                if cmd["action"] == "confirm":
+                    gate = self.checkpoint_gate(row)
+                    if gate and gate["step"] < row["steps"].index("新版本支持模型测试") + 1:
+                        del self.pending[key]
+                        row.pop("approval", None)
+                        row.update(status=self.idle_state(row), updated_at=stamp())
+                        dirty = True
+                        continue
                 self.pending[key] = (created, cmd, True)
                 command = cmd
                 if cmd["action"] != "open":
@@ -215,8 +303,8 @@ class WorkflowRuns:
         elif state in ("running", "idle", "missing"):
             if row["status"] not in ("accepted", "running") or row.get("session") != body.get("session"):
                 raise ValueError("Unexpected session state")
-            if state == "idle" and row["kind"] == "version_upgrade" and not row.get("approval"):
-                state = "waiting_approval"
+            if state == "idle":
+                state = self.idle_state(row)
             row["status"] = state
         else:
             if key not in self.pending or not self.pending[key][2]:
@@ -243,9 +331,170 @@ class WorkflowRuns:
         self.persist()
         return {"ok": True}
 
+    def append_checkpoints(self, row, *entries):
+        # Publish in memory only once the atomic save has succeeded, including
+        # across a disk-full retry. Caller owns self.lock.
+        updated = dict(row, checkpoints=[*row.get("checkpoints", []), *entries], updated_at=entries[-1]["at"])
+        if row["status"] in ("idle", "waiting_approval"):
+            updated["status"] = self.idle_state(updated)
+        self.save(self.path, {**self.rows, row["run_id"]: updated})
+        row.update(updated)
+        return {"ok": True, "checkpoint": entries[0]}
+
+    @staticmethod
+    def automatic_review(project, row, report):
+        try:
+            from fl_dashboard.services.checkpoint_verifier import evaluate_checkpoint
+
+            result = evaluate_checkpoint(project, row, report)
+            status = result["status"]
+            if status not in ("verified", "failed", "reported"):
+                raise ValueError("Invalid verifier status")
+            reason = checkpoint_text(result, "reason")
+        except Exception:
+            # A provider exception may contain private paths, URLs or credentials.
+            status, reason = "reported", "自动核验不可用或返回无效结果，请人工复核。"
+        return dict(report, source="auto", status=status, reason=reason, at=stamp())
+
+    def reject_reused_result(self, row, audit):
+        """Bind a consumed runner/CI run to its workflow; caller holds self.lock."""
+        if audit['status'] == 'reported':
+            return audit
+        locator = audit['evidence'].lower().split()[:2]
+        if len(locator) != 2 or locator[0] not in ('ci', 'flflow', 'env'):
+            return audit
+        for other in self.rows.values():
+            if other.get('project_id') != row['project_id']:
+                continue
+            for c in other.get('checkpoints', []):
+                if c.get('source') != 'auto' or c.get('status') not in ('verified', 'failed'):
+                    continue
+                if other['run_id'] == row['run_id'] and (c['step'] != audit['step'] or c['attempt'] == audit['attempt']):
+                    continue
+                if c['evidence'].lower().split()[:2] == locator:
+                    return dict(audit, status='reported', reason='该运行证据已用于其他任务或同一步骤的其他尝试，请提供新运行证据。')
+        return audit
+
+    def preview_checkpoint(self, project, run_id, step, attempt):
+        """Explicit read-only comparison with today's evidence, not a historical decision."""
+        with self.lock:
+            row = self.rows.get(run_id)
+            if not row or row["project_id"] != project.id or row["executor"] != "harness":
+                raise ValueError("Workflow unavailable")
+            snapshot = deepcopy(row)
+        report = next((c for c in snapshot.get("checkpoints", []) if c["step"] == step and c["attempt"] == attempt
+                       and c["source"] == "agent" and c["status"] == "reported"), None)
+        if not report:
+            raise ValueError("Checkpoint report unavailable")
+        audit = self.automatic_review(project, snapshot, report)
+        with self.lock:
+            return self.reject_reused_result(snapshot, audit)
+
+    @staticmethod
+    def prepare_checkpoint(row, body, n):
+        attempt = body.get("attempt")
+        if type(attempt) is not int or not 1 <= attempt <= 100:
+            raise ValueError("Invalid checkpoint attempt (1–100 per step)")
+        summary, evidence = (checkpoint_text(body, name) for name in ("summary", "evidence"))
+        reports = [c for c in row.get("checkpoints", []) if c["step"] == n and c["source"] == "agent"]
+        prior = next((c for c in reports if c["attempt"] == attempt), None)
+        if prior and (prior["summary"], prior["evidence"]) == (summary, evidence):
+            result = {"ok": True, "checkpoint": prior}
+            audit = next((c for c in row["checkpoints"] if c["step"] == n and c["attempt"] == attempt and c["source"] == "auto"), None)
+            if audit:
+                result["verification"] = audit
+            return prior, result
+        if attempt != len(reports) + 1:
+            raise ValueError(f"Use attempt {len(reports) + 1} for a new result")
+        since = row["started_at"]
+        if (row.get("step_progress") or {}).get("current") == n:
+            since = max(since, row.get("step_started_at", since))
+        if reports:
+            since = max(since, reports[-1]["at"])
+        # Never use an old downstream result after upstream rework, even if
+        # the client skipped reporting a new step cursor.
+        for c in row.get("checkpoints", []):
+            if c["step"] < n and c["attempt"] > 1 and c["status"] == "verified":
+                since = max(since, c["at"])
+        return dict(step=n, label=row["steps"][n - 1], status="reported", summary=summary, evidence=evidence,
+                    at=stamp(), attempt=attempt, attempt_started_at=since, source="agent"), None
+
+    def checkpoint(self, project, body):
+        with self.lock:
+            row, n = self.admit_report(project, body)
+            report, duplicate = self.prepare_checkpoint(row, body, n)
+            if duplicate:
+                return duplicate
+            snapshot = deepcopy(row)
+        # CI providers may take seconds. Polls, retries and other runs must not
+        # be blocked. Only commit if the facts used for this decision still hold.
+        audit = self.automatic_review(project, snapshot, report)
+        with self.lock:
+            row, n = self.admit_report(project, body)
+            _, duplicate = self.prepare_checkpoint(row, body, n)
+            if duplicate:
+                return duplicate
+            if any(row.get(k) != snapshot.get(k) for k in ("checkpoints", "approval", "step_progress", "step_started_at")):
+                raise ValueError("Workflow changed during verification; retry the checkpoint")
+            audit = self.reject_reused_result(row, audit)
+            return {**self.append_checkpoints(row, report, audit), "verification": audit}
+
+    def review(self, project, body):
+        """Called only by the separately authenticated operator endpoint."""
+        with self.lock:
+            row = self.rows.get(field(body, "run_id", required=True))
+            if not row or row["project_id"] != project.id or row.get("archived") or row["status"] == "missing":
+                raise ValueError("Workflow unavailable")
+            n, attempt, status = body.get("step"), body.get("attempt"), body.get("status")
+            if (type(n) is not int or type(attempt) is not int or status not in ("verified", "failed")
+                    or body.get("confirmed") is not True):
+                raise ValueError("Explicit review of a specific checkpoint is required")
+            previous = next((c for c in reversed(row.get("checkpoints", [])) if c["step"] == n), None)
+            if not previous or previous["attempt"] != attempt:
+                raise ValueError("Checkpoint is missing or superseded; refresh before reviewing")
+            if previous["status"] == status:
+                return {"ok": True, "checkpoint": previous}
+            if previous["status"] != "reported":
+                raise ValueError("This attempt was already reviewed")
+            if status == "verified":
+                self.require_predecessors(row, n)
+                gate = self.checkpoint_gate(row)
+                if gate and gate["step"] == n and gate["status"] == "stale":
+                    raise ValueError("Checkpoint superseded by earlier-stage rework; report a new attempt")
+            decision = dict(previous, status=status, at=stamp(), source="operator")
+            decision.pop("reason", None)  # The automatic rationale belongs to its own audit event.
+            return self.append_checkpoints(row, decision)
+
+    def admit_report(self, project, body):
+        # Host-only operation: session comes from ToolRunContext, never the model's arguments.
+        session = field(body, "session", required=True)
+        matches = [r for r in self.rows.values() if r["executor"] == "harness" and r.get("session") == session]
+        if len(matches) != 1 or matches[0]["project_id"] != project.id:
+            raise ValueError("No matching Harness workflow")
+        row = matches[0]
+        if row.get("archived") or row["status"] not in ("starting", "accepted", "running", "idle", "waiting_approval"):
+            raise ValueError("Workflow is not active")
+        n, steps = body.get("step"), row["steps"]
+        if type(n) is not int or not 1 <= n <= len(steps):
+            raise ValueError("Invalid workflow step")
+        self.require_predecessors(row, n)
+        if row["kind"] == "version_upgrade" and not row.get("approval") and n >= steps.index("新版本支持模型测试") + 1:
+            raise ValueError("模型测试和最后一步需要人工确认")
+        return row, n
+
     def control(self, project, body):
         op = body.get("op")
+        if op == "report_checkpoint":
+            return self.checkpoint(project, body)
         with self.lock:
+            if op == "report_step":
+                row, n = self.admit_report(project, body)
+                steps = row["steps"]
+                progress = {"current": n, "total": len(steps), "label": steps[n - 1]}
+                if row.get("step_progress") != progress:
+                    row.update(step_progress=progress, updated_at=stamp(), step_started_at=stamp())
+                    self.persist()
+                return {"ok": True, "step_progress": progress}
             if op == "poll":
                 return self.poll()
             if op == "create":
@@ -286,6 +535,8 @@ class WorkflowRuns:
 
     @staticmethod
     def approve(row, body):
+        if row["kind"] == "version_upgrade" and row["executor"] == "harness":
+            WorkflowRuns.require_predecessors(row, row["steps"].index("新版本支持模型测试") + 1)
         if row["kind"] != "version_upgrade" or row["status"] != "waiting_approval" or row.get("approval"):
             raise ValueError("无效操作或已确认")
         scope = field(body, "scope", 500, required=True)

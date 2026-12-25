@@ -72,18 +72,38 @@ function inferPhase(run) {
   }
   return run.phase || 'preflight';
 }
+export function reportedStep(run) {
+  const p = run.step_progress;
+  if (run.status !== 'running' || !Array.isArray(run.steps) || !p ||
+      !Number.isInteger(p.current) || p.total !== run.steps.length ||
+      p.current < 1 || p.current > p.total || typeof p.label !== 'string' ||
+      !p.label || p.label !== run.steps[p.current - 1]) return null;
+  return p;
+}
+export function stepCaption(run) {
+  if (!run.executor || run.status !== 'running') return '';
+  const p = reportedStep(run);
+  return p ? `第 ${p.current} 步 / 共 ${p.total} 步 · ${p.label}` : '运行中 · 尚未上报当前步骤';
+}
+export const checkpointNames = { reported: '已上报，待核验', verified: '核验通过', failed: '核验失败' };
+export const staleCheckpoint = (run, step) => Array.isArray(run.stale_checkpoint_steps) && run.stale_checkpoint_steps.includes(step);
+export function checkpoints(run) {
+  return Array.isArray(run.checkpoints) ? run.checkpoints.filter(c => c &&
+    Number.isSafeInteger(c.step) && c.step > 0 && typeof c.label === 'string' && c.label === run.steps?.[c.step - 1] &&
+    Number.isSafeInteger(c.attempt) && c.attempt > 0 && Object.hasOwn(checkpointNames, c.status)) : [];
+}
 function stepChips(run) {
-  if (run.steps?.length)
-    return run.steps.map((label) => ({
-      label,
-      cls:
-        label === '新版本支持模型测试' &&
-        (run.status === 'waiting_approval' || (run.phase === 'models' && run.status === 'running'))
-          ? run.status === 'waiting_approval'
-            ? 'review'
-            : 'active'
-          : 'skip',
-    }));
+  if (run.executor || run.steps?.length) {
+    const latest = new Map(checkpoints(run).map(c => [c.step, c]));
+    return (run.steps || []).map((label, i) => {
+      const c = latest.get(i + 1);
+      if (staleCheckpoint(run, i + 1)) return { label, caption: '需重新上报', cls: 'review' };
+      return { label, caption: c && checkpointNames[c.status], cls: c ?
+        { verified: 'done', failed: 'fail', reported: 'review' }[c.status] :
+        i + 1 === reportedStep(run)?.current ? 'active' :
+          label === '新版本支持模型测试' && run.status === 'waiting_approval' ? 'review' : 'skip' };
+    });
+  }
   const plat = run.platforms || {};
   const names = Object.keys(plat);
   const cudaKey = names.find((n) => (plat[n].kind || '').startsWith('cuda') || n === 'cuda');

@@ -43,7 +43,7 @@ test('FlagScale management proxy scopes metadata and permits only reversible act
 test('workflow projection keeps only this project and no raw diagnostics even for full reads', () => {
   const vm = require('node:vm')
   const source = host.slice(host.indexOf('function workflowRows'), host.indexOf('function summarizeUpstream'))
-  const rows = vm.runInNewContext(source + '\nworkflowRows')
+  const rows = vm.runInNewContext(source + '\nworkflowRows', { redactText: s => s })
   const data = rows({runs: [
     { project_id: 'other', run_id: 'unrelated' },
     { project_id: 'demo', run_id: 42, status: 'running', phase: 'backend',
@@ -51,9 +51,30 @@ test('workflow projection keeps only this project and no raw diagnostics even fo
       platforms: { gpu: { status: 'passed', log_file: '/private', attempts: [{error:'private'}] } } },
   ]}, 'demo')
   assert.deepEqual(JSON.parse(JSON.stringify(data)), [{
-    id: '42', status: 'running', phase: 'backend', target: 'v1.2.3', base: '1234567890',
+    id: '42', status: 'running', phase: 'backend', step_progress: null, target: 'v1.2.3', base: '1234567890',
     platforms: [{ name: 'gpu', status: 'passed', cuda: false }],
   }])
+  const run = { project_id: 'demo', executor: 'harness', steps: ['准备', '验收'],
+    step_progress: { current: 2, total: 2, label: '验收', extra: 'private' } }
+  assert.deepEqual(JSON.parse(JSON.stringify(rows({runs: [run]}, 'demo')[0].step_progress)),
+    { current: 2, total: 2, label: '验收' })
+  run.step_progress.label = 'untrusted'
+  assert.equal(rows({runs: [run]}, 'demo')[0].step_progress, null)
+  const c = { step: 1, attempt: 1, label: '准备', at: '2026-01-01T00:00:00+00:00',
+    status: 'reported', source: 'agent', summary: 'baseline prepared', evidence: 'CI job 45' }
+  const auto = { ...c, source: 'auto', status: 'verified', reason: 'matched job result' }
+  run.checkpoints = [{ ...c, log_file: '/internal', reason: 'untrusted' }, { ...c, status: 'verified' },
+    { ...auto, status: 'passed' }, { ...auto, raw_result: 'private' },
+    { ...c, status: 'failed', source: 'operator' }]
+  assert.deepEqual(JSON.parse(JSON.stringify(rows({runs: [run]}, 'demo')[0].checkpoints)),
+    [c, auto, { ...c, status: 'failed', source: 'operator' }])
+  run.checkpoint_gate = { step: 1, label: '准备', status: 'reported', blocked: true, extra: 'private' }
+  run.stale_checkpoint_steps = [2, 3, 0, 'private']
+  const projected = JSON.parse(JSON.stringify(rows({runs: [run]}, 'demo')[0]))
+  assert.deepEqual(projected.checkpoint_gate, { step: 1, label: '准备', status: 'reported', blocked: true })
+  assert.deepEqual(projected.stale_checkpoint_steps, [2])
+  run.checkpoint_gate.label = 'private'
+  assert.equal(rows({runs: [run]}, 'demo')[0].checkpoint_gate, null)
   assert.equal(host.slice(host.indexOf('const READ_PATHS'),host.indexOf('const TRANSCRIPT_PATH')).includes('/api/workflow-runs'), false)
 })
 
@@ -73,6 +94,37 @@ test('the agent tool cannot create tasks or reach credentials',()=>{
   const actions=[...block.slice(0,block.indexOf('handler')).matchAll(/'(status|start|stop|read|deploy|task-message|adopt-workspace)'/g)].map(m=>m[1]);
   assert.deepEqual([...new Set(actions)].sort(),['read','start','status','stop']);
 });
+
+test('step reports can identify only their calling agent and cannot cross the client proxy', async () => {
+  const vm = require('node:vm')
+  const source = host.slice(host.indexOf('  const disposeTool ='), host.indexOf('  ctx.effect(() => disposeTool)'))
+  const requests = []
+  const tool = vm.runInNewContext(source + '\ndisposeTool', {
+    ctx: { tools: { register: tool => tool } }, current: true, config: { port: 1234 },
+    redactText: (s, cap) => s.slice(0, cap),
+    callUpstream: (...args) => { requests.push(args); return { status: 200, text: JSON.stringify({ ok: true,
+      verification: { source: 'auto', status: 'reported', reason: 'not enough evidence', raw: 'private' } }) } },
+  })
+  const args = { action: 'report_step', step: 2, project: 'demo', session: 'forged', run_id: 'wrong' }
+  assert.ok((await tool.execute(args, {})).error)
+  assert.equal(requests.length, 0)
+  assert.equal((await tool.execute(args, { agent: { id: 'real' } })).ok, true)
+  const [[port, method, url, body]] = requests
+  assert.equal(port, 1234)
+  assert.equal(method, 'POST')
+  assert.equal(url, '/api/workflow-control?project=demo')
+  assert.deepEqual(JSON.parse(body), { op: 'report_step', session: 'real', step: 2 })
+  const proxy = host.slice(host.indexOf("if (req.method === 'POST' && action === 'workflow-control')"),
+    host.indexOf("if (action === 'flagscale-sessions'"))
+  assert.doesNotMatch(proxy, /report_step|report_checkpoint|checkpoint-review/)
+  const checkpoint = { ...args, action: 'report_checkpoint', attempt: 1, evidence: 'CI job 45',
+    summary: 'baseline prepared', status: 'verified', source: 'operator' }
+  assert.ok((await tool.execute({ ...checkpoint, evidence: '' }, { agent: { id: 'real' } })).error)
+  assert.deepEqual(JSON.parse(JSON.stringify(await tool.execute(checkpoint, { agent: { id: 'real' } }))),
+    { ok: true, verification: { source: 'auto', status: 'reported', reason: 'not enough evidence' } })
+  assert.deepEqual(JSON.parse(requests[1][3]), { op: 'report_checkpoint', session: 'real', step: 2,
+    attempt: 1, evidence: 'CI job 45', summary: 'baseline prepared' })
+})
 
 test('a task is driven only when upstream says every gate is clear',()=>{
   const block=host.slice(host.indexOf("if (action === 'task-message')"),host.indexOf("if (action === 'refresh')"));

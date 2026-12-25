@@ -110,6 +110,7 @@ window.__ModuleLoader__.load({
         updateSaved: 'Installed; restart the Harness to run',
         updateNeedsRestart: 'The new version is installed and starts with the next Harness restart.',
         updateLinkedHint: 'This plugin runs from a local checkout, so a release cannot be installed over it. Update it with git.',
+        updateBindingHint: 'Restart Harness, then check again. If this persists, verify that only the intended workbench bundle is enabled.',
         updateUnsupportedHint: 'This Harness build cannot install plugins from the panel.',
         updateCheckFailed: 'The update check failed',
         updateRateLimited: 'GitHub rate-limited the update check. Try again later.',
@@ -309,6 +310,20 @@ window.__ModuleLoader__.load({
         createPairTaken: 'This backend already has a task on this branch. Only one is allowed at a time; delete the existing one first.',
         createBackendGuess: 'This machine\u2019s backend was inferred from its name rather than detected, so it may be wrong.',
         wfRuns: 'Workflow runs',
+        wfReportedStep: 'Step report',
+        wfStepNumber: (current, total, label) => `Step ${current} of ${total}: ${label}`,
+        wfStepMissing: 'No step reported yet',
+        wfCheckpoints: 'Step checkpoints',
+        wfNoCheckpoints: 'No checkpoint recorded for this step.',
+        wfCheckpointStates: { reported: 'Reported · not verified', verified: 'Verified', failed: 'Verification failed' },
+        wfAttempt: n => `Attempt ${n}`, wfEvidence: 'Evidence', wfAgentReport: 'Agent report', wfOperatorReview: 'Operator review',
+        wfAutoReview: 'Automatic verification', wfReason: 'Reason',
+        wfLegacyReport: 'No automatic verification was recorded. For an unreviewed report, open this step on the private local web dashboard and choose 只读复核 (read-only preview). This does not advance the workflow.',
+        wfEnvEvidence: 'Automatic verification requires an environment probe: env <probe_id> <40-hex commit SHA>. A regression run cannot substitute.',
+        wfReviewHint: 'If the evidence cannot be verified automatically, review it on the private local dashboard.',
+        wfHideEvidence: 'Hide evidence', wfShowEvidence: 'Show evidence', wfPrevious: 'Previous records', wfStale: 'New report required',
+        wfGateStates: { missing: 'No checkpoint', reported: 'Not verified', failed: 'Verification failed', stale: 'New report required' },
+        wfGate: (step, label, reason) => `Step ${step}: ${label} — ${reason}. Verify this step before entering later steps.`,
         fsSessions: 'FlagScale sessions',
         fsActive: 'Current',
         fsArchived: 'Archived',
@@ -510,6 +525,7 @@ window.__ModuleLoader__.load({
         updateSaved: '已安装，需重启 DSH 后运行',
         updateNeedsRestart: '新版本已经装好，下次重启 DSH 时生效。',
         updateLinkedHint: '当前插件是从本地检出加载的，不能用发布包覆盖。请用 git 更新。',
+        updateBindingHint: '请重启 Harness 后重新检查。若仍然出现，请确认只启用了需要使用的工作台插件。',
         updateUnsupportedHint: '当前 Harness 构建不支持从面板安装插件。',
         updateCheckFailed: '检查更新失败',
         updateRateLimited: 'GitHub 限流了更新检查，稍后再试。',
@@ -708,6 +724,20 @@ window.__ModuleLoader__.load({
         createPairTaken: '这个后端在该分支上已经有任务了。同一时间只允许一个，请先删除已有的那个。',
         createBackendGuess: '这台机器的后端是按名称推断的，不是实际探测结果，可能不准。',
         wfRuns: 'Workflow 运行',
+        wfReportedStep: '步骤上报',
+        wfStepNumber: (current, total, label) => `第 ${current} 步（共 ${total} 步）：${label}`,
+        wfStepMissing: '尚未上报当前步骤',
+        wfCheckpoints: '步骤检查点',
+        wfNoCheckpoints: '本步暂无检查点记录。',
+        wfCheckpointStates: { reported: '已上报，待核验', verified: '核验通过', failed: '核验失败' },
+        wfAttempt: n => `第 ${n} 次尝试`, wfEvidence: '证据', wfAgentReport: '执行者上报', wfOperatorReview: '人工核验',
+        wfAutoReview: '自动核验', wfReason: '核验原因',
+        wfLegacyReport: '本次尝试没有自动核验记录。尚未核验的历史上报可在本机私有网页打开对应步骤，点「只读复核」预览，不会推进任务。',
+        wfEnvEvidence: '自动核验需提供环境探针：env <probe_id> <40位提交SHA>。回归测试不能替代环境探针。',
+        wfReviewHint: '证据无法自动核验时，可在本机私有看板进行人工核验。',
+        wfHideEvidence: '收起证据', wfShowEvidence: '查看证据', wfPrevious: '本步历史', wfStale: '需重新上报',
+        wfGateStates: { missing: '尚无检查点', reported: '已上报，待核验', failed: '核验失败', stale: '需重新上报' },
+        wfGate: (step, label, reason) => `第 ${step} 步「${label}」：${reason}。此步通过核验后才能进入后续步骤。`,
         fsSessions: 'FlagScale 会话',
         fsActive: '未归档',
         fsArchived: '已归档',
@@ -1153,6 +1183,17 @@ window.__ModuleLoader__.load({
     .field textarea{color:var(--ink);background:var(--soft);border:1px solid var(--line);padding:8px 10px;border-radius:var(--rs);resize:vertical;}
     .drawer details{margin-top:14px;}
     .drawer summary{cursor:pointer;}
+    .checkpoint-buttons{display:flex;align-items:start;overflow-x:auto;padding:6px 16px 16px;}
+    .checkpoint-buttons button.chip{flex:1 0 84px;border:0;border-radius:0;background:transparent;padding:0;cursor:pointer;font:inherit;}
+    .checkpoint-buttons .chip.skip :is(.chip-dot,.chip-lbl){opacity:1;}
+    .checkpoint-buttons button:hover .chip-lbl,.checkpoint-buttons button[aria-expanded=true] .chip-lbl{text-decoration:underline;text-underline-offset:3px;}
+    .checkpoint-buttons button[aria-expanded=true] .chip-dot{outline:2px solid currentColor;outline-offset:2px;}
+    .checkpoint-buttons button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
+    .checkpoint-history{padding:12px 20px;border-top:1px solid var(--line);overflow-wrap:anywhere;}
+    .checkpoint-history ol{list-style:none;padding:0;}
+    .checkpoint-history li{border-top:1px solid var(--line);padding:12px 0;}
+    .checkpoint-history li > div{color:var(--muted);font-size:12px;}
+    .checkpoint-history li > p{white-space:pre-wrap;}
     .run-list{display:grid;gap:12px;}
     .run-item{min-width:0;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;}
     .run-toggle{border:0;display:block;width:100%;padding:16px 20px 18px;cursor:pointer;text-align:left;color:var(--ink);background:transparent;}
@@ -1160,6 +1201,7 @@ window.__ModuleLoader__.load({
     .run-toggle:focus-visible{outline-offset:-3px;}
     .run-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;margin-bottom:16px;}
     .run-top strong{font-size:15px;font-weight:650;}
+    .run-step{display:block;margin-bottom:12px;overflow-wrap:anywhere;}
     .run-more{display:flex;gap:6px;align-items:center;margin-left:auto;color:var(--accent);font-size:12px;}
     .run-more::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:-3px 3px 0;}
     .run-toggle[aria-expanded=true] .run-more::after{transform:rotate(225deg);margin-top:3px;}
@@ -1173,17 +1215,17 @@ window.__ModuleLoader__.load({
     .run-metrics .stat-val{font-size:13px;}
     .run-metrics .stat-lbl{font-size:12px;margin:0;white-space:nowrap;}
     .run-toggle .chips{display:flex;align-items:start;justify-content:space-between;}
-    .run-toggle .chip{flex:1;min-width:0;gap:7px;position:relative;}
+    :is(.run-toggle,.checkpoint-buttons) .chip{flex:1;min-width:0;gap:7px;position:relative;}
     .run-toggle .chip-conn{display:none;}
-    .run-toggle .chip:not(:last-child)::before{content:"";position:absolute;height:2px;top:13px;left:50%;width:100%;background:var(--line);}
-    .run-toggle .chip.done::before{background:var(--ok);}
-    .run-toggle .chip-dot{position:relative;width:28px;height:28px;opacity:1;font-size:12px;border-width:1px;font-weight:650;box-shadow:0 0 0 5px var(--panel);color:var(--muted);z-index:1;}
-    .run-toggle .chip-lbl{max-width:none;white-space:normal;overflow-wrap:anywhere;opacity:1;line-height:1.45;font-size:12px;padding:0 3px;}
-    .run-toggle .chip.active .chip-dot{background:#315bdb;color:white;border-color:#315bdb;}
-    .run-toggle .chip.review .chip-dot{background:var(--warn-bg);color:var(--warn);border-color:var(--warn);}
-    .run-toggle .chip.review .chip-lbl{color:var(--warn);font-weight:650;}
-    .run-toggle .chip.done .chip-dot{color:var(--ok);}
-    .run-toggle .chip.fail .chip-dot{color:var(--err);}
+    :is(.run-toggle,.checkpoint-buttons) .chip:not(:last-child)::before{content:"";position:absolute;height:2px;top:13px;left:50%;width:100%;background:var(--line);pointer-events:none;}
+    :is(.run-toggle,.checkpoint-buttons) .chip.done::before{background:var(--ok);}
+    :is(.run-toggle,.checkpoint-buttons) .chip-dot{position:relative;width:28px;height:28px;opacity:1;font-size:12px;border-width:1px;font-weight:650;box-shadow:0 0 0 5px var(--panel);color:var(--muted);z-index:1;}
+    :is(.run-toggle,.checkpoint-buttons) .chip-lbl{max-width:none;white-space:normal;overflow-wrap:anywhere;opacity:1;line-height:1.45;font-size:12px;padding:0 3px;}
+    :is(.run-toggle,.checkpoint-buttons) .chip.active .chip-dot{background:var(--a-soft);color:var(--accent);border-color:var(--accent);}
+    :is(.run-toggle,.checkpoint-buttons) .chip.review .chip-dot{background:var(--warn-bg);color:var(--warn);border-color:var(--warn);}
+    :is(.run-toggle,.checkpoint-buttons) .chip.review .chip-lbl{color:var(--warn);font-weight:650;}
+    :is(.run-toggle,.checkpoint-buttons) .chip.done .chip-dot{color:var(--ok);}
+    :is(.run-toggle,.checkpoint-buttons) .chip.fail .chip-dot{color:var(--err);}
     @container (max-width:720px){
       .run-toggle{padding:14px;}
       .run-toggle .chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
@@ -2273,10 +2315,10 @@ window.__ModuleLoader__.load({
         // checkout, or a build without the plugin manager. Report the version
         // as text so the information is not hidden from someone who can act
         // on it another way.
-        const hint = state.linked ? t.updateLinkedHint : t.updateUnsupportedHint
+        const hint = state.bindingBlocked ? t.updateBindingHint : state.linked ? t.updateLinkedHint : t.updateUnsupportedHint
         return h('span', { className: 'flup-state', title: hint },
           h(Dot, { status: 'unknown' }),
-          `${t.updateAvailable} ${version}`,
+          `${t.updateAvailable} ${version}${state.bindingBlocked ? ' · ' + hint : ''}`,
         )
       }
       const action = h('button', {
@@ -3930,12 +3972,15 @@ window.__ModuleLoader__.load({
      * The pipeline bar shared by the launch card: one node per stage, joined
      * by connectors that turn solid once the stage before them completed.
      */
+    const stageClass = stage => 'chip ' + (stage.state === 'pending' ? 'skip' : stage.state)
+    const stageMark = (stage, n) => ({ done: '✓', fail: '✕', review: '?' }[stage.state] || n)
+
     function PipelineBar({ stages }) {
       return h('span', { className: 'chips' }, stages.map((stage, i) =>
         h(React.Fragment, { key: stage.label },
-          h('span', { className: 'chip ' + (stage.state === 'pending' ? 'skip' : stage.state) },
-            h('span', { className: 'chip-dot' }, stage.state === 'done' ? '✓' : stage.state === 'fail' ? '✕' : stage.state === 'review' ? '?' : i + 1),
-            h('span', { className: 'chip-lbl' }, stage.label)),
+          h('span', { className: stageClass(stage) },
+            h('span', { className: 'chip-dot' }, stageMark(stage, i + 1)),
+            h('span', { className: 'chip-lbl' }, stage.label, stage.caption ? ' · ' + stage.caption : null)),
           i < stages.length - 1 ? h('span', { className: 'chip-conn ' + stage.state }) : null)))
     }
 
@@ -4057,10 +4102,14 @@ window.__ModuleLoader__.load({
     }
 
     function RunActions({ run, t }) {
+      const gate = run.checkpoint_gate?.blocked === true ? run.checkpoint_gate : null
+      const modelStep = (run.steps || []).indexOf('新版本支持模型测试') + 1
+      const blocksConfirm = !!gate && (!modelStep || gate.step < modelStep)
       const [scope, setScope] = React.useState('')
       const [notice, setNotice] = React.useState('')
       const [busy, setBusy] = React.useState(false)
       async function request(op) {
+        if (busy || (op === 'confirm' && blocksConfirm)) return
         setBusy(true)
         try {
           await workflowControl({ op, run_id: run.id, project: run.project,
@@ -4070,12 +4119,13 @@ window.__ModuleLoader__.load({
       }
       return h('div', null,
         h('p', { className: 'flup-meta' }, [run.executor, run.branch, run.session || run.task].filter(Boolean).join(' · ')),
+        gate ? h('p', { className: 'notice', role: 'status' }, t.wfGate(gate.step, gate.label, t.wfGateStates[gate.status] || t.wfGateStates.reported)) : null,
         run.session ? h('button', { type: 'button', className: 'btn small', disabled: busy,
           onClick: () => request('open') }, t.wfOpen) : null,
         run.status === 'waiting_approval' && !run.approved ? h('div', { className: 'field' },
           h('label', { htmlFor: 'fl-model-scope' }, t.wfModels),
           h('textarea', { id: 'fl-model-scope', maxLength: 500, value: scope, onChange: e => setScope(e.target.value) }),
-          h('button', { type: 'button', className: 'btn primary', disabled: busy || !scope.trim(),
+          h('button', { type: 'button', className: 'btn primary', disabled: busy || !scope.trim() || blocksConfirm,
             onClick: () => request('confirm') }, t.wfConfirm)) : null,
         notice || run.opened === 'unavailable' ? h('p', { role: 'status' }, run.opened === 'unavailable' ? t.wfMissing : notice) : null)
     }
@@ -4165,11 +4215,53 @@ window.__ModuleLoader__.load({
     const runFailed = status => ['failed', 'blocked', 'cancelled', 'error'].includes(status)
     const runActive = status => ['running', 'preparing', 'pausing', 'starting'].includes(status)
 
-    function workflowStages(run, t) {
-      if (run.steps?.length) return run.steps.map(label => ({
-        label, state: label === '新版本支持模型测试' && (run.status === 'waiting_approval' || run.phase === 'models' && run.status === 'running')
-          ? run.status === 'waiting_approval' ? 'review' : 'active' : 'pending',
-      }))
+    function projectedStep(run) {
+      const step = run.step_progress
+      return run.executor === 'harness' && Array.isArray(run.steps) && step &&
+        Number.isSafeInteger(step.current) && step.total === run.steps.length && step.current >= 1 &&
+        step.current <= step.total && typeof step.label === 'string' && step.label.trim() &&
+        step.label === run.steps[step.current - 1] ? step : null
+    }
+
+    function checkpointHistory(run) {
+      return Array.isArray(run.checkpoints) ? run.checkpoints.filter(c => c &&
+        Number.isSafeInteger(c.step) && c.step > 0 && typeof c.label === 'string' && c.label === run.steps?.[c.step - 1] &&
+        Number.isSafeInteger(c.attempt) && c.attempt > 0 && ['reported', 'verified', 'failed'].includes(c.status)) : []
+    }
+
+    function CheckpointEntry({ c, t, stale, autoAttempts }) {
+      return h('li', null,
+        h('strong', null, `${c.step}. ${c.label} / ${t.wfAttempt(c.attempt)} · ${stale ? t.wfStale + ' (' + t.wfCheckpointStates[c.status] + ')' : t.wfCheckpointStates[c.status]}`),
+        h('div', null, c.source === 'auto' ? t.wfAutoReview : c.source === 'operator' ? t.wfOperatorReview : t.wfAgentReport, c.at ? ' · ' + new Date(c.at).toLocaleString() : null),
+        c.source === 'auto' && c.reason ? h('p', null, `${t.wfReason}: ${c.reason}`) : null,
+        c.source === 'agent' && !autoAttempts.has(c.attempt) ? h('p', null, t.wfLegacyReport) : null,
+        h('p', null, c.summary || '—'), h('pre', { className: 'flup-pre' }, c.evidence || '—'))
+    }
+
+    function checkpointDetails(run, t, step) {
+      const rows = checkpointHistory(run).filter(c => c.step === step)
+      const autoAttempts = new Set(rows.filter(row => row.source === 'auto').map(row => row.attempt))
+      const c = rows.at(-1)
+      return h('section', { className: 'checkpoint-history', key: step }, h('h3', null, t.wfStepNumber(step, run.steps.length, run.steps[step - 1])),
+        run.steps[step - 1] === '环境准备' ? h('p', null, t.wfEnvEvidence) : null,
+        !c ? h('p', null, t.wfNoCheckpoints) : h(React.Fragment, null,
+          h('ol', null, h(CheckpointEntry, { c, t, autoAttempts, stale: run.stale_checkpoint_steps?.includes(step) })),
+          rows.length > 1 ? h('details', { key: `${c.attempt}/${c.source}/${c.status}` }, h('summary', null, t.wfPrevious),
+            h('ol', null, rows.slice(0,-1).reverse().map(row => h(CheckpointEntry, { key: `${row.attempt}/${row.source}/${row.status}`, c: row, t, autoAttempts })))) : null,
+          c.status === 'reported' ? h('p', { className: 'refresh-ts' }, t.wfReviewHint) : null))
+    }
+
+    function workflowStages(run, t, step = projectedStep(run)) {
+      const latest = new Map(checkpointHistory(run).map(c => [c.step, c]))
+      if (run.executor || run.steps?.length) return (run.steps || []).map((label, i) => {
+        const c = latest.get(i + 1)
+        if (run.stale_checkpoint_steps?.includes(i + 1)) return { label, state: 'review', caption: t.wfStale }
+        if (c) return { label, state: { verified: 'done', failed: 'fail', reported: 'review' }[c.status], caption: t.wfCheckpointStates[c.status] }
+        if (step && run.status === 'running') return { label, state: i + 1 === step.current ? 'active' : 'pending' }
+        const models = label === '新版本支持模型测试'
+        return { label, state: models && run.status === 'waiting_approval' ? 'review'
+          : models && run.executor !== 'harness' && run.phase === 'models' && run.status === 'running' ? 'active' : 'pending' }
+      })
       const cuda = run.platforms.find(row => row.cuda)
       const others = run.platforms.filter(row => !row.cuda)
       const keys = ['preflight', 'cuda_adapt', 'cuda_test', 'backend', 'gate']
@@ -4321,6 +4413,7 @@ window.__ModuleLoader__.load({
       const [task, setTask] = React.useState(null)
       const workspaces = React.useContext(PluginContext)?.get('workspaces')?.list
       const [, refreshArchives] = React.useState(0)
+      const [checkpoint, setCheckpoint] = React.useState(null)
       React.useEffect(() => workspaces?.subscribe(() => refreshArchives(n => n + 1)), [workspaces])
       const archived = new Set(workspaces?.getSnapshot()?.archivedSessionIds)
       const runs = received?.filter(run => !run.session || !archived.has(run.session))
@@ -4364,7 +4457,12 @@ window.__ModuleLoader__.load({
             const project = projects.find(p => p.id === run.project)
             if (!project) return null
             const expanded = detail === run.key
-            const stages = workflowStages(run, t)
+            const report = projectedStep(run)
+            const step = report ? t.wfStepNumber(report.current, report.total, report.label)
+              : run.executor === 'harness' && runActive(run.status) ? t.wfStepMissing : null
+            const stages = workflowStages(run, t, report)
+            const hasCheckpoints = run.executor === 'harness' && stages.length > 0
+            const selected = checkpoint?.key === run.key ? checkpoint.step : null
             const phase = stages.find(s => s.state === 'fail' || s.state === 'active' || s.state === 'review')
             const tone = runPassed(run.status) ? 'passed' : runActive(run.status) ? 'running' : runFailed(run.status) ? 'failed' : 'waiting'
             const status = Object.hasOwn(t.wfStatus, run.status) ? t.wfStatus[run.status] : run.status
@@ -4373,13 +4471,24 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'run-toggle', 'aria-expanded': expanded, onClick: () => toggle(run.key) },
                 h('span', { className: 'run-top' }, h('strong', null, name), h('span', { className: 'pill ' + tone }, status),
                   h('span', { className: 'run-more' }, expanded ? t.runCollapse : t.runDetails)),
-                h(PipelineBar, { stages })),
+                step && !expanded ? h('span', { className: 'run-step' }, step) : null,
+                hasCheckpoints ? null : h(PipelineBar, { stages })),
+              hasCheckpoints ? h('div', { className: 'checkpoint-buttons', role: 'group', 'aria-label': t.wfCheckpoints }, stages.map((stage, i) => {
+                const n = i + 1
+                return h('button', { key: n, type: 'button', className: stageClass(stage), 'aria-expanded': selected === n,
+                  'aria-current': report?.current === n && run.status === 'running' ? 'step' : undefined,
+                  onClick: () => setCheckpoint(cur => cur?.key === run.key && cur.step === n ? null : { key: run.key, step: n }) },
+                  h('span', { className: 'chip-dot', 'aria-hidden': true }, stageMark(stage, n)),
+                  h('span', { className: 'chip-lbl' }, `${n}. ${stage.label} · ${stage.caption || t.wfGateStates.missing}`))
+              })) : null,
+              hasCheckpoints && selected && selected <= stages.length ? checkpointDetails(run, t, selected) : null,
               expanded ? h('div', { className: 'drawer' },
                 h('dl', { className: 'drawer-grid' }, [
-                  [t.runHead[5], run.id], [t.runHead[2], phase?.label || run.phase],
+                   [t.runHead[5], run.id], [t.runHead[2], run.executor === 'harness' ? report?.label || run.phase : phase?.label || run.phase],
+                  ...(step ? [[t.wfReportedStep, step]] : []),
                   [t.runHead[3], run.target], [t.runHead[4], run.base],
                   [t.runHead[7], run.backend || run.platforms.map(p => p.name).join(', ')], ['Skill', run.skill],
-                ].map(([name, value]) => h('div', { key: name }, h('dt', null, name), h('dd', { className: 'mono' }, value || '—')))),
+                 ].map(([name, value]) => h('div', { key: name }, h('dt', null, name), h('dd', { className: 'mono' }, value || '—')))),
                 run.executor === 'flagscale' && /^[a-f0-9]{32}$/.test(run.task) &&
                   Number.isInteger(port) && port > 0 && port <= 65535 ? h('a', {
                     className: 'btn small', target: '_blank', rel: 'noreferrer noopener',
@@ -5733,7 +5842,7 @@ window.__ModuleLoader__.load({
      * functions of their props and hold no credential, so exposing them costs
      * nothing; it is what lets the blocking rules be tested without a browser.
      */
-    globalThis.__probe = { deliver, startWorkflowBridge, Panel, WorkflowPage, TaskDetail, ProjectView, DevBranchCard, CreateTask, LaunchWorkflowCard, PipelineBar, WorkflowRuns, WorkspaceSessions, workflowStages, runNative, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
+    globalThis.__probe = { deliver, startWorkflowBridge, Panel, WorkflowPage, TaskDetail, ProjectView, DevBranchCard, CreateTask, LaunchWorkflowCard, PipelineBar, WorkflowRuns, WorkspaceSessions, workflowStages, RunActions, CheckpointEntry, runNative, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
 
     return {
       inject: ['slots'],

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -760,6 +761,10 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
     resource_root /= "multi-project" if registry.multi_project else "project-" + registry.projects[0].id
     from fl_dashboard.services.workflow_runs import WorkflowRuns, PLANS, specification
     workflows = WorkflowRuns(resource_root, atomic_json)
+    # Pin a verifier at startup. Never put the actual operator key in a child
+    # environment, a receipt, a tool argument, an HTTP URL, or an error.
+    review_digest = os.environ.get("FL_CHECKPOINT_REVIEW_KEY_SHA256", "")
+    review_enabled = bool(re.fullmatch(r"[0-9a-f]{64}", review_digest))
 
     def flagscale_manager(sessions):
         from fl_dashboard.agents.flagscale_adapter import FlagScaleSessionManager
@@ -1232,9 +1237,11 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         state["project_id"] = proj.id
                         state["label"] = proj.label
                         state["configured"] = True
+                        state["step_progress"] = None  # No explicit agent report for engine runs.
                         runs.append(state)
                     self._json(200, {"runs": runs, "harness_online": workflows.online(),
-                                     "plans": PLANS})
+                                     "plans": PLANS, "checkpoint_review_enabled": review_enabled,
+                                     "checkpoint_auto_review_enabled": True, "checkpoint_preview_enabled": True})
                 except Exception as exc:
                     self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Could not read workflow runs: {exc}"})
                 return
@@ -1335,8 +1342,29 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                     workflows.refresh(project)
                     self._json(200, manager.conversation(sid))
                     return
+                if target == "/api/workflow-checkpoint-preview":
+                    # Only explicit private same-origin UI requests; never a poll or shared projection.
+                    if not self.headers.get("Origin") or self.headers.get("X-FL-Harness") is not None:
+                        self._json(HTTPStatus.FORBIDDEN, {"error": "Local same-origin preview required"})
+                        return
+                    if (set(body) != {"run_id", "step", "attempt"} or not isinstance(body["run_id"], str)
+                            or not re.fullmatch("[0-9a-f]{32}", body["run_id"]) or type(body["step"]) is not int
+                            or type(body["attempt"]) is not int or not 1 <= body["attempt"] <= 100):
+                        raise WorkflowError("Specify a run, step and attempt for checkpoint preview")
+                    audit = workflows.preview_checkpoint(project, **body)
+                    self._json(200, {k: audit[k] for k in ("step", "attempt", "status", "reason")})
+                    return
+                if target == "/api/workflow-checkpoint-review":
+                    key = body.pop("review_key", None)
+                    if (not review_enabled or self.headers.get("X-FL-Harness") is not None
+                            or not self.headers.get("Origin") or not isinstance(key, str) or not 16 <= len(key) <= 512
+                            or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), review_digest)):
+                        self._json(HTTPStatus.FORBIDDEN, {"error": "Local operator authentication required"})
+                        return
+                    self._json(200, workflows.review(project, body))
+                    return
                 if target == "/api/workflow-control":
-                    if body.get("op") in ("poll", "report") or body.get("direct"):
+                    if body.get("op") in ("poll", "report", "report_step", "report_checkpoint") or body.get("direct"):
                         if self.headers.get("X-FL-Harness") != "local-client":
                             raise WorkflowError("Harness client required")
                     reply = workflows.control(project, body)

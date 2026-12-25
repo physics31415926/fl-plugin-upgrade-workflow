@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Notice, conversationUrl, post, request, scoped, sessionPath } from './sessions-common';
-import { Pill, PHASE_LABEL, inferPhase, sName, stepChips, wfType } from './sessions-status';
+import { Pill, PHASE_LABEL, checkpointNames, checkpoints, inferPhase, sName, staleCheckpoint, stepCaption, stepChips, wfType } from './sessions-status';
 
 const when = (value) => value && new Date(value).toLocaleString('zh-CN');
 const keyFor = (run) => JSON.stringify([run.project_id, run.executor, run.run_id]);
@@ -16,12 +16,129 @@ function Meta({ fields }) {
     </dl>
   );
 }
+function CheckpointReview({ run, entry, reload }) {
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    const form = e.currentTarget, fields = form.elements;
+    if (!form.reportValidity()) return;
+    const body = { run_id: run.run_id, step: entry.step, attempt: entry.attempt,
+      status: fields.verdict.value, confirmed: fields.confirmed.checked, review_key: fields.secret.value };
+    fields.secret.value = '';
+    setBusy(true);
+    setMessage('');
+    try {
+      await post('/api/workflow-checkpoint-review', run.project_id, body);
+      await reload();
+    } catch (err) { setMessage(err.message); }
+    finally { setBusy(false); }
+  }
+  return <details><summary>人工核验本次上报</summary>
+    <form onSubmit={submit} autoComplete="off"><fieldset disabled={busy}>
+      <legend>第 {entry.step} 步 · 第 {entry.attempt} 次尝试</legend>
+      <label><input name="confirmed" type="checkbox" required /> 我已独立检查本次尝试的原始证据</label>
+      <div className="field"><label>核验结论 <select name="verdict" defaultValue="" required>
+        <option value="" disabled>选择结论</option><option value="verified">通过</option><option value="failed">失败</option>
+      </select></label></div>
+      <div className="field"><label>本机审核密钥 <input name="secret" type="password" autoComplete="off" required /></label></div>
+      <button className="btn small" type="submit">{busy ? '提交中…' : '提交人工核验'}</button>
+    </fieldset></form><Notice error>{message}</Notice>
+  </details>;
+}
+function CheckpointPreview({ run, c }) {
+  const [busy, setBusy] = useState(false), [result, setResult] = useState(null), [error, setError] = useState('');
+  async function preview() {
+    if (busy) return;
+    setBusy(true); setError(''); setResult(null);
+    try {
+      const r = await post('/api/workflow-checkpoint-preview', run.project_id, { run_id: run.run_id, step: c.step, attempt: c.attempt });
+      if (r?.step !== c.step || r.attempt !== c.attempt || !Object.hasOwn(checkpointNames, r.status) || typeof r.reason !== 'string')
+        throw new Error('复核结果与本次上报不匹配。');
+      setResult(r);
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  }
+  return <div><button type="button" className="btn small" disabled={busy} onClick={preview}>{busy ? '复核中…' : '只读复核'}</button>
+    <span> 仅预览，不修改记录或推进任务。</span>
+    {result && <p role="status">只读预览：{checkpointNames[result.status]} · {result.reason}</p>}
+    <Notice error>{error}</Notice></div>;
+}
+function CheckpointOrigin({ c, autoAttempts, previewRun }) {
+  const source = c.source === 'auto' ? '自动核验' : c.source === 'operator' ? '人工核验' : '执行者上报';
+  return <><div>{source}{c.at && ` · ${when(c.at)}`}</div>
+    {c.source === 'agent' && !autoAttempts.has(c.attempt) && <p>历史上报：本次尝试没有自动核验记录。</p>}
+    {previewRun && c.source === 'agent' && <CheckpointPreview run={previewRun} c={c}/>}
+    {c.source === 'auto' && c.reason && <p>核验原因：{c.reason}</p>}</>;
+}
+function PastCheckpoint({ c, autoAttempts, previewRun }) {
+  const [open, setOpen] = useState(false);
+  return <li>
+    <strong>第 {c.attempt} 次 · {checkpointNames[c.status]}</strong>
+    <CheckpointOrigin c={c} autoAttempts={autoAttempts} previewRun={previewRun}/>
+    <p>摘要：{c.summary || '未提供'}</p>
+    <button type="button" className="btn small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起历史证据' : '查看历史证据'}</button>
+    {open && <pre>{c.evidence || '未提供'}</pre>}
+  </li>;
+}
+function CheckpointStep({ run, entries, enabled, previewEnabled, reload }) {
+  const c = entries.at(-1);
+  const autoAttempts = new Set(entries.filter(entry => entry.source === 'auto').map(entry => entry.attempt));
+  const reviewed = new Set(entries.filter(entry => entry.source !== 'agent').map(entry => entry.attempt));
+  const previewRun = entry => previewEnabled && !reviewed.has(entry.attempt) ? run : null;
+  const stale = staleCheckpoint(run, c.step);
+  const priorGate = run.checkpoint_gate?.blocked === true && run.checkpoint_gate.step < c.step;
+  return <div className="checkpoint-step">
+    <strong>第 {c.step} 步 · {c.label} / 第 {c.attempt} 次 · {stale ? `需重新上报（原记录：${checkpointNames[c.status]}）` : checkpointNames[c.status]}</strong>
+    <CheckpointOrigin c={c} autoAttempts={autoAttempts} previewRun={previewRun(c)}/>
+    <p>摘要：{c.summary || '未提供'}</p>
+    <pre>{c.evidence || '未提供'}</pre>
+      {enabled && !stale && c.status === 'reported' && (priorGate ?
+        <p>请先核验第 {run.checkpoint_gate.step} 步，再审核本步。</p> : <CheckpointReview run={run} entry={c} reload={reload}/>)}
+      {entries.length > 1 && <><h4>本步历史</h4><ol>{entries.slice(0, -1).reverse().map(entry =>
+        <PastCheckpoint key={`${entry.attempt}/${entry.source}/${entry.status}`} c={entry} autoAttempts={autoAttempts} previewRun={previewRun(entry)}/>)}</ol></>}
+    {!enabled && c.status === 'reported' && <p>此页面仅供查看。人工核验需在启用审核密钥的本机私有看板操作。</p>}
+  </div>;
+}
+export function CheckpointButtons({ run, enabled, previewEnabled, reload, selected, onSelect }) {
+  const id = React.useId(), groups = new Map();
+  for (const c of checkpoints(run)) {
+    if (!groups.has(c.step)) groups.set(c.step, []);
+    groups.get(c.step).push(c);
+  }
+  const steps = stepChips(run).map((chip, i) => {
+    const entries = groups.get(i + 1) || [], c = entries.at(-1);
+    // Bind disclosure to the exact report so polling never exposes a new attempt or verdict.
+    return { ...chip, entries, step: i + 1, key: JSON.stringify([keyFor(run), i + 1, chip.label, c?.attempt, c?.source, c?.status, staleCheckpoint(run, i + 1)]) };
+  });
+  const current = steps.find(chip => chip.key === selected);
+  return <>
+    <div className="checkpoint-buttons chips" role="group" aria-label="步骤检查点">
+      {steps.map(chip => <button key={chip.step} type="button" className={'chip ' + chip.cls}
+        id={`${id}-${chip.step}`} aria-expanded={chip === current} aria-controls={chip === current ? `${id}-panel` : undefined}
+        aria-label={`第 ${chip.step} 步 · ${chip.label}${chip.caption ? ' · ' + chip.caption : ''}`}
+        onClick={() => onSelect(chip === current ? null : chip.key)}>
+        {chip.step < steps.length && <span className="step-link" aria-hidden="true"/>}
+        <span className="chip-dot" aria-hidden="true">{{ done: '✓', fail: '✕', review: '?' }[chip.cls] || chip.step}</span>
+        <span className="chip-lbl">{chip.label}{chip.caption && ` · ${chip.caption}`}</span>
+      </button>)}
+    </div>
+    {current && <section key={current.key} className="drawer checkpoint-history" id={`${id}-panel`} aria-labelledby={`${id}-${current.step}`}>
+      {current.entries.length ? <CheckpointStep run={run} entries={current.entries} enabled={enabled} previewEnabled={previewEnabled} reload={reload}/> :
+        <><strong>第 {current.step} 步 · {current.label}</strong><p>本步骤暂无检查点记录。</p></>}
+      {current.label === '环境准备' && <p>自动核验需提供环境探针：<code>env &lt;probe_id&gt; &lt;40位提交SHA&gt;</code>。回归测试不能替代环境探针。</p>}
+    </section>}
+  </>;
+}
 function AgentDetail({ run, online, reload, scope, setScope }) {
+  const gate = run.checkpoint_gate?.blocked === true ? run.checkpoint_gate : null;
+  const modelStep = (run.steps || []).indexOf('新版本支持模型测试') + 1;
+  const blocksConfirm = gate && (!modelStep || gate.step < modelStep);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [error, setError] = useState(false);
   async function action(op) {
-    if (busy) return;
+    if (busy || (op === 'confirm' && blocksConfirm)) return;
     if (op === 'confirm' && !scope.trim()) {
       setMessage('请填写模型和测试范围');
       setError(true);
@@ -66,6 +183,7 @@ function AgentDetail({ run, online, reload, scope, setScope }) {
           ['已确认范围', run.approval?.scope],
         ]}
       />
+      {gate && <p role="status" className="notice">第 {gate.step} 步「{gate.label}」：{({ missing: '尚无检查点', reported: '已上报，待核验', failed: '核验失败', stale: '上游已重报，需重新核验' })[gate.status] || '尚未核验'}。此步通过核验后才能进入后续步骤。</p>}
       {run.executor === 'harness' ? (
         <>
           {run.session && (
@@ -113,7 +231,7 @@ function AgentDetail({ run, online, reload, scope, setScope }) {
               onChange={(e) => setScope(e.target.value)}
             />
           </div>
-          <button className="btn small" disabled={busy} onClick={() => action('confirm')}>
+          <button className="btn small" disabled={busy || !!blocksConfirm} onClick={() => action('confirm')}>
             确认范围并继续
           </button>
         </>
@@ -209,6 +327,7 @@ function LegacyDetail({ run, project }) {
 export function WorkflowRuns({ resource, project }) {
   const { data, error, reload } = resource,
     [selected, setSelected] = useState(null),
+    [selectedStep, setSelectedStep] = useState(null),
     [drafts, setDrafts] = useState({});
   const runs = data?.runs || [],
     count = (...values) => runs.filter((r) => values.includes(r.status)).length;
@@ -244,33 +363,22 @@ export function WorkflowRuns({ resource, project }) {
       <div className="run-list">
         {runs.map((run) => {
           const key = keyFor(run),
-            open = key === selected;
+            open = key === selected,
+            progress = stepCaption(run);
           return (
             <article className="run-item" key={key}>
-              <button
-                type="button"
-                className="run-toggle"
-                aria-expanded={open}
-                onClick={() => setSelected(open ? null : key)}
-              >
-                <span className="run-top">
+                <header className="run-top">
                   <strong>
                     {run.label || run.project_id} · {wfType(run)}
                   </strong>
                   <Pill status={run.status} />
-                  <span className="run-more">{open ? '收起' : '详情'}</span>
-                </span>
-                <span className="chips">
-                  {stepChips(run).map((chip, i) => (
-                    <span key={i} className={'chip ' + chip.cls}>
-                      <span className="chip-dot">
-                        {{ done: '✓', fail: '✕', review: '?' }[chip.cls] || i + 1}
-                      </span>
-                      <span className="chip-lbl">{chip.label}</span>
-                    </span>
-                  ))}
-                </span>
-              </button>
+                  {progress && <span className="run-progress">{progress}</span>}
+                  <button type="button" className="btn small run-more" aria-expanded={open}
+                    onClick={() => setSelected(open ? null : key)}>{open ? '收起运行信息' : '运行信息'}</button>
+                </header>
+              <CheckpointButtons run={run} enabled={run.executor === 'harness' && data.checkpoint_review_enabled === true}
+                previewEnabled={run.executor === 'harness' && data.checkpoint_preview_enabled === true}
+                reload={reload} selected={selectedStep} onSelect={setSelectedStep}/>
               {open && (
                 <div className="drawer">
                   {run.executor ? (
