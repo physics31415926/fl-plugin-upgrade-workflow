@@ -129,6 +129,7 @@ class WorkflowRuns:
         self.rows = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         self.last_seen = 0
         self.pending = {}
+        self.reviewing = set()  # In-flight attempts, not persisted workflow state.
         if not recover:  # Offline maintenance does not own any queued deliveries.
             return
         for row in self.rows.values():
@@ -239,9 +240,12 @@ class WorkflowRuns:
                               "只报告实际执行的步骤，不报告计划、跳过或待确认的步骤。完成该阶段后调用 action=report_checkpoint，"
                               "提供相同 project 和 step、attempt（每步从1起，重试加1）、summary（实际结果）与 evidence"
                               "（GitHub Actions 使用 ci <run_id> <40位提交SHA>，本机验收用 flflow <run_id> <40位提交SHA>，"
-                              "环境探针用 env <probe_id> <40位提交SHA>，Git 基线用 git <40位提交SHA>，其他引用留待人工复核）。"
+                              "环境探针用 env <probe_id> <40位提交SHA>，Git 基线用 git <40位提交SHA>。"
+                              "差异分析、兼容适配、复现定位、后端适配使用 review <40位基线SHA> <40位候选SHA>，由独立 AI 审核证据。"
+                              "范围确认仍须人工核验）。"
                               "不含日志、路径、凭据。上报本身不授予权限。"
-                              "服务端独立核验并返回 verification.status 和 reason。仅 verified 放行；reported 请补充证据或申请人工核验，"
+                              "服务端返回 verification.status 和 reason。verified 表示本步通过，无需重复人工核验；开始下一步前仍须 report_step。"
+                              "reported 请按 reason 补充证据后提交新 attempt，或申请人工核验；"
                               "failed 请解决问题并上报新 attempt。report_step 被拒绝时立即停止，不得执行后续步骤或外部命令。"
                               "自动核验不代替新版本模型测试的人工范围授权。")
             row["ticket"] = ticket
@@ -342,11 +346,14 @@ class WorkflowRuns:
         return {"ok": True, "checkpoint": entries[0]}
 
     @staticmethod
-    def automatic_review(project, row, report):
+    def automatic_review(project, row, report, *, allow_ai=False):
+        metadata = {}
         try:
             from fl_dashboard.services.checkpoint_verifier import evaluate_checkpoint
 
-            result = evaluate_checkpoint(project, row, report)
+            result = evaluate_checkpoint(project, row, report, allow_ai=allow_ai)
+            if result.get("review_method") == "ai":
+                metadata["review_method"] = "ai"
             status = result["status"]
             if status not in ("verified", "failed", "reported"):
                 raise ValueError("Invalid verifier status")
@@ -354,7 +361,7 @@ class WorkflowRuns:
         except Exception:
             # A provider exception may contain private paths, URLs or credentials.
             status, reason = "reported", "自动核验不可用或返回无效结果，请人工复核。"
-        return dict(report, source="auto", status=status, reason=reason, at=stamp())
+        return dict(report, source="auto", status=status, reason=reason, at=stamp(), **metadata)
 
     def reject_reused_result(self, row, audit):
         """Bind a consumed runner/CI run to its workflow; caller holds self.lock."""
@@ -426,18 +433,25 @@ class WorkflowRuns:
             if duplicate:
                 return duplicate
             snapshot = deepcopy(row)
-        # CI providers may take seconds. Polls, retries and other runs must not
-        # be blocked. Only commit if the facts used for this decision still hold.
-        audit = self.automatic_review(project, snapshot, report)
-        with self.lock:
-            row, n = self.admit_report(project, body)
-            _, duplicate = self.prepare_checkpoint(row, body, n)
-            if duplicate:
-                return duplicate
-            if any(row.get(k) != snapshot.get(k) for k in ("checkpoints", "approval", "step_progress", "step_started_at")):
-                raise ValueError("Workflow changed during verification; retry the checkpoint")
-            audit = self.reject_reused_result(row, audit)
-            return {**self.append_checkpoints(row, report, audit), "verification": audit}
+            key = (row['run_id'], n, report['attempt'])
+            if key in self.reviewing:
+                raise ValueError("Checkpoint review in progress; retry the same attempt after it finishes")
+            self.reviewing.add(key)
+        try:
+            # Never hold the store lock during a model or CI provider call.
+            audit = self.automatic_review(project, snapshot, report, allow_ai=True)
+            with self.lock:
+                row, n = self.admit_report(project, body)
+                _, duplicate = self.prepare_checkpoint(row, body, n)
+                if duplicate:
+                    return duplicate
+                if any(row.get(k) != snapshot.get(k) for k in ("checkpoints", "approval", "step_progress", "step_started_at")):
+                    raise ValueError("Workflow changed during verification; retry the checkpoint")
+                audit = self.reject_reused_result(row, audit)
+                return {**self.append_checkpoints(row, report, audit), "verification": audit}
+        finally:
+            with self.lock:
+                self.reviewing.discard(key)
 
     def review(self, project, body):
         """Called only by the separately authenticated operator endpoint."""
@@ -463,6 +477,7 @@ class WorkflowRuns:
                     raise ValueError("Checkpoint superseded by earlier-stage rework; report a new attempt")
             decision = dict(previous, status=status, at=stamp(), source="operator")
             decision.pop("reason", None)  # The automatic rationale belongs to its own audit event.
+            decision.pop("review_method", None)
             return self.append_checkpoints(row, decision)
 
     def admit_report(self, project, body):

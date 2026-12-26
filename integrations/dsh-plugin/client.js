@@ -316,12 +316,24 @@ window.__ModuleLoader__.load({
         wfCheckpoints: 'Step checkpoints',
         wfNoCheckpoints: 'No checkpoint recorded for this step.',
         wfCheckpointStates: { reported: 'Reported · not verified', verified: 'Verified', failed: 'Verification failed' },
-        wfAttempt: n => `Attempt ${n}`, wfEvidence: 'Evidence', wfAgentReport: 'Agent report', wfOperatorReview: 'Operator review',
-        wfAutoReview: 'Automatic verification', wfReason: 'Reason',
+        wfAttempt: n => `Attempt ${n}`,
+        wfEvidence: 'Evidence',
+        wfAgentReport: 'Agent report',
+        wfOperatorReview: 'Operator review',
+        wfAutoReview: 'Automatic verification',
+        wfReason: 'Reason',
+        wfAiReview: 'AI-assisted review',
+        wfScopeAuth: 'Human scope authorization',
+        wfAiEvidence: 'Provide review <40-hex base SHA> <40-hex candidate SHA>. A verified AI review needs no second confirmation.',
+        wfReproEvidence: 'Reproduction also requires independent test evidence.',
+        wfModelScope: 'Authorize the model and test scope first. Authorization alone does not verify test results.',
         wfLegacyReport: 'No automatic verification was recorded. For an unreviewed report, open this step on the private local web dashboard and choose 只读复核 (read-only preview). This does not advance the workflow.',
         wfEnvEvidence: 'Automatic verification requires an environment probe: env <probe_id> <40-hex commit SHA>. A regression run cannot substitute.',
-        wfReviewHint: 'If the evidence cannot be verified automatically, review it on the private local dashboard.',
-        wfHideEvidence: 'Hide evidence', wfShowEvidence: 'Show evidence', wfPrevious: 'Previous records', wfStale: 'New report required',
+        wfReviewHint: 'Not verified. Check the reason and supply missing evidence or configure the reviewer.',
+        wfHideEvidence: 'Hide evidence',
+        wfShowEvidence: 'Show evidence',
+        wfPrevious: 'Previous records',
+        wfStale: 'New report required',
         wfGateStates: { missing: 'No checkpoint', reported: 'Not verified', failed: 'Verification failed', stale: 'New report required' },
         wfGate: (step, label, reason) => `Step ${step}: ${label} — ${reason}. Verify this step before entering later steps.`,
         fsSessions: 'FlagScale sessions',
@@ -730,12 +742,24 @@ window.__ModuleLoader__.load({
         wfCheckpoints: '步骤检查点',
         wfNoCheckpoints: '本步暂无检查点记录。',
         wfCheckpointStates: { reported: '已上报，待核验', verified: '核验通过', failed: '核验失败' },
-        wfAttempt: n => `第 ${n} 次尝试`, wfEvidence: '证据', wfAgentReport: '执行者上报', wfOperatorReview: '人工核验',
-        wfAutoReview: '自动核验', wfReason: '核验原因',
+        wfAttempt: n => `第 ${n} 次尝试`,
+        wfEvidence: '证据',
+        wfAgentReport: '执行者上报',
+        wfOperatorReview: '人工核验',
+        wfAutoReview: '自动核验',
+        wfReason: '核验原因',
+        wfAiReview: 'AI 辅助审核',
+        wfScopeAuth: '人工范围授权',
+        wfAiEvidence: '请提供 review <40位基线SHA> <40位候选SHA>。AI 审核通过后无需人工再次确认。',
+        wfReproEvidence: '复现定位还需独立实测证据。',
+        wfModelScope: '请先由人工授权模型和测试范围；授权不代表测试通过。',
         wfLegacyReport: '本次尝试没有自动核验记录。尚未核验的历史上报可在本机私有网页打开对应步骤，点「只读复核」预览，不会推进任务。',
         wfEnvEvidence: '自动核验需提供环境探针：env <probe_id> <40位提交SHA>。回归测试不能替代环境探针。',
-        wfReviewHint: '证据无法自动核验时，可在本机私有看板进行人工核验。',
-        wfHideEvidence: '收起证据', wfShowEvidence: '查看证据', wfPrevious: '本步历史', wfStale: '需重新上报',
+        wfReviewHint: '本步尚未通过。请按核验原因补充证据或检查审核配置。',
+        wfHideEvidence: '收起证据',
+        wfShowEvidence: '查看证据',
+        wfPrevious: '本步历史',
+        wfStale: '需重新上报',
         wfGateStates: { missing: '尚无检查点', reported: '已上报，待核验', failed: '核验失败', stale: '需重新上报' },
         wfGate: (step, label, reason) => `第 ${step} 步「${label}」：${reason}。此步通过核验后才能进入后续步骤。`,
         fsSessions: 'FlagScale 会话',
@@ -4232,18 +4256,29 @@ window.__ModuleLoader__.load({
     function CheckpointEntry({ c, t, stale, autoAttempts }) {
       return h('li', null,
         h('strong', null, `${c.step}. ${c.label} / ${t.wfAttempt(c.attempt)} · ${stale ? t.wfStale + ' (' + t.wfCheckpointStates[c.status] + ')' : t.wfCheckpointStates[c.status]}`),
-        h('div', null, c.source === 'auto' ? t.wfAutoReview : c.source === 'operator' ? t.wfOperatorReview : t.wfAgentReport, c.at ? ' · ' + new Date(c.at).toLocaleString() : null),
+        h('div', null, c.source === 'auto' ? (c.review_method === 'ai' ? t.wfAiReview : t.wfAutoReview) : c.source === 'operator' ? t.wfOperatorReview : t.wfAgentReport, c.at ? ' · ' + new Date(c.at).toLocaleString() : null),
         c.source === 'auto' && c.reason ? h('p', null, `${t.wfReason}: ${c.reason}`) : null,
         c.source === 'agent' && !autoAttempts.has(c.attempt) ? h('p', null, t.wfLegacyReport) : null,
         h('p', null, c.summary || '—'), h('pre', { className: 'flup-pre' }, c.evidence || '—'))
+    }
+
+    function checkpointMethod(label, t) {
+      if (['差异分析', '兼容适配', '复现定位', '后端适配'].includes(label)) return t.wfAiReview
+      if (label === '范围确认') return t.wfScopeAuth
+      if (label === '新版本支持模型测试') return t.wfScopeAuth + ' + ' + t.wfAutoReview
+      if (['环境准备', '版本基线', '回归验收', '定向验收', 'PR 与 CI 核查'].includes(label)) return t.wfAutoReview
+      return ''
     }
 
     function checkpointDetails(run, t, step) {
       const rows = checkpointHistory(run).filter(c => c.step === step)
       const autoAttempts = new Set(rows.filter(row => row.source === 'auto').map(row => row.attempt))
       const c = rows.at(-1)
+      const label = run.steps[step - 1]
       return h('section', { className: 'checkpoint-history', key: step }, h('h3', null, t.wfStepNumber(step, run.steps.length, run.steps[step - 1])),
-        run.steps[step - 1] === '环境准备' ? h('p', null, t.wfEnvEvidence) : null,
+        label === '环境准备' ? h('p', null, t.wfEnvEvidence) : null,
+        checkpointMethod(label, t) === t.wfAiReview ? h('p', null, t.wfAiEvidence, label === '复现定位' ? ' ' + t.wfReproEvidence : null) : null,
+        label === '新版本支持模型测试' ? h('p', null, t.wfModelScope) : null,
         !c ? h('p', null, t.wfNoCheckpoints) : h(React.Fragment, null,
           h('ol', null, h(CheckpointEntry, { c, t, autoAttempts, stale: run.stale_checkpoint_steps?.includes(step) })),
           rows.length > 1 ? h('details', { key: `${c.attempt}/${c.source}/${c.status}` }, h('summary', null, t.wfPrevious),
@@ -4479,7 +4514,7 @@ window.__ModuleLoader__.load({
                   'aria-current': report?.current === n && run.status === 'running' ? 'step' : undefined,
                   onClick: () => setCheckpoint(cur => cur?.key === run.key && cur.step === n ? null : { key: run.key, step: n }) },
                   h('span', { className: 'chip-dot', 'aria-hidden': true }, stageMark(stage, n)),
-                  h('span', { className: 'chip-lbl' }, `${n}. ${stage.label} · ${stage.caption || t.wfGateStates.missing}`))
+                  h('span', { className: 'chip-lbl' }, [`${n}. ${stage.label}`, checkpointMethod(stage.label, t), stage.caption || t.wfGateStates.missing].filter(Boolean).join(' · ')))
               })) : null,
               hasCheckpoints && selected && selected <= stages.length ? checkpointDetails(run, t, selected) : null,
               expanded ? h('div', { className: 'drawer' },

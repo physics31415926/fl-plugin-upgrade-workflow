@@ -6,7 +6,15 @@
 
 以下多行命令使用 PowerShell 续行符。Linux / macOS 使用 `python3`，将参数写成一行或用 `\` 续行；Windows 常驻步骤仅适用于 Windows。
 
-## Harness Workflow：自动核验与人工兜底
+## Harness Workflow：哪些检查点会停下来？
+
+| 步骤 | 如何放行 |
+| --- | --- |
+| 环境准备、版本基线、回归或定向验收、PR 与 CI | 控制器核对探针、Git、执行器或指定 backend 的 CI 记录。证据匹配就继续，不需要人工签字。 |
+| 差异分析、兼容适配、复现定位、后端适配 | 可由项目配置的独立 AI 审核器按本步标准检查证据。通过后不再要求人工确认；缺少独立证据时优先补证，模型判断不替代实际复现或测试。 |
+| 范围确认、新版本支持模型测试前的授权 | 范围由人决定，不能由 AI 代批。模型测试获准后，仍按实际测试结果核验，不需要为通过的结果再签一次。 |
+
+**黄色不等于等人审批。** 先展开节点看原因：缺配置就补一次项目配置，缺证据就用新的尝试提交正确引用。只有范围授权、自动审核无法判断或存在争议时，才需要操作员介入。页面轮询不会调用模型、重审历史或改写运行状态。
 
 在本机 Workflow 时间轴上点任一节点，查看本步的结果、证据来源和核验理由。新的 Harness 检查点上报时控制器自动核验，不需要设置人工审核口令。绿色表示已核验通过；红色表示对应证据明确失败；黄色表示已上报但证据不足。Agent 的摘要、“全部通过”、其他 backend 或历史版本的绿灯，都不能单独放行。没有结构化验证规则的步骤仍需补证或人工判断。自动核验不执行测试、不提交 PR，也不代替新增模型测试前的人工范围授权。
 
@@ -25,6 +33,25 @@
 ```text
 python -B scripts/preview_checkpoints.py --projects <项目配置文件> --state-dir <私有状态目录> --project <项目ID> --run <工作流运行ID>
 ```
+
+**一次配置独立 AI 审核。** 以下是项目 monitor 的示例片段，仅对「后端适配」设置审核标准。将模型名、允许读取的仓库相对路径及标准替换成项目的实际值。服务必须已在该地址运行；配置不会安装模型，也不会启动服务。不要将 API key 写入项目文件。
+
+```json
+{
+  "checkpoint_ai_review": {
+    "enabled": true,
+    "reviewer_id": "local-review",
+    "endpoint": "http://127.0.0.1:8000/v1/chat/completions",
+    "model": "your-local-review-model",
+    "paths": ["vllm_fl/*.py"],
+    "criteria": {"backend_adapt:4": ["核对改动只影响目标 backend，其他 backend 保留原行为"]}
+  }
+}
+```
+
+工作 Agent 上报 `review <40位基线SHA> <40位候选SHA>`；可信调度器须预先按同一运行、步骤和尝试绑定该引用（格式同上文 `checkpoint_bindings`）。仅有 Agent 自评或一个未经绑定的 diff 不够。优先使用本机审核端点；不要为了放行而扩大源码发送范围或用模型意见覆盖失败的 CI。
+
+`criteria` 的键为 `version_upgrade:3`（差异分析）、`version_upgrade:4`（兼容适配）、`backend_adapt:3`（复现定位）、`backend_adapt:4`（后端适配）。复现定位还需 `checkpoint_reproduction_file`：由可信执行器在仓库外写入 JSON，包含 `schema_version: 1`、`project_id`、`run_id`、`branch`、`backend`、`step`、`attempt`、`base`、`head`、`reproduced: true`、`started_at`、`finished_at` 和简短脱敏的实测 `observations`。时间须落在本次尝试内。缺失或不匹配时不调用模型。若使用远程审核，须经项目明确授权，在同一配置中设置 `allow_remote_source: true` 并使用受信 HTTPS 服务；`api_key_env` 只能填写凭据环境变量名。
 
 人工核验默认关闭。要启用，请由操作员选择独立高熵口令（至少 16 个字符），在可信终端生成其 UTF-8 字节的 SHA-256 小写十六进制摘要，仅在**启动本机控制看板的进程环境**设置 `FL_CHECKPOINT_REVIEW_KEY_SHA256`，然后重启看板。不要把原始口令写入项目、命令行、Agent 对话或任务环境。示例：
 

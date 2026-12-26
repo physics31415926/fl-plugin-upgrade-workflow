@@ -1,8 +1,8 @@
 """Read-only checkpoint rules. Agent text selects records; it never supplies facts.
 
-Only the project's configured runner, local Git and repository-scoped GitHub
-transport are consulted. Never execute a test, fetch a ref, open a reported
-path, or use the dashboard's historical acceptance / cached status projections.
+Objective checks consult the configured runner, local Git and repository-scoped
+GitHub transport. Only a newly submitted analytical checkpoint may request an
+independent AI review. Never execute a test or open an agent-reported path.
 """
 from __future__ import annotations
 
@@ -328,7 +328,7 @@ def ci(project, row, report):
     return result('verified', '已从 GitHub 核对当前 PR、最新 CI 尝试、提交与后端，必需作业全部通过。')
 
 
-def evaluate_checkpoint(project, row, report):
+def evaluate_checkpoint(project, row, report, *, allow_ai=False):
     """Evaluate a server-created report. Fail closed and never expose provider errors."""
     try:
         from fl_dashboard.services.workflow_runs import PLANS
@@ -351,11 +351,15 @@ def evaluate_checkpoint(project, row, report):
             return runner(project, row, report)
         if label == 'PR 与 CI 核查':
             return ci(project, row, report)
-        reasons = {'差异分析': '缺少与两端提交绑定且覆盖全部差异的独立分析记录。',
-                   '范围确认': '缺少项目确认的后端范围及明确的验收项清单。',
-                   '复现定位': '缺少能将该后端的可复现失败及其原因关联到本次提交的独立记录。',
-                   '兼容适配': '提交存在或差异非空不能证明兼容适配项已逐项完成。',
-                   '后端适配': '缺少将本次后端变更与完整适配范围逐项对应的记录。',
+        if label in ('差异分析', '兼容适配', '复现定位', '后端适配'):
+            need(allow_ai, '只读预览不调用 AI。请查看此尝试上报时保存的审核记录。')
+            from fl_dashboard.services.ai_checkpoint_review import evaluate_ai_checkpoint
+
+            decision = evaluate_ai_checkpoint(project, row, report)
+            need(decision.get('status') == 'reported' or decision.get('review_method') == 'ai',
+                 '未收到可识别的独立 AI 审核结论，请补充证据或人工复核。')
+            return decision
+        reasons = {'范围确认': '请由操作员确认目标后端范围及验收项清单后核验。',
                    '新版本支持模型测试': '缺少与已授权新增模型清单逐项绑定的本次执行结果，普通回归不能替代。'}
         raise Missing(reasons.get(label, '此步骤尚无项目定义的自动核验规则。'))
     except Missing as exc:

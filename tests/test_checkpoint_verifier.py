@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from fl_dashboard.monitoring.branch_monitor import BranchMonitor
 from fl_dashboard.services.checkpoint_verifier import evaluate_checkpoint
@@ -198,3 +198,24 @@ class VerifierTest(unittest.TestCase):
             self.expect('reported',self.report(n,'all OK'))
         self.project.monitor=None
         self.expect('reported',self.report(1,'any'))
+
+    @patch('fl_dashboard.services.ai_checkpoint_review.evaluate_ai_checkpoint')
+    def test_ai_routing_allowlist_requires_real_decision(self, ai):
+        for kind, plan in PLANS.items():
+            self.row.update(kind=kind, steps=plan)
+            for n, label in enumerate(plan, 1):
+                with self.subTest(label=label):
+                    ai.reset_mock()
+                    r = self.report(n, 'review ' + BASE + ' ' + SHA)
+                    ai.return_value = dict(status='verified', reason='AI checked evidence', review_method='ai')
+                    self.expect('reported', r)  # Default is safe for preview and offline tools.
+                    ai.assert_not_called()
+                    actual = evaluate_checkpoint(self.project, self.row, r, allow_ai=True)
+                    if label in ('差异分析', '兼容适配', '复现定位', '后端适配'):
+                        ai.assert_called_once_with(self.project, self.row, r)
+                        self.assertEqual(actual, ai.return_value)
+                        ai.return_value = dict(status='verified', reason='No model decision')
+                        self.assertEqual(evaluate_checkpoint(self.project, self.row, r, allow_ai=True)['status'], 'reported')
+                    else:
+                        ai.assert_not_called()
+                        self.assertEqual(actual['status'], 'reported')

@@ -140,7 +140,7 @@ test('workflow shows only an explicitly reported step, not accepted earlier step
     '运行中 · 尚未上报当前步骤', '第 2 步 / 共 3 步 · 版本基线', '运行中 · 尚未上报当前步骤',
   ]);
   assert.equal(p.doc.querySelectorAll('.chip.active').length, 1);
-  assert.equal(p.$('.chip.active .chip-lbl').textContent, '版本基线');
+  assert.equal(p.$('.chip.active .chip-lbl').textContent, '版本基线 · 自动核验');
   assert.equal(p.$('.chip.done'), null);
   assert.equal(p.doc.querySelectorAll('button.chip').length, 9);
   assert.equal(p.$('button button'), null);

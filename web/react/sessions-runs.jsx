@@ -4,6 +4,13 @@ import { Pill, PHASE_LABEL, checkpointNames, checkpoints, inferPhase, sName, sta
 
 const when = (value) => value && new Date(value).toLocaleString('zh-CN');
 const keyFor = (run) => JSON.stringify([run.project_id, run.executor, run.run_id]);
+function checkpointMethod(label) {
+  if (['差异分析', '兼容适配', '复现定位', '后端适配'].includes(label)) return 'AI 辅助审核';
+  if (label === '范围确认') return '人工范围授权';
+  if (label === '新版本支持模型测试') return '人工范围授权 + 自动核验';
+  if (['环境准备', '版本基线', '回归验收', '定向验收', 'PR 与 CI 核查'].includes(label)) return '自动核验';
+  return '';
+}
 function Meta({ fields }) {
   return (
     <dl className="meta-grid">
@@ -61,11 +68,11 @@ function CheckpointPreview({ run, c }) {
   }
   return <div><button type="button" className="btn small" disabled={busy} onClick={preview}>{busy ? '复核中…' : '只读复核'}</button>
     <span> 仅预览，不修改记录或推进任务。</span>
-    {result && <p role="status">只读预览：{checkpointNames[result.status]} · {result.reason}</p>}
+    {result && <p role="status">只读预览：{result.review_method === 'ai' && 'AI 辅助审核 · '}{checkpointNames[result.status]} · {result.reason}</p>}
     <Notice error>{error}</Notice></div>;
 }
 function CheckpointOrigin({ c, autoAttempts, previewRun }) {
-  const source = c.source === 'auto' ? '自动核验' : c.source === 'operator' ? '人工核验' : '执行者上报';
+  const source = c.source === 'auto' ? (c.review_method === 'ai' ? 'AI 辅助审核' : '自动核验') : c.source === 'operator' ? '人工核验' : '执行者上报';
   return <><div>{source}{c.at && ` · ${when(c.at)}`}</div>
     {c.source === 'agent' && !autoAttempts.has(c.attempt) && <p>历史上报：本次尝试没有自动核验记录。</p>}
     {previewRun && c.source === 'agent' && <CheckpointPreview run={previewRun} c={c}/>}
@@ -97,7 +104,7 @@ function CheckpointStep({ run, entries, enabled, previewEnabled, reload }) {
         <p>请先核验第 {run.checkpoint_gate.step} 步，再审核本步。</p> : <CheckpointReview run={run} entry={c} reload={reload}/>)}
       {entries.length > 1 && <><h4>本步历史</h4><ol>{entries.slice(0, -1).reverse().map(entry =>
         <PastCheckpoint key={`${entry.attempt}/${entry.source}/${entry.status}`} c={entry} autoAttempts={autoAttempts} previewRun={previewRun(entry)}/>)}</ol></>}
-    {!enabled && c.status === 'reported' && <p>此页面仅供查看。人工核验需在启用审核密钥的本机私有看板操作。</p>}
+    {c.status === 'reported' && <p>{!enabled && '此页面仅供查看。'}本步尚未通过。请按核验原因补充证据或检查审核配置。</p>}
   </div>;
 }
 export function CheckpointButtons({ run, enabled, previewEnabled, reload, selected, onSelect }) {
@@ -109,24 +116,26 @@ export function CheckpointButtons({ run, enabled, previewEnabled, reload, select
   const steps = stepChips(run).map((chip, i) => {
     const entries = groups.get(i + 1) || [], c = entries.at(-1);
     // Bind disclosure to the exact report so polling never exposes a new attempt or verdict.
-    return { ...chip, entries, step: i + 1, key: JSON.stringify([keyFor(run), i + 1, chip.label, c?.attempt, c?.source, c?.status, staleCheckpoint(run, i + 1)]) };
+    return { ...chip, method: checkpointMethod(chip.label), entries, step: i + 1, key: JSON.stringify([keyFor(run), i + 1, chip.label, c?.attempt, c?.source, c?.status, staleCheckpoint(run, i + 1)]) };
   });
   const current = steps.find(chip => chip.key === selected);
   return <>
     <div className="checkpoint-buttons chips" role="group" aria-label="步骤检查点">
       {steps.map(chip => <button key={chip.step} type="button" className={'chip ' + chip.cls}
         id={`${id}-${chip.step}`} aria-expanded={chip === current} aria-controls={chip === current ? `${id}-panel` : undefined}
-        aria-label={`第 ${chip.step} 步 · ${chip.label}${chip.caption ? ' · ' + chip.caption : ''}`}
+        aria-label={[`第 ${chip.step} 步`, chip.label, chip.method, chip.caption].filter(Boolean).join(' · ')}
         onClick={() => onSelect(chip === current ? null : chip.key)}>
         {chip.step < steps.length && <span className="step-link" aria-hidden="true"/>}
         <span className="chip-dot" aria-hidden="true">{{ done: '✓', fail: '✕', review: '?' }[chip.cls] || chip.step}</span>
-        <span className="chip-lbl">{chip.label}{chip.caption && ` · ${chip.caption}`}</span>
+        <span className="chip-lbl">{[chip.label, chip.method, chip.caption].filter(Boolean).join(' · ')}</span>
       </button>)}
     </div>
     {current && <section key={current.key} className="drawer checkpoint-history" id={`${id}-panel`} aria-labelledby={`${id}-${current.step}`}>
       {current.entries.length ? <CheckpointStep run={run} entries={current.entries} enabled={enabled} previewEnabled={previewEnabled} reload={reload}/> :
         <><strong>第 {current.step} 步 · {current.label}</strong><p>本步骤暂无检查点记录。</p></>}
       {current.label === '环境准备' && <p>自动核验需提供环境探针：<code>env &lt;probe_id&gt; &lt;40位提交SHA&gt;</code>。回归测试不能替代环境探针。</p>}
+      {current.method === 'AI 辅助审核' && <p>请提供 <code>review &lt;40位基线SHA&gt; &lt;40位候选SHA&gt;</code>。{current.label === '复现定位' && '复现定位还需独立实测证据。'}AI 审核通过后无需人工再次确认。</p>}
+      {current.label === '新版本支持模型测试' && <p>请先由人工授权模型和测试范围；授权不代表测试通过。</p>}
     </section>}
   </>;
 }

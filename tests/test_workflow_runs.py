@@ -271,6 +271,36 @@ class WorkflowTests(unittest.TestCase):
         self.report(cmd, 'accepted', session=self.session)
         self.assertEqual(report(1, 1), 'reported')
 
+    @patch('fl_dashboard.services.ai_checkpoint_review.evaluate_ai_checkpoint')
+    def test_ai_review_releases_gate_once_and_never_runs_on_read(self, ai):
+        cmd = self.create(direct=True, kind='backend_adapt', backend='cuda')['command']
+        self.report(cmd, 'created', session=self.session)
+        self.report(cmd, 'accepted', session=self.session)
+        self.verify(1)
+        self.verify(2)  # Scope still needs an operator.
+        ai.assert_not_called()
+        report = lambda step, attempt: self.send('report_checkpoint', step=step, session=self.session,
+                attempt=attempt, evidence='review ' + 'a'*40 + ' ' + 'b'*40, summary='Reviewed changes')
+        ai.return_value = dict(status='verified', reason='Matched evidence', review_method='ai')
+        first = report(3, 1)
+        audit = first['verification']
+        self.assertEqual((audit['source'], audit['review_method'], audit['status']), ('auto', 'ai', 'verified'))
+        self.send('report_step', step=4, session=self.session)
+        self.assertEqual(report(3, 1), first)
+        self.send('poll')
+        self.runs.view([self.project])
+        preview = self.runs.preview_checkpoint(self.project, self.key, 3, 1)
+        self.assertEqual(preview['status'], 'reported')
+        self.assertNotIn('review_method', preview)
+        ai.assert_called_once()
+        ai.return_value = dict(status='reported', reason='Insufficient evidence', review_method='ai')
+        self.assertEqual(report(4, 1)['verification']['status'], 'reported')
+        with self.assertRaisesRegex(ValueError, 'reported'):
+            self.send('report_step', step=5, session=self.session)
+        decision = self.runs.review(self.project, dict(run_id=self.key, step=4, attempt=1, status='verified', confirmed=True))['checkpoint']
+        self.assertEqual(decision['source'], 'operator')
+        self.assertNotIn('review_method', decision)
+
     @patch('fl_dashboard.services.checkpoint_verifier.evaluate_checkpoint')
     def test_stale_inflight_check_does_not_write_or_hold_the_global_lock(self, evaluate):
         cmd = self.create(direct=True)['command']
@@ -278,7 +308,7 @@ class WorkflowTests(unittest.TestCase):
         self.report(cmd, 'accepted', session=self.session)
         self.verify(1)
         entered, release = threading.Event(), threading.Event()
-        def check(*_):
+        def check(*_, **kwargs):
             entered.set()
             release.wait(5)
             return dict(status='verified', reason='Checks passed')
@@ -294,6 +324,9 @@ class WorkflowTests(unittest.TestCase):
         worker.start()
         try:
             self.assertTrue(entered.wait(2))
+            with self.assertRaisesRegex(ValueError, 'in progress'):
+                self.send('report_checkpoint', session=self.session, step=2, attempt=1,
+                          summary='Completed', evidence='case 42')
             evaluate.side_effect = None
             evaluate.return_value = dict(status='reported', reason='Evidence missing')
             self.send('report_checkpoint', session=self.session, step=1, attempt=2,

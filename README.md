@@ -6,12 +6,14 @@
 
 只使用浏览器时，请参阅[独立看板使用指南](docs/STANDALONE.md)。
 
+Harness 工作流不要求逐步人工签字：环境、测试和 CI 根据实际记录自动核验，分析和适配可使用独立 AI 审核，范围授权仍由人决定。见[审核方式和项目配置](docs/DEPLOYMENT.md#harness-workflow哪些检查点会停下来)。
+
 ### DeepSeek Harness
 
 从 [Releases](../../releases) 下载最新 `.tgz`，在侧边栏 **插件 → 添加插件** 里填绝对路径安装，或命令行：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.15.3.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.15.4.tgz
 ```
 
 依赖：本机有 **Python 3.11+** 和 **Git**（纯标准库，无需 pip 依赖，无需 GPU）。

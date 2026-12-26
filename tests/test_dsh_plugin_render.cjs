@@ -1087,6 +1087,8 @@ test('private plugin checkpoint history preserves earlier evidence without showi
   const selectedState = hookValues
   assert.match(text(render(probe.CheckpointEntry, records()[0].props)), /<test 2\/2>/)
   assert.match(text(render(probe.CheckpointEntry, records()[0].props)), /Automatic verification.*Reason: No matching result/)
+  const pending = records()[0].props
+  assert.match(text(render(probe.CheckpointEntry, { ...pending, c: { ...pending.c, review_method: 'ai' } })), /AI-assisted review.*Reason: No matching result/)
   assert.match(text(render(probe.CheckpointEntry, records()[1].props)), /<test 2\/1>/)
   tree = render(probe.WorkflowRuns, props, selectedState)
   click(2)

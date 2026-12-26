@@ -64,10 +64,11 @@ test('workflow projection keeps only this project and no raw diagnostics even fo
     status: 'reported', source: 'agent', summary: 'baseline prepared', evidence: 'CI job 45' }
   const auto = { ...c, source: 'auto', status: 'verified', reason: 'matched job result' }
   run.checkpoints = [{ ...c, log_file: '/internal', reason: 'untrusted' }, { ...c, status: 'verified' },
-    { ...auto, status: 'passed' }, { ...auto, raw_result: 'private' },
-    { ...c, status: 'failed', source: 'operator' }]
+    { ...auto, status: 'passed' }, { ...auto, raw_result: 'private', review_method: 'private' },
+    { ...auto, review_method: 'ai', prompt: 'private' },
+    { ...c, status: 'failed', source: 'operator', review_method: 'ai' }]
   assert.deepEqual(JSON.parse(JSON.stringify(rows({runs: [run]}, 'demo')[0].checkpoints)),
-    [c, auto, { ...c, status: 'failed', source: 'operator' }])
+    [c, auto, { ...auto, review_method: 'ai' }, { ...c, status: 'failed', source: 'operator' }])
   run.checkpoint_gate = { step: 1, label: '准备', status: 'reported', blocked: true, extra: 'private' }
   run.stale_checkpoint_steps = [2, 3, 0, 'private']
   const projected = JSON.parse(JSON.stringify(rows({runs: [run]}, 'demo')[0]))
@@ -100,10 +101,10 @@ test('step reports can identify only their calling agent and cannot cross the cl
   const source = host.slice(host.indexOf('  const disposeTool ='), host.indexOf('  ctx.effect(() => disposeTool)'))
   const requests = []
   const tool = vm.runInNewContext(source + '\ndisposeTool', {
-    ctx: { tools: { register: tool => tool } }, current: true, config: { port: 1234 },
+    ctx: { tools: { register: tool => tool } }, current: true, config: { port: 1234 }, SLOW_UPSTREAM_TIMEOUT_MS: 90_000,
     redactText: (s, cap) => s.slice(0, cap),
     callUpstream: (...args) => { requests.push(args); return { status: 200, text: JSON.stringify({ ok: true,
-      verification: { source: 'auto', status: 'reported', reason: 'not enough evidence', raw: 'private' } }) } },
+      verification: { source: 'auto', review_method: 'ai', status: 'reported', reason: 'not enough evidence', raw: 'private' } }) } },
   })
   const args = { action: 'report_step', step: 2, project: 'demo', session: 'forged', run_id: 'wrong' }
   assert.ok((await tool.execute(args, {})).error)
@@ -111,6 +112,7 @@ test('step reports can identify only their calling agent and cannot cross the cl
   assert.equal((await tool.execute(args, { agent: { id: 'real' } })).ok, true)
   const [[port, method, url, body]] = requests
   assert.equal(port, 1234)
+  assert.equal(requests[0][4], undefined)
   assert.equal(method, 'POST')
   assert.equal(url, '/api/workflow-control?project=demo')
   assert.deepEqual(JSON.parse(body), { op: 'report_step', session: 'real', step: 2 })
@@ -118,12 +120,13 @@ test('step reports can identify only their calling agent and cannot cross the cl
     host.indexOf("if (action === 'flagscale-sessions'"))
   assert.doesNotMatch(proxy, /report_step|report_checkpoint|checkpoint-review/)
   const checkpoint = { ...args, action: 'report_checkpoint', attempt: 1, evidence: 'CI job 45',
-    summary: 'baseline prepared', status: 'verified', source: 'operator' }
+    summary: 'baseline prepared', status: 'verified', source: 'operator', review_method: 'ai' }
   assert.ok((await tool.execute({ ...checkpoint, evidence: '' }, { agent: { id: 'real' } })).error)
   assert.deepEqual(JSON.parse(JSON.stringify(await tool.execute(checkpoint, { agent: { id: 'real' } }))),
-    { ok: true, verification: { source: 'auto', status: 'reported', reason: 'not enough evidence' } })
+    { ok: true, verification: { source: 'auto', review_method: 'ai', status: 'reported', reason: 'not enough evidence' } })
   assert.deepEqual(JSON.parse(requests[1][3]), { op: 'report_checkpoint', session: 'real', step: 2,
     attempt: 1, evidence: 'CI job 45', summary: 'baseline prepared' })
+  assert.equal(requests[1][4], 90_000)
 })
 
 test('a task is driven only when upstream says every gate is clear',()=>{

@@ -56,3 +56,21 @@ test('workflow polls and uses the scoped POST controls without changing project'
   await until(()=>ui.$('#status').textContent==='已暂停');assert.equal(ui.$('#resume').disabled,false);
   status='passed';ui.poll(2000);await until(()=>ui.$('#status').textContent==='通过');assert.equal(ui.$('#resume').disabled,true);
 });
+
+test('review strategy is visible before reporting and independent AI passes have no confirmation form',async t=>{
+  const steps=['差异分析','兼容适配','复现定位','后端适配','范围确认','新版本支持模型测试','回归验收'];
+  const checkpoints=[{step:3,label:steps[2],attempt:1,status:'verified',source:'auto',review_method:'ai',reason:'已核对实测结果',summary:'fixture',evidence:'fixture'}];
+  const agent={project_id:'example',run_id:'agent-1',executor:'harness',status:'idle',steps,checkpoints};
+  const ui=mount(t,'runs',{url:'https://test.invalid/runs',respond(){return {checkpoint_review_enabled:true,runs:[agent]};}});
+  await until(()=>ui.document.querySelectorAll('.checkpoint-buttons button').length===steps.length);
+  const buttons=[...ui.document.querySelectorAll('.checkpoint-buttons button')];
+  buttons.slice(0,4).forEach(b=>assert.match(b.textContent,/AI 辅助审核/));
+  assert.match(buttons[4].textContent,/人工范围授权/);
+  assert.match(buttons[5].textContent,/人工范围授权 \+ 自动核验/);
+  assert.match(buttons[6].textContent,/自动核验/);
+  buttons[2].click(); await until(()=>ui.$('.checkpoint-history'));
+  const detail=ui.$('.checkpoint-history');
+  assert.match(detail.textContent,/核验通过.*AI 辅助审核.*已核对实测结果/);
+  assert.match(detail.textContent,/复现定位还需独立实测证据.*无需人工再次确认/);
+  assert.equal(detail.querySelector('form'),null);
+});
