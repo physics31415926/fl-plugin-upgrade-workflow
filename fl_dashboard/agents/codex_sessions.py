@@ -1268,12 +1268,21 @@ done
             if profile["ssh_alias"] == machine["ssh_alias"] and profile.get("role", "compute") != "compute":
                 raise SessionError(f"A {profile['role']} machine cannot be used as a backend validation machine")
         self._git("check-ref-format", "refs/heads/" + branch)
-        ref = f"refs/remotes/{self.remote}/{branch}"
-        try:
-            commit = self._git("rev-parse", "--verify", ref + "^{commit}")
-        except SessionError:
-            ref = "refs/heads/" + branch
-            commit = self._git("rev-parse", "--verify", ref + "^{commit}")
+        # Resolve the baseline from the tracked remote first, then a local
+        # branch. A missing ref must report which refs were tried instead of
+        # leaking git's bare "fatal: Needed a single revision".
+        candidates = [f"refs/remotes/{self.remote}/{branch}", "refs/heads/" + branch]
+        commit = None
+        for ref in candidates:
+            try:
+                commit = self._git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+                break
+            except SessionError:
+                continue
+        if commit is None:
+            raise SessionError(
+                f"分支 {branch} 在仓库 {self.repo} 中不存在；已尝试 {'、'.join(candidates)}。"
+                f"请先获取该分支，或在任务中改用已存在的分支。")
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise SessionError("Branch did not resolve to one Git commit")
         session_id = uuid.uuid4().hex

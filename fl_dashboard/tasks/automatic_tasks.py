@@ -269,7 +269,8 @@ def _goal(project, backend, branch, workspace, probe, ssh_argv, user_goal, *, le
     )
 
 
-def normalize_automatic_task(project, payload, *, runner=None, ssh_executable=None, backend_lookup=None):
+def normalize_automatic_task(project, payload, *, runner=None, ssh_executable=None, backend_lookup=None,
+                             goal_limit=2500):
     """Return a JSON create payload; legacy/manual requests never invoke SSH."""
     if not isinstance(payload, dict):
         raise SessionError("Task payload must be an object")
@@ -302,7 +303,7 @@ def normalize_automatic_task(project, payload, *, runner=None, ssh_executable=No
                                       or getattr(target, "default_branch", ""), "branch", 200, True)
     if branch.startswith("-") or any(c.isspace() for c in branch):
         raise SessionError("Invalid branch")
-    user_goal = CodexSessionManager._text(payload.get("goal", ""), "goal", 2500)
+    user_goal = CodexSessionManager._text(payload.get("goal", ""), "goal", goal_limit)
     configured_backend = profile.get("backend") or ""
     if profile.get("backend_source") in (ALIAS_BACKEND_SOURCE, JUMPSERVER_BACKEND_SOURCE):
         # Names group devices but cannot establish their actual hardware.
@@ -346,7 +347,7 @@ def normalize_automatic_task(project, payload, *, runner=None, ssh_executable=No
              "goal": _goal(project, backend, branch, workspace, probe, ssh_argv, user_goal,
                            legacy_remote=legacy_remote)}
     if len(value["goal"]) > 6000:
-        raise SessionError("Automatic task instructions exceed the task limit; shorten the optional goal")
+        raise SessionError("自动任务指令超过 6000 字符上限；请缩短任务目标或工作流说明后重试")
     if legacy_remote:
         # Older owners know only plain payload fields and force strict preflight
         # for manual SSH connections. The read-only probe above already used the

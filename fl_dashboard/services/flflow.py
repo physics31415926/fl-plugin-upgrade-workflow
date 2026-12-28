@@ -1505,11 +1505,35 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         if not self._session_owner_rpc() and body.get("profile_id"):
                             active_jumpserver_profile(project, body.get("profile_id"))
                         from fl_dashboard.tasks.automatic_tasks import normalize_automatic_task
-                        task_body = normalize_automatic_task(
-                            project, body, backend_lookup=lambda profile: device_fleet.task_backend(project.id, profile))
+
+                        def normalize(payload, *, goal_limit=2500):
+                            return normalize_automatic_task(
+                                project, payload,
+                                backend_lookup=lambda profile: device_fleet.task_backend(project.id, profile),
+                                goal_limit=goal_limit)
+
                         if meta is not None:
-                            result = workflows.flagscale(project, meta, task_body, sessions.create, sessions.start)
+                            prepare = None
+                            if body.get("profile_id"):
+                                # A selected machine needs the read-only probe and
+                                # its server-issued proof. The receipt prompt is
+                                # frozen first and signed as the goal, so the
+                                # probe runs after the prompt exists. session_model
+                                # is FlagScale-only and is not part of that proof.
+                                session_model = body.pop("session_model", "")
+                                body["automatic"] = True
+
+                                def prepare(payload):
+                                    # The receipt prompt, not the typed goal, is
+                                    # signed here; it carries its own 8000 limit.
+                                    value = normalize(payload, goal_limit=8000)
+                                    if session_model:
+                                        value["session_model"] = session_model
+                                    return value
+                            result = workflows.flagscale(project, meta, body, sessions.create, sessions.start,
+                                                         prepare=prepare)
                         else:
+                            task_body = normalize(body)
                             result = sessions.create(task_body)
                             if body.get("start") is True:
                                 if not self._session_owner_rpc() and task_body.get("profile_id"):

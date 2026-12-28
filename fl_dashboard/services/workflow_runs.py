@@ -619,13 +619,15 @@ class WorkflowRuns:
         return ("人工确认的新版本模型及测试范围：" + scope +
                 "。只按此范围继续，未明确授权不得使用设备。保留每个模型的结果，最后按以下格式起草 PR。\n" + PR_FORMAT)
 
-    def flagscale(self, project, meta, payload, create, start):
+    def flagscale(self, project, meta, payload, create, start, *, prepare=None):
         """Reserve before starting. Never retry a provider call after an ambiguous failure."""
         with self.lock:
             row = self.create(project, {**meta, "branch": payload.get("branch"), "goal": payload.get("goal", "")}, "flagscale")
-            if len(row["prompt"]) > 8000:
+            # 8000 is the receipt limit. A device task wraps this prompt in the
+            # probe facts and must stay under the 6000-character session limit.
+            if len(row["prompt"]) > (4800 if payload.get("profile_id") else 8000):
                 del self.rows[row["run_id"]]
-                raise ValueError("请缩短 FlagScale 任务目标")
+                raise ValueError("任务说明过长（已选设备时上限 4800 字符）；请缩短任务目标后重试")
             row["status"] = "starting"
             payload = {**payload, "goal": row.pop("prompt")}
             payload.pop("start", None)
@@ -633,7 +635,10 @@ class WorkflowRuns:
                 payload.update(local_only=True, backend=row["backend"])
             self.persist()
         try:
-            result = create(payload)
+            # The receipt prompt is frozen above. A device task signs a one-use
+            # proof over this exact goal, so it can only be prepared once the
+            # prompt exists and before the session is created.
+            result = create(prepare(payload) if prepare is not None else payload)
             with self.lock:
                 row["task_id"] = result["id"]
                 self.persist()
