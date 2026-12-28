@@ -250,6 +250,11 @@
     .fs-message p{margin:0;padding:10px 14px;border-radius:10px;background:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere}
     .fs-message.user p{background:var(--a-soft)}
     .fs-message.error p{color:var(--err);background:var(--err-bg)}
+    .fs-message.live{justify-self:start;width:fit-content;max-width:93%}
+    .fs-message.live p{display:flex;align-items:center;gap:8px;color:var(--accent);background:var(--a-soft);font-weight:500}
+    .fs-message.live .fs-dot{width:8px;height:8px;border-radius:50%;background:currentColor;animation:fs-pulse 1.4s ease-in-out infinite;flex-shrink:0}
+    .fs-message.live.stale p{color:var(--muted);background:var(--soft)}
+    .fs-message.live.stale .fs-dot{animation:none;opacity:.5}
     .fs-chat textarea{box-sizing:border-box;width:100%;margin:14px 0 6px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);resize:vertical}
     .fs-settings{padding:22px;max-width:min(490px,94vw);width:100%;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);box-shadow:var(--shadow)}
     .fs-settings::backdrop{background:#14203b66}

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from urllib.parse import urlsplit
 
@@ -35,6 +36,10 @@ MODEL_ERRORS = {
 }
 SAFE_REASONS.update(MODEL_ERRORS)
 SENDABLE = {"completed", "waiting_input", "failed", "interrupted", "disconnected", "prepared"}
+# Live activity is a display hint only: it is validated, kept in memory and
+# never written to the session event log or session.json.
+ACTIVITY_PHASES = {"starting", "thinking", "answering", "tools", "finishing"}
+ACTIVITY_TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,79}")
 # Keys sent to the worker subprocess (local path config stays out of the agent payload).
 FLAGSCALE_AGENT_KEYS = {k for k in FLAGSCALE_DEFAULTS if k not in ("python_path", "agent_path")}
 
@@ -160,6 +165,7 @@ class FlagScaleClient:
         self._popen, self._stop_process = popen, stop_process
         self._lock = threading.RLock()
         self._thread_id = self._turn_id = self._child = self._reader = None
+        self._live = None
         self._interrupted, self.closed = False, False
         self.process, self.stderr = _ConnectionProcess(self), []
         self.info = {"userAgent": "FlagScale Agent private single-shot worker", **CAPABILITIES}
@@ -178,6 +184,36 @@ class FlagScaleClient:
         if isinstance(value, list):
             return [self._safe(item) for item in value[:100]]
         return value if value is None or isinstance(value, (bool, int, float)) else None
+
+    def _track(self, value):
+        """Validate one live-activity record and keep the newest in memory only."""
+        phase, iteration, beat = value.get("phase"), value.get("iteration"), value.get("heartbeat", False)
+        names = value.get("names")
+        if (phase not in ACTIVITY_PHASES or type(iteration) is not int or iteration < 0
+                or type(beat) is not bool or (names is not None and not isinstance(names, list))):
+            raise ValueError()
+        with self._lock:
+            previous = self._live
+            # A heartbeat carries no tool names; keep the ones already announced
+            # for the same phase so a long tool call stays visible.
+            same = bool(beat) and previous and previous.get("turn_id") == self._turn_id and previous["phase"] == phase
+            if phase != "tools":
+                kept = []
+            elif same:
+                kept = previous["names"]
+            else:
+                kept = [name for name in (names or [])[:100]
+                        if isinstance(name, str) and ACTIVITY_TOOL_NAME.fullmatch(name)]
+            self._live = {"phase": phase, "iteration": iteration, "turn_id": self._turn_id,
+                          "at": time.time(), "names": kept}
+
+    def live(self):
+        """Newest validated activity of the running turn, or None when no turn is active."""
+        with self._lock:
+            value = self._live
+            if not value or not self.active:
+                return None
+            return {**value, "age_sec": int(max(0.0, time.time() - value["at"]))}
 
     def _emit(self, method, params):
         try:
@@ -246,6 +282,7 @@ class FlagScaleClient:
         except OSError:
             raise SessionError("Could not start the private FlagScale worker") from None
         self._child, self._turn_id, self._interrupted = child, turn_id, False
+        self._live = None
         self._emit("turn/started", {"turn": {"id": turn_id}})
         self._reader = threading.Thread(target=self._read, args=(child, turn_id), daemon=True)
         threading.Thread(target=self._read_stderr, args=(child,), daemon=True).start()
@@ -296,6 +333,8 @@ class FlagScaleClient:
                 elif initialized and kind == "tools" and isinstance(value.get("names"), list):
                     names = [name for name in value["names"][:100] if isinstance(name, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", name)]
                     self._emit("flagscale/tools", {"names": names})
+                elif initialized and kind == "activity":
+                    self._track(value)
                 else:
                     raise ValueError()
             code = child.wait()
@@ -314,6 +353,8 @@ class FlagScaleClient:
             child.stdout.close()
         except OSError:
             pass
+        with self._lock:
+            self._live = None
         if result and isinstance(result.get("text"), str):
             self._emit("item/completed", {"item": {"type": "agentMessage", "text": result["text"]}})
         self._emit("flagscale/result", {"status": status, "stop_reason": reason, "native_session_id": native_id,
@@ -344,6 +385,7 @@ class FlagScaleClient:
     def close(self):
         with self._lock:
             self.closed, self._interrupted = True, True
+            self._live = None
             child = self._child
         if child is not None:
             self._stop(child)
@@ -557,6 +599,11 @@ class FlagScaleSessionManager(CodexSessionManager):
         with self._lock:
             row = self._session_view(self._get(session_id, include_archived=True))
             result = self._summary(row)
+            client = self._clients.get(session_id)
+        # Ask the client outside the manager lock: a starting turn holds the
+        # client lock while emitting into this manager, so the reverse order
+        # would deadlock.
+        live = client.live() if client else None
         if row.get("provider") != "flagscale":
             raise SessionError("Unknown FlagScale session")
         result.update(local_only=row.get("local_only"), flagscale_session_id=row.get("flagscale_session_id"),
@@ -604,6 +651,10 @@ class FlagScaleSessionManager(CodexSessionManager):
                     activity = text[:120] + ("…" if len(text) > 120 else "") if text else None
                     break
         result["activity"] = activity
+        # In-memory worker activity (phase, tool names, iteration, staleness). It
+        # is never persisted, so a restarted dashboard simply reports no live state.
+        if live and row["status"] in ("running", "starting"):
+            result["live"] = {name: live[name] for name in ("phase", "iteration", "names", "age_sec")}
         return result
 
     def _availability(self, public):

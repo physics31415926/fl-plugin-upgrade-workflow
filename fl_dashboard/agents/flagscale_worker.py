@@ -14,9 +14,13 @@ import os
 from pathlib import Path
 import re
 import sys
+import threading
+import time
 
 KEY_ENV = "FLFLOW_FLAGSCALE_API_KEY"
 RECORD_LIMIT = 1024 * 1024
+HEARTBEAT_SEC = 2.0
+TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,79}")
 
 
 def scrub(value, key):
@@ -160,14 +164,28 @@ def outcome(result, text, failed=False):
 
 def execute(request, key, output):
     thread_id, turn_id = request["thread_id"], request["turn_id"]
+    write_lock = threading.Lock()
+    sealed = False
 
     def emit(kind, **fields):
+        nonlocal sealed
         value = scrub({"type": kind, "thread_id": thread_id, "turn_id": turn_id, **fields}, key)
         encoded = json.dumps(value, ensure_ascii=False)
         if len(encoded.encode("utf-8")) > RECORD_LIMIT:
             raise ValueError("record size")
-        output.write(encoded + "\n")
-        output.flush()
+        with write_lock:
+            # A late heartbeat must never follow the final result record.
+            if sealed and kind != "result":
+                return
+            if kind == "result":
+                sealed = True
+            output.write(encoded + "\n")
+            output.flush()
+
+    def tool_names(calls):
+        # Arguments/results may carry raw credentials; show tool names only.
+        return [item.get("name") for item in calls if isinstance(item, dict)
+                and isinstance(item.get("name"), str) and TOOL_NAME.fullmatch(item["name"])]
 
     # Pop the credential before importing the agent or creating its Shell tool.
     os.environ.pop(KEY_ENV, None)
@@ -203,6 +221,23 @@ def execute(request, key, output):
     if not isinstance(native_id, str) or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", native_id):
         raise ValueError("invalid native session identity")
     captured = {"result": None, "failed": False}
+    live = {"phase": "starting", "iteration": 0}
+
+    def activity(phase, **fields):
+        live["phase"] = phase
+        emit("activity", phase=phase, iteration=live["iteration"], **fields)
+
+    heartbeat_stop = threading.Event()
+
+    def heartbeat():
+        # Keeps the pipe alive during long silent LLM or tool calls so the
+        # dashboard can tell "still working" from "worker died".
+        while not heartbeat_stop.wait(HEARTBEAT_SEC):
+            try:
+                emit("activity", phase=live["phase"], iteration=live["iteration"], heartbeat=True)
+            except Exception:
+                return
+
     original_turn = kernel.run_turn
 
     def run_turn(*args, **kwargs):
@@ -271,14 +306,33 @@ def execute(request, key, output):
     def tools(calls, results):
         if original_tools:
             original_tools(calls, results)
-        # Arguments/results may carry raw credentials; show tool names only.
-        names = [item.get("name") for item in calls if isinstance(item, dict)
-                 and isinstance(item.get("name"), str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", item["name"])]
+        names = tool_names(calls)
         emit("tools", names=names[:100])
+
+    original_call = getattr(kernel.deps, "call_llm_fn", None)
+    if callable(original_call):
+        def call_llm(*args, **kwargs):
+            live["iteration"] += 1
+            activity("thinking")
+            value = original_call(*args, **kwargs)
+            activity("answering")
+            return value
+        kernel.deps.call_llm_fn = call_llm
+    original_execute = getattr(kernel.deps, "execute_tools_fn", None)
+    if callable(original_execute):
+        def execute_tools(calls, *args, **kwargs):
+            # Announce the tool before it runs; the results callback only
+            # reports what already finished.
+            activity("tools", names=tool_names(calls)[:100])
+            return original_execute(calls, *args, **kwargs)
+        kernel.deps.execute_tools_fn = execute_tools
 
     kernel.deps.on_response_fn = response
     kernel.deps.on_tool_results_fn = tools
     emit("init", native_session_id=native_id)
+    activity("starting")
+    beat = threading.Thread(target=heartbeat, daemon=True)
+    beat.start()
     try:
         try:
             agent.run(single_shot_query=request["prompt"])
@@ -286,6 +340,9 @@ def execute(request, key, output):
             agent.run(request["prompt"])
     except BaseException:
         captured["failed"] = True
+    heartbeat_stop.set()
+    beat.join(1)
+    activity("finishing")
     text = agent._get_last_assistant_text()
     text = text if isinstance(text, str) else ""
     status, reason = outcome(captured["result"], text, captured["failed"])

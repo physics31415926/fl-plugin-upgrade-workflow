@@ -333,7 +333,9 @@ window.__ModuleLoader__.load({
         wfReviewNeedKey: 'Enter the operator passphrase first.',
         wfEnvReviewHint: 'This is not asking for a person to sign the probe result. The trusted device model, package expectations, and probe receipt source are not configured; add those and collect a fresh probe for automatic verification.',
         wfManualReview: 'Operator review',
-        wfEnableReview: 'Enable operator review', wfVerdict: 'Verdict', wfReviewRejected: 'Review not saved. Check the passphrase and refresh the current attempt.',
+        wfEnableReview: 'Enable operator review',
+        wfVerdict: 'Verdict',
+        wfReviewRejected: 'Review not saved. Check the passphrase and refresh the current attempt.',
         wfManualClosed: 'Operator review is disabled for this local dashboard. Start it from a trusted local terminal using the setup command in docs/DEPLOYMENT.md, then restart the controller.',
         wfReviewKey: 'Local review passphrase',
         wfReviewKeyHint: 'This passphrase is held only in this form while you submit the review; it is not saved or sent to an agent.',
@@ -771,7 +773,9 @@ window.__ModuleLoader__.load({
         wfEnvEvidence: '自动核验需提供环境探针：env <probe_id> <40位提交SHA>。回归测试不能替代环境探针。',
         wfReviewHint: '本步尚未通过。请按核验原因补充证据或检查审核配置。',
         wfManualReview: '人工核验',
-        wfEnableReview: '启用人工核验', wfVerdict: '审核结论', wfReviewRejected: '审核未保存。请核对口令并刷新当前步骤。',
+        wfEnableReview: '启用人工核验',
+        wfVerdict: '审核结论',
+        wfReviewRejected: '审核未保存。请核对口令并刷新当前步骤。',
         wfManualClosed: '人工审核服务未启用。请在可信本机终端运行 docs/DEPLOYMENT.md 中的 configure_checkpoint_review.py，并重启原控制器。审核口令不要发给 Agent 或粘贴到聊天中。',
         wfReviewKey: '本机人工审核口令',
         wfReviewKeyHint: '口令只在此表单内存中保留到本次提交结束，不保存、不回显给 Agent。',
@@ -1235,28 +1239,19 @@ window.__ModuleLoader__.load({
     .field textarea{color:var(--ink);background:var(--soft);border:1px solid var(--line);padding:8px 10px;border-radius:var(--rs);resize:vertical;}
     .drawer details{margin-top:14px;}
     .drawer summary{cursor:pointer;}
-    .checkpoint-buttons{display:flex;align-items:start;overflow-x:auto;padding:6px 16px 16px;}
-    .checkpoint-buttons button.chip{flex:1 0 84px;border:0;border-radius:0;background:transparent;padding:0;cursor:pointer;font:inherit;}
-    .checkpoint-buttons .chip.skip :is(.chip-dot,.chip-lbl){opacity:1;}
-    .checkpoint-buttons button:hover .chip-lbl,.checkpoint-buttons button[aria-expanded=true] .chip-lbl{text-decoration:underline;text-underline-offset:3px;}
-    .checkpoint-buttons button[aria-expanded=true] .chip-dot{outline:2px solid currentColor;outline-offset:2px;}
-    .checkpoint-buttons button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
-    .checkpoint-history{padding:12px 20px;border-top:1px solid var(--line);overflow-wrap:anywhere;}
+    .checkpoint-history{margin:16px 0;overflow-wrap:anywhere;}
     .checkpoint-history ol{list-style:none;padding:0;}
     .checkpoint-history li{border-top:1px solid var(--line);padding:12px 0;}
     .checkpoint-history li > div{color:var(--muted);font-size:12px;}
     .checkpoint-history li > p{white-space:pre-wrap;}
+    .checkpoint-history fieldset{margin:8px 0;border:1px solid var(--line);border-radius:var(--rs);}
     .run-list{display:grid;gap:12px;}
     .run-item{min-width:0;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow);overflow:hidden;}
-    .run-toggle{border:0;display:block;width:100%;padding:16px 20px 18px;cursor:pointer;text-align:left;color:var(--ink);background:transparent;}
-    .run-toggle:hover,.run-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--a-soft) 28%,var(--panel));}
-    .run-toggle:focus-visible{outline-offset:-3px;}
-    .run-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;margin-bottom:16px;}
+    .run-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;padding:16px 20px 12px;}
     .run-top strong{font-size:15px;font-weight:650;}
-    .run-step{display:block;margin-bottom:12px;overflow-wrap:anywhere;}
     .run-more{display:flex;gap:6px;align-items:center;margin-left:auto;color:var(--accent);font-size:12px;}
     .run-more::after{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:-3px 3px 0;}
-    .run-toggle[aria-expanded=true] .run-more::after{transform:rotate(225deg);margin-top:3px;}
+    .run-more[aria-expanded=true]::after{transform:rotate(225deg);margin-top:3px;}
     .run-item .drawer{margin:0;padding:18px 20px;border-width:1px 0 0;border-radius:0;}
     .run-item .drawer[hidden]{display:none;}
     .run-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
@@ -1266,25 +1261,23 @@ window.__ModuleLoader__.load({
     .run-metrics .stat{display:flex;align-items:center;flex-direction:row-reverse;gap:4px;padding:0;background:none;box-shadow:none;min-width:0;flex:none;border:none;}
     .run-metrics .stat-val{font-size:13px;}
     .run-metrics .stat-lbl{font-size:12px;margin:0;white-space:nowrap;}
-    .run-toggle .chips{display:flex;align-items:start;justify-content:space-between;}
-    :is(.run-toggle,.checkpoint-buttons) .chip{flex:1;min-width:0;gap:7px;position:relative;}
-    .run-toggle .chip-conn{display:none;}
-    :is(.run-toggle,.checkpoint-buttons) .chip:not(:last-child)::before{content:"";position:absolute;height:2px;top:13px;left:50%;width:100%;background:var(--line);pointer-events:none;}
-    :is(.run-toggle,.checkpoint-buttons) .chip.done::before{background:var(--ok);}
-    :is(.run-toggle,.checkpoint-buttons) .chip-dot{position:relative;width:28px;height:28px;opacity:1;font-size:12px;border-width:1px;font-weight:650;box-shadow:0 0 0 5px var(--panel);color:var(--muted);z-index:1;}
-    :is(.run-toggle,.checkpoint-buttons) .chip-lbl{max-width:none;white-space:normal;overflow-wrap:anywhere;opacity:1;line-height:1.45;font-size:12px;padding:0 3px;}
-    :is(.run-toggle,.checkpoint-buttons) .chip.active .chip-dot{background:var(--a-soft);color:var(--accent);border-color:var(--accent);}
-    :is(.run-toggle,.checkpoint-buttons) .chip.review .chip-dot{background:var(--warn-bg);color:var(--warn);border-color:var(--warn);}
-    :is(.run-toggle,.checkpoint-buttons) .chip.review .chip-lbl{color:var(--warn);font-weight:650;}
-    :is(.run-toggle,.checkpoint-buttons) .chip.done .chip-dot{color:var(--ok);}
-    :is(.run-toggle,.checkpoint-buttons) .chip.fail .chip-dot{color:var(--err);}
+    .checkpoint-buttons{display:flex;align-items:stretch;flex-wrap:nowrap;gap:0;padding:0 20px 16px;}
+    .checkpoint-buttons .chip{position:relative;flex:1 1 0;min-width:0;gap:7px;padding:4px 2px;border:0;background:transparent;font:inherit;cursor:pointer;}
+    .checkpoint-buttons .step-link{position:absolute;pointer-events:none;left:50%;top:17px;width:100%;height:2px;background:var(--line);}
+    .checkpoint-buttons .done .step-link{background:var(--ok);}
+    .checkpoint-buttons .chip:hover .chip-lbl,.checkpoint-buttons .chip[aria-expanded=true] .chip-lbl{text-decoration:underline;text-underline-offset:3px;}
+    .checkpoint-buttons .chip[aria-expanded=true] .chip-dot{outline:2px solid var(--accent);outline-offset:2px;}
+    .checkpoint-buttons .chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+    .checkpoint-buttons .chip-dot{position:relative;z-index:1;flex:none;width:28px;height:28px;opacity:1;font-size:12px;border-width:1px;box-shadow:0 0 0 4px var(--panel);}
+    .checkpoint-buttons .chip-lbl{max-width:none;white-space:normal;overflow-wrap:anywhere;opacity:1;line-height:1.45;font-size:12px;}
+    .checkpoint-buttons .chip.active .chip-dot{background:#315bdb;color:white;border-color:#315bdb;}
+    .checkpoint-buttons .chip.review .chip-dot{background:var(--warn-bg);color:var(--warn);border-color:var(--warn);}
+    .checkpoint-buttons .chip.review .chip-lbl{color:var(--warn);font-weight:650;}
     @container (max-width:720px){
-      .run-toggle{padding:14px;}
-      .run-toggle .chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
-      .run-toggle .chip{flex-direction:row;gap:4px;}
-      .run-toggle .chip-lbl{text-align:left;}
-      .run-toggle .chip-dot{flex-shrink:0;width:23px;height:23px;}
-      .run-toggle .chip:not(:last-child)::before{display:none;}
+      .checkpoint-buttons{padding:0 14px 14px;flex-direction:column;}
+      .checkpoint-buttons .chip{flex:auto;flex-direction:row;align-items:flex-start;gap:10px;padding:6px 4px;}
+      .checkpoint-buttons .step-link{left:17px;top:20px;width:2px;height:100%;}
+      .checkpoint-buttons .chip-lbl{text-align:left;}
       .run-metrics .refresh-ts{display:none;}
     }
 }`

@@ -188,12 +188,40 @@ export function SessionIndex({ active = true }) {
     </>
   );
 }
-function History({ items }) {
+const PHASES = {
+  starting: '正在启动 FlagScale…',
+  thinking: '模型正在思考',
+  answering: '模型正在整理回答',
+  tools: '正在调用工具',
+  finishing: '正在收尾本轮',
+};
+function age(sec) {
+  if (sec < 60) return sec + ' 秒';
+  return Math.floor(sec / 60) + ' 分 ' + (sec % 60) + ' 秒';
+}
+function Live({ live }) {
+  // A stale heartbeat means the worker stopped reporting; say so instead of
+  // showing a pulsing indicator that would otherwise look like progress.
+  const stale = live.age_sec > 6;
+  const text = (PHASES[live.phase] || '正在执行') + (live.names?.length ? '：' + live.names.join(' · ') : '');
+  return (
+    <article className={'fs-message live' + (stale ? ' stale' : '')} id="fs-live" role="status" aria-live="polite">
+      <small>
+        FlagScale{live.iteration > 0 ? ' · 第 ' + live.iteration + ' 轮' : ''} · {stale ? '已 ' + age(live.age_sec) + ' 无新进展' : '已运行 ' + age(live.age_sec)}
+      </small>
+      <p>
+        <span className="fs-dot" aria-hidden="true" />
+        {text}
+      </p>
+    </article>
+  );
+}
+function History({ items, live }) {
   const ref = useRef(null),
     follow = useRef(true);
   useLayoutEffect(() => {
     if (follow.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [items]);
+  }, [items, live]);
   return (
     <div
       ref={ref}
@@ -215,7 +243,8 @@ function History({ items }) {
           <p>{m.text}</p>
         </article>
       ))}
-      {!items?.length && <p className="fs-meta">暂无消息</p>}
+      {live && <Live live={live} />}
+      {!items?.length && !live && <p className="fs-meta">暂无消息</p>}
     </div>
   );
 }
@@ -228,7 +257,9 @@ export function Conversation({ id, project, onSettings, verifiedModel }) {
     [error, setError] = useState(false);
   const lock = useRef(false),
     loading = useRef(false),
-    revision = useRef(0);
+    revision = useRef(0),
+    running = useRef(false);
+  running.current = ['starting', 'running'].includes(row?.status);
   const load = useCallback(async () => {
     if (lock.current || loading.current) return;
     const rev = ++revision.current;
@@ -249,9 +280,13 @@ export function Conversation({ id, project, onSettings, verifiedModel }) {
   }, [id, project]);
   useEffect(() => {
     load();
+    let ticks = 0;
     const timer = setInterval(() => {
-      if (!document.hidden) load();
-    }, 3000);
+      // Idle sessions change rarely; a running turn reports live activity, so
+      // poll it every second to keep the phase and elapsed time current.
+      ticks += 1;
+      if (!document.hidden && (running.current || ticks % 3 === 0)) load();
+    }, 1000);
     return () => {
       clearInterval(timer);
       revision.current++;
@@ -317,12 +352,12 @@ export function Conversation({ id, project, onSettings, verifiedModel }) {
           .filter(Boolean)
           .join(' · ')}
       </div>
-      {row?.activity && (
+      {row?.activity && !row?.live && (
         <div className="fs-meta" id="fs-activity" role="status">
           {row.activity}
         </div>
       )}
-      <History items={row?.messages} />
+      <History items={row?.messages} live={row?.live} />
       <Notice error={error}>{feedback}</Notice>
       {row?.archived ? (
         <p className="fs-meta">已归档，仅可查看历史消息。恢复后可继续对话，不会自动执行任务。</p>

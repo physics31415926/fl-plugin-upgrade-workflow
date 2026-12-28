@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -60,11 +61,17 @@ class History:
 class AgentKernel:
     def __init__(self, agent):
         self.agent = agent
-        self.deps = SimpleNamespace(on_response_fn=None, on_tool_results_fn=None)
+        self.deps = SimpleNamespace(on_response_fn=None, on_tool_results_fn=None,
+                                    call_llm_fn=lambda messages, system=None: 'fixture',
+                                    execute_tools_fn=lambda calls: [{'content': 'ok'}])
     def run_turn(self):
         a = self.agent
         if a.prompt == 'slow':
             time.sleep(20)
+        if self.deps.call_llm_fn:
+            self.deps.call_llm_fn([], '')
+        if self.deps.execute_tools_fn:
+            self.deps.execute_tools_fn([{'name': 'Shell', 'arguments': {'secret': a.config.api_key}}])
         if a.prompt == 'exception':
             raise RuntimeError(a.config.api_key)
         endings = {'need':'[NEED_USER_INPUT]', 'inverted':'[TASK_COMPLETE] quoted before [NEED_USER_INPUT]',
@@ -337,6 +344,48 @@ class WorkerIntegrationTest(unittest.TestCase):
         with self.assertRaises(SessionError): self.run_turn("complete")
         self.assertEqual(self.commands,[])
 
+    def test_live_activity_stays_in_memory_and_clears_when_the_turn_ends(self):
+        self.client.request("turn/start", {"threadId": self.thread, "input": [{"type": "text", "text": "slow"}]})
+        phases = set()
+        deadline = time.time() + 8
+        while time.time() < deadline and self.client.active:
+            value = self.client.live()
+            if value:
+                phases.add(value["phase"])
+                self.assertNotIn(DUMMY_KEY, json.dumps(value))
+            time.sleep(0.1)
+        # The worker announces the phase right after init and keeps it fresh
+        # with heartbeats while the native turn blocks.
+        self.assertIn("starting", phases)
+        self.client.request("turn/interrupt", {"threadId": self.thread, "turnId": self.client._turn_id})
+        self.client._reader.join(6)
+        self.assertIsNone(self.client.live())
+        # Activity is a display hint only: it never reaches the session events.
+        self.assertNotIn("activity", json.dumps(self.events))
+
+    def test_live_activity_validation_rejects_unknown_shapes_and_keeps_tool_names(self):
+        client = self.client
+        client._turn_id = "t" * 32
+        for invalid in ({"phase": "bogus", "iteration": 0},
+                        {"phase": "thinking", "iteration": True},
+                        {"phase": "thinking", "iteration": -1},
+                        {"phase": "thinking", "iteration": 0, "heartbeat": 1},
+                        {"phase": "thinking", "iteration": 0, "names": "Shell"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                client._track(invalid)
+        self.assertIsNone(client._live)
+        client._track({"phase": "tools", "iteration": 2, "names": ["Shell", DUMMY_KEY, "bad name", 5]})
+        self.assertEqual(client._live["names"], ["Shell"])
+        # A heartbeat carries no names; a long tool call must stay visible.
+        client._track({"phase": "tools", "iteration": 2, "heartbeat": True})
+        self.assertEqual(client._live["names"], ["Shell"])
+        client._track({"phase": "thinking", "iteration": 3})
+        self.assertEqual(client._live["names"], [])
+        client._track({"phase": "tools", "iteration": 3, "heartbeat": True})
+        self.assertEqual(client._live["names"], [])
+        # No reader thread is running, so nothing is reported as live.
+        self.assertIsNone(client.live())
+
     def test_availability_imports_only_without_agent_or_api(self):
         explicit = flagscale_availability(sys.executable, agent_path=str(self.package))
         self.assertTrue(explicit["available"])
@@ -373,10 +422,13 @@ def emit(type, **kwargs):
 if kind=='missing': sys.exit(0)
 if kind=='bad-json':
     print('not json'); sys.exit(0)
+if kind=='early-activity': emit('activity',phase='thinking',iteration=0)
 emit('init',native_session_id='1234abcd')
 if kind=='wrong-id':
     request['thread_id']='wrong'
 if kind=='duplicate-init': emit('init',native_session_id='1234abcd')
+if kind=='bad-activity': emit('activity',phase='bogus',iteration=0)
+if kind=='activity': emit('activity',phase='tools',iteration=1,names=['Shell'])
 if kind=='invalid-success': emit('result',status='completed',stop_reason='iteration_limit',native_session_id='1234abcd')
 else: emit('result',status='completed',stop_reason='task_complete',native_session_id='1234abcd')
 if kind=='duplicate-result': emit('result',status='completed',stop_reason='task_complete',native_session_id='1234abcd')
@@ -399,6 +451,23 @@ class ProtocolTest(unittest.TestCase):
                         client.request("turn/start",{"threadId":thread,"input":[{"type":"text","text":kind}]})
                         client._reader.join(5)
                         self.assertEqual(events[-1]["params"]["turn"]["status"],"failed")
+                    finally: client.close()
+
+    def test_activity_records_are_validated_and_never_replace_the_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); worktree=root/"worktree"; worktree.mkdir()
+            worker=root/"fixture.py"; worker.write_text(PROTOCOL)
+            store=store_at(root/"settings"); store.update({"api_key":DUMMY_KEY})
+            for kind, status in (("bad-activity","failed"),("early-activity","failed"),("activity","completed")):
+                with self.subTest(kind=kind):
+                    events=[]
+                    client=FlagScaleClient(sys.executable,worktree,events.append,settings=store.runtime(),state_dir=root/"state",worker_path=worker)
+                    try:
+                        thread=client.request("thread/start",{})["thread"]["id"]
+                        client.request("turn/start",{"threadId":thread,"input":[{"type":"text","text":kind}]})
+                        client._reader.join(5)
+                        self.assertEqual(events[-1]["params"]["turn"]["status"],status)
+                        self.assertIsNone(client.live())
                     finally: client.close()
 
 
@@ -811,6 +880,28 @@ def get_provider(provider, model, key, base, tokens):
         self.settle(session["id"])
         self.assertIn("first user requirement",self.prompts[-1])
         self.assertIn("second user requirement",self.prompts[-1])
+
+    def test_conversation_reports_live_activity_only_while_a_turn_runs(self):
+        session=self.manager.create(self.payload)
+        sid=session["id"]
+        self.manager._launch(sid,"slow")
+        seen=None
+        deadline=time.time()+10
+        while time.time()<deadline and not seen:
+            seen=self.manager.conversation(sid).get("live")
+            if not seen: time.sleep(0.1)
+        self.assertIsNotNone(seen,"a running turn must report live activity")
+        self.assertLessEqual(set(seen),{"phase","iteration","names","age_sec"})
+        self.assertIn(seen["phase"],{"starting","thinking","answering","tools","finishing"})
+        self.assertIsInstance(seen["iteration"],int)
+        self.assertIsInstance(seen["age_sec"],int)
+        self.assertNotIn(DUMMY_KEY,json.dumps(seen))
+        # Live activity is a display hint: it is never persisted.
+        for file in self.manager.root.rglob("*.json*"):
+            self.assertNotIn('"live"',file.read_text(encoding="utf-8"))
+        self.manager.interrupt(sid)
+        self.settle(sid)
+        self.assertNotIn("live",self.manager.conversation(sid))
 
     def test_waiting_input_projection_never_exposes_a_freed_machine_lease(self):
         session=self.manager.create(self.payload)

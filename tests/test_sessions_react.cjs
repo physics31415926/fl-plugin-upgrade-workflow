@@ -128,6 +128,62 @@ test('send uses trimmed scoped payload, clears successful input and exposes inte
   assert.equal(p.$('#fs-send').disabled, true);
   assert.equal(p.$('#fs-history p').textContent, 'hello');
 });
+test('a running turn shows what the agent is doing, and a stale heartbeat stops claiming progress', async (t) => {
+  let row = {
+    id,
+    title: 'Live',
+    can_send: false,
+    can_archive: false,
+    can_delete: false,
+    status: 'running',
+    activity: '调用工具：Shell',
+    messages: [{ role: 'user', text: 'run' }],
+    live: { phase: 'thinking', iteration: 2, names: [], age_sec: 1 },
+  };
+  const polls = new Map();
+  const p = page(t, `?project=p&session=${id}`, () => row, { polls });
+  const live = await wait(() => p.$('#fs-live'));
+  // The persisted activity hint steps aside while live state is available.
+  assert.equal(p.$('#fs-activity'), null);
+  assert.equal(live.getAttribute('role'), 'status');
+  assert.match(live.textContent, /模型正在思考/);
+  assert.match(live.textContent, /第 2 轮/);
+  assert.match(live.textContent, /已运行 1 秒/);
+  assert.equal(live.className.includes('stale'), false);
+  assert.equal(p.$('#fs-live .fs-dot') !== null, true);
+  // The message log is not confused with the live row.
+  assert.equal(p.doc.querySelectorAll('#fs-history .fs-message:not(.live)').length, 1);
+
+  row = { ...row, live: { phase: 'tools', iteration: 2, names: ['Shell', 'Read'], age_sec: 2 } };
+  await polls.get(1000)();
+  await wait(() => p.$('#fs-live')?.textContent.includes('Shell · Read'));
+  assert.match(p.$('#fs-live').textContent, /正在调用工具/);
+
+  row = { ...row, live: { phase: 'tools', iteration: 2, names: ['Shell'], age_sec: 42 } };
+  await polls.get(1000)();
+  await wait(() => p.$('#fs-live')?.className.includes('stale'));
+  assert.match(p.$('#fs-live').textContent, /已 42 秒 无新进展/);
+
+  // Ending the turn removes the live row and restores the persisted hint.
+  row = { ...row, status: 'waiting_input', can_send: true, live: undefined };
+  await polls.get(1000)();
+  await wait(() => !p.$('#fs-live'));
+  assert.equal(p.$('#fs-activity').textContent, '调用工具：Shell');
+  assert.equal(p.calls.every((c) => c.url.pathname === sessionPath), true);
+});
+test('a running turn without live state still shows the persisted activity hint', async (t) => {
+  const p = page(t, `?project=p&session=${id}`, () => ({
+    id,
+    title: 'No live',
+    can_send: false,
+    status: 'running',
+    activity: '调用工具：Shell',
+    messages: [],
+  }));
+  await wait(() => p.$('#fs-activity'));
+  assert.equal(p.$('#fs-live'), null);
+  assert.equal(p.$('#fs-activity').textContent, '调用工具：Shell');
+});
 test('workflow shows only an explicitly reported step, not accepted earlier steps', async (t) => {
   const steps = ['环境准备', '版本基线', '差异分析'];
   const rows = [null, {current: 2, total: 3, label: '版本基线'}, {current: 3, total: 3, label: '版本基线'}];
