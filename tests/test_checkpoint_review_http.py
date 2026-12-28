@@ -66,11 +66,13 @@ class CheckpointReviewHTTPTests(unittest.TestCase):
                 gate = request('/api/workflow-runs')[1]['runs'][0]['checkpoint_gate']
                 self.assertEqual((gate['blocked'], gate['step'], gate['status']), (True, 1, 'reported'))
                 user = dict(run_id=run_id, step=1, attempt=1, confirmed=True, review_key=key, status='verified')
-                for extra in [{}, {'Origin': 'https://not-local.invalid'}, {'Origin': origin, 'X-FL-Harness': 'local-client'}]:
+                for extra in [{}, {'Origin': 'https://not-local.invalid'},
+                              {'Origin': origin, 'X-FL-Harness': 'local-client', 'X-FL-Operator-UI': 'checkpoint'}]:
                     self.assertEqual(request(review, user, **extra)[0], 403)
-                self.assertEqual(request(review, {**user, 'review_key': 'wrong'}, Origin=origin)[0], 403)
-                self.assertEqual(request(review, {**user, 'confirmed': False}, Origin=origin)[0], 400)
-                self.assertEqual(request(review, user, Origin=origin)[1]['checkpoint']['status'], 'verified')
+                operator_ui = {'Origin': origin, 'X-FL-Operator-UI': 'checkpoint'}
+                self.assertEqual(request(review, {**user, 'review_key': 'wrong'}, **operator_ui)[0], 403)
+                self.assertEqual(request(review, {**user, 'confirmed': False}, **operator_ui)[0], 400)
+                self.assertEqual(request(review, user, **operator_ui)[1]['checkpoint']['status'], 'verified')
                 self.assertEqual(request(ctrl, enter_second, **host)[1]['step_progress']['current'], 2)
                 snapshot = request('/api/workflow-runs')[1]
                 self.assertTrue(snapshot['checkpoint_review_enabled'])

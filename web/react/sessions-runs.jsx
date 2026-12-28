@@ -23,8 +23,10 @@ function Meta({ fields }) {
     </dl>
   );
 }
-function CheckpointReview({ run, entry, reload }) {
+function CheckpointReview({ run, entry, reload, onReviewed }) {
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+  const retry = entry.status === 'verified';
+  const [verdict, setVerdict] = useState(retry ? 'verified' : '');
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
@@ -32,26 +34,37 @@ function CheckpointReview({ run, entry, reload }) {
     if (!form.reportValidity()) return;
     const body = { run_id: run.run_id, step: entry.step, attempt: entry.attempt,
       status: fields.verdict.value, confirmed: fields.confirmed.checked, review_key: fields.secret.value };
+    if (body.status === 'verified' && (retry || fields.continue_after?.checked)) body.continue_after = true;
     fields.secret.value = '';
     setBusy(true);
     setMessage('');
     try {
-      await post('/api/workflow-checkpoint-review', run.project_id, body);
+      // The endpoint only accepts an explicit operator-UI request; a plain page
+      // POST (or any Harness client) must not be able to sign a checkpoint.
+      const result = await request(scoped('/api/workflow-checkpoint-review', run.project_id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-FL-Operator-UI': 'checkpoint' },
+        body: JSON.stringify(body),
+      });
+      const continuation = { queued:'已登记原会话续跑请求，尚未确认执行。', already_active:'原会话正在运行，未重复派发。',
+        awaiting_scope:'仍需单独确认模型测试范围，未续跑。', finished:'已无后续步骤。', offline:'Harness 离线，未续跑。',
+        unavailable:'原会话当前不可续跑。', review_only:'仅记录核验结果，未续跑。', already_requested:'已有续跑请求，未重复派发。' };
+      onReviewed(`第 ${entry.step} 步 · 第 ${entry.attempt} 次：${body.status === 'verified' ? '人工审核通过。' : '已记录核验失败。'}${body.continue_after ? (continuation[result?.continuation?.state] || '未确认续跑，请检查原会话。') : '未发送续跑请求。'}`);
       await reload();
     } catch (err) { setMessage(err.message); }
     finally { setBusy(false); }
   }
-  return <details><summary>人工核验本次上报</summary>
-    <form onSubmit={submit} autoComplete="off"><fieldset disabled={busy}>
-      <legend>第 {entry.step} 步 · 第 {entry.attempt} 次尝试</legend>
+  return <form onSubmit={submit} autoComplete="off"><fieldset disabled={busy}>
+      <legend>人工审核 · 第 {entry.step} 步 · 第 {entry.attempt} 次尝试</legend>
+      <p>单独审核不会唤醒空闲会话或授权后续模型测试。证据不足时请先补证，不要代签通过。</p>
       <label><input name="confirmed" type="checkbox" required /> 我已独立检查本次尝试的原始证据</label>
-      <div className="field"><label>核验结论 <select name="verdict" defaultValue="" required>
+      <div className="field"><label>核验结论 <select name="verdict" value={verdict} onChange={e => setVerdict(e.target.value)} required disabled={retry}>
         <option value="" disabled>选择结论</option><option value="verified">通过</option><option value="failed">失败</option>
       </select></label></div>
       <div className="field"><label>本机审核密钥 <input name="secret" type="password" autoComplete="off" required /></label></div>
-      <button className="btn small" type="submit">{busy ? '提交中…' : '提交人工核验'}</button>
-    </fieldset></form><Notice error>{message}</Notice>
-  </details>;
+      {!retry && verdict === 'verified' && run.executor === 'harness' && run.session && <label><input type="checkbox" name="continue_after"/> 同时请求原 Harness 会话继续（不新建任务，不替代模型测试授权）</label>}
+      <button className="btn" type="submit" disabled={busy || !verdict}>{busy ? '提交中…' : retry ? '请求原会话继续' : verdict === 'failed' ? '记录审核失败，保持阻塞' : verdict === 'verified' ? '审核通过，允许继续' : '请选择审核结论'}</button>
+    </fieldset><Notice error>{message}</Notice></form>;
 }
 function CheckpointPreview({ run, c }) {
   const [busy, setBusy] = useState(false), [result, setResult] = useState(null), [error, setError] = useState('');
@@ -88,7 +101,7 @@ function PastCheckpoint({ c, autoAttempts, previewRun }) {
     {open && <pre>{c.evidence || '未提供'}</pre>}
   </li>;
 }
-function CheckpointStep({ run, entries, enabled, previewEnabled, reload }) {
+function CheckpointStep({ run, entries, enabled, previewEnabled, reload, onReviewed }) {
   const c = entries.at(-1);
   const autoAttempts = new Set(entries.filter(entry => entry.source === 'auto').map(entry => entry.attempt));
   const reviewed = new Set(entries.filter(entry => entry.source !== 'agent').map(entry => entry.attempt));
@@ -101,14 +114,17 @@ function CheckpointStep({ run, entries, enabled, previewEnabled, reload }) {
     <p>摘要：{c.summary || '未提供'}</p>
     <pre>{c.evidence || '未提供'}</pre>
       {enabled && !stale && c.status === 'reported' && (priorGate ?
-        <p>请先核验第 {run.checkpoint_gate.step} 步，再审核本步。</p> : <CheckpointReview run={run} entry={c} reload={reload}/>)}
+        <p>请先核验第 {run.checkpoint_gate.step} 步，再审核本步。</p> : <CheckpointReview run={run} entry={c} reload={reload} onReviewed={onReviewed}/>)}
       {entries.length > 1 && <><h4>本步历史</h4><ol>{entries.slice(0, -1).reverse().map(entry =>
         <PastCheckpoint key={`${entry.attempt}/${entry.source}/${entry.status}`} c={entry} autoAttempts={autoAttempts} previewRun={previewRun(entry)}/>)}</ol></>}
-    {c.status === 'reported' && <p>{!enabled && '此页面仅供查看。'}本步尚未通过。请按核验原因补充证据或检查审核配置。</p>}
+    {c.status === 'reported' && <p>{!enabled && <>此页面仅供查看，无法提交人工审核。如需启用，请由操作员在可信本机终端运行 <code>python -I scripts/configure_checkpoint_review.py</code> 并按提示完成配置。不要在对话中输入审核口令。 </>}本步尚未通过。请按核验原因补充证据或检查审核配置。</p>}
+    {c.source === 'operator' && !stale && c.status === 'verified' && <p>本次人工审核已通过，允许继续。审核不会自动恢复会话；如会话空闲，请打开原会话继续。</p>}
+    {enabled && c.source === 'operator' && !stale && !priorGate && c.status === 'verified' && run.executor === 'harness' && run.session && run.status === 'idle' && c.step < (run.steps?.length || 0) && run.checkpoint_gate?.step === c.step + 1 && <CheckpointReview run={run} entry={c} reload={reload} onReviewed={onReviewed}/>}
   </div>;
 }
 export function CheckpointButtons({ run, enabled, previewEnabled, reload, selected, onSelect }) {
   const id = React.useId(), groups = new Map();
+  const [receipt, setReceipt] = useState(null);
   for (const c of checkpoints(run)) {
     if (!groups.has(c.step)) groups.set(c.step, []);
     groups.get(c.step).push(c);
@@ -131,12 +147,13 @@ export function CheckpointButtons({ run, enabled, previewEnabled, reload, select
       </button>)}
     </div>
     {current && <section key={current.key} className="drawer checkpoint-history" id={`${id}-panel`} aria-labelledby={`${id}-${current.step}`}>
-      {current.entries.length ? <CheckpointStep run={run} entries={current.entries} enabled={enabled} previewEnabled={previewEnabled} reload={reload}/> :
+      {current.entries.length ? <CheckpointStep run={run} entries={current.entries} enabled={enabled} previewEnabled={previewEnabled} reload={reload} onReviewed={text => setReceipt({run:keyFor(run),text})}/> :
         <><strong>第 {current.step} 步 · {current.label}</strong><p>本步骤暂无检查点记录。</p></>}
       {current.label === '环境准备' && <p>自动核验需提供环境探针：<code>env &lt;probe_id&gt; &lt;40位提交SHA&gt;</code>。回归测试不能替代环境探针。</p>}
       {current.method === 'AI 辅助审核' && <p>请提供 <code>review &lt;40位基线SHA&gt; &lt;40位候选SHA&gt;</code>。{current.label === '复现定位' && '复现定位还需独立实测证据。'}AI 审核通过后无需人工再次确认。</p>}
       {current.label === '新版本支持模型测试' && <p>请先由人工授权模型和测试范围；授权不代表测试通过。</p>}
     </section>}
+    {receipt?.run === keyFor(run) && <p role="status">{receipt.text}</p>}
   </>;
 }
 function AgentDetail({ run, online, reload, scope, setScope }) {

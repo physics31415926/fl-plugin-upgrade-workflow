@@ -951,6 +951,28 @@ test('workflow execution targets one real session or one dashboard task, never b
   assert.deepEqual(calls, [['create', 'project-ws'], ['saved', 'new']])
 })
 
+test('checkpoint continuation prompts only the idle original workspace member with the delivery key', async t => {
+  const calls = [], reports = [], member = { running: false }
+  const services = {
+    workspaces: { list: { getSnapshot: () => ({ items: [{workspaceId:'repo',sessionIds:['s']}], archivedSessionIds:[] }) } },
+    sessions: { list: { getSnapshot: () => ({byId:{s:member}}) }, using: async (id, _, fn) => fn({ready: Promise.resolve({session:{
+      prompt: async (content, mode, unused, key) => { calls.push([id, content[0].text, mode, key]); return {ok:true,value:{accepted:true}} },
+    }})}) },
+  }
+  const ctx = { get: k => services[k] }
+  t.mock.method(sandbox, 'fetch', async (url, init) => {
+    if (url.endsWith('/repos')) return {ok:true,text:async()=>JSON.stringify({repos:[{project:'vllm',workspace:'repo'}]})}
+    reports.push(JSON.parse(init.body).state)
+    return {ok:true,text:async()=>'{}'}
+  })
+  const cmd = {action:'continue',project:'vllm',session:'s',run_id:'run',ticket:'ticket',prompt:'Next checkpoint'}
+  await probe.deliver(ctx,cmd)
+  member.running = true
+  await assert.rejects(probe.deliver(ctx,cmd), /busy/)
+  assert.deepEqual(calls,[['s','Next checkpoint','queue','ticket']])
+  assert.deepEqual(reports,['accepted','failed'])
+})
+
 test('reopening uses the exact workspace member and excludes archived or unrelated sessions', t => {
   const opened = []
   const services = {

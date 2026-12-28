@@ -473,6 +473,7 @@ function callUpstream(port, method, path, body, timeoutMs = UPSTREAM_TIMEOUT_MS)
       headers['Origin'] = `http://127.0.0.1:${port}`
       headers['Sec-Fetch-Site'] = 'same-origin'
       if (path.startsWith('/api/workflow-control?')) headers['X-FL-Harness'] = 'local-client'
+      if (path.startsWith('/api/workflow-checkpoint-review?')) headers['X-FL-Operator-UI'] = 'checkpoint'
     }
     const req = httpRequest(
       { host: '127.0.0.1', port, path, method, headers, timeout: timeoutMs },
@@ -880,6 +881,7 @@ function workflowRows(body, project) {
     return { blocked: true, step: g.step, label: g.label, status: g.status }
   }
   return body.runs.filter(run => run?.project_id === project).map(run => ({
+    checkpoint_review_enabled: body.checkpoint_review_enabled === true,
     id: token(String(run.run_id ?? '')),
     status: token(run.status) || 'idle',
     phase: token(run.phase),
@@ -2434,6 +2436,41 @@ export function apply(ctx, rawConfig) {
       ).replace(/^\/+|\/+$/g, '')
 
       try {
+        if (req.method === 'POST' && action === 'workflow-checkpoint-review') {
+          const data = JSON.parse(await readBody(req))
+          const project = scalar(data?.project)
+          if (!project || !/^[a-z][a-z0-9_-]{0,63}$/.test(project) ||
+              !/^[a-f0-9]{32}$/.test(data?.run_id) || !Number.isSafeInteger(data?.step) || data.step < 1 ||
+              !Number.isSafeInteger(data?.attempt) || data.attempt < 1 || data.attempt > 100 ||
+              !['verified', 'failed'].includes(data?.status) || data.confirmed !== true ||
+              (data.continue_after !== undefined && typeof data.continue_after !== 'boolean') ||
+              (data.continue_after === true && data.status !== 'verified') ||
+              typeof data.review_key !== 'string' || data.review_key.length < 16 || data.review_key.length > 512) {
+            sendJson(res, 400, { error: 'Invalid local checkpoint review' }); return
+          }
+          if (!current && !adopted && !(await syncAdoption())) {
+            sendJson(res, 503, { error: 'dashboard is not running' }); return
+          }
+          const payload = { ...data }
+          const reply = await callUpstream(config.port, 'POST',
+            '/api/workflow-checkpoint-review?project=' + encodeURIComponent(project), JSON.stringify(payload))
+          const value = JSON.parse(reply.text)
+          const checkpoint = value?.checkpoint
+          if (reply.status === 200 && value?.ok === true && Number.isSafeInteger(checkpoint?.step) &&
+              checkpoint.step === data.step && checkpoint.attempt === data.attempt &&
+              ['verified', 'failed'].includes(checkpoint.status)) {
+            const c = { step: checkpoint.step, attempt: checkpoint.attempt, status: checkpoint.status }
+            let continuation
+            if (value.continuation && ['queued', 'already_requested', 'already_active', 'review_only',
+              'awaiting_scope', 'finished', 'offline', 'unavailable'].includes(value.continuation.state)) {
+              continuation = { state: value.continuation.state,
+                ...(Number.isSafeInteger(value.continuation.step) && value.continuation.step > 0
+                  ? { step: value.continuation.step } : {}) }
+            }
+            sendJson(res, 200, { ok: true, checkpoint: c, ...(continuation ? { continuation } : {}) }); return
+          }
+          sendJson(res, reply.status, { error: redactText(value?.error, 240) || 'Checkpoint review was not accepted' }); return
+        }
         if (req.method === 'POST' && action === 'workflow-control') {
           const data = JSON.parse(await readBody(req))
           const project = scalar(data?.project)

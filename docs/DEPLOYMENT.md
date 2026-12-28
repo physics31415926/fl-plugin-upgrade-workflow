@@ -59,7 +59,13 @@ python -B scripts/preview_checkpoints.py --projects <项目配置文件> --state
 $env:FL_CHECKPOINT_REVIEW_KEY_SHA256 = python -c "import getpass,hashlib; print(hashlib.sha256(getpass.getpass('Checkpoint review key: ').encode()).hexdigest())"
 ```
 
-从该终端按原配置启动看板；已运行的服务不会读取后来设置的环境变量。在私有网页展开相应步骤，独立检查证据后再提交核验结果。核验本身不会启动任务；局域网分享页没有审核入口。
+从该终端按原配置启动看板；已运行的服务不会读取后来设置的环境变量。也可以在维护窗口停止原控制进程，在**可信本机交互终端**用下列命令代替原来的 `serve` 启动命令，保留所有原 `serve` 参数。脚本两次隐藏输入口令，只将摘要交给新进程，不保存口令、不更改机器范围的环境变量，也不会批准任何检查点。不要并行启动第二个控制器。
+
+```text
+python -I scripts/configure_checkpoint_review.py --projects-config <原项目配置> <其他原serve参数>
+```
+
+在私有网页展开相应步骤，核对独立证据后提交结果。单纯放行不表示会话已恢复；如选择继续，仍以工作台显示的派发及会话状态为准。局域网分享页没有审核入口。
 
 ## 首次配置
 

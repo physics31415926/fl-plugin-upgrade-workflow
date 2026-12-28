@@ -51,6 +51,7 @@ function page(t, url, api, { polls } = {}) {
     const call = {
       url: new URL(path, w.location),
       method: opts.method || 'GET',
+      headers: opts.headers || {},
       body: opts.body && JSON.parse(opts.body),
     };
     calls.push(call);
@@ -171,6 +172,7 @@ test('checkpoint history is append-only in the view; only the latest reported at
   assert.equal(p.$('.checkpoint-history'), null);
   steps[0].click();
   await wait(() => p.$('.checkpoint-step pre')?.textContent === '<b>check 1/1</b>');
+  assert.match(p.$('.checkpoint-step').textContent, /人工审核已通过，允许继续。审核不会自动恢复会话/);
   steps[1].click();
   const region = await wait(() => p.$('.checkpoint-history form')?.closest('section'));
   assert.match(region.textContent, /第 2 次 · 已上报，待核验/);
@@ -189,6 +191,10 @@ test('checkpoint history is append-only in the view; only the latest reported at
   await wait(() => prior.querySelector('pre')?.textContent === '<b>check 2/1</b>');
   assert.equal(region.querySelector('pre b'), null);
   const form = region.querySelector('form');
+  assert.equal(form.closest('details'), null, 'manual action is visible on the selected checkpoint');
+  assert.match(form.textContent, /不会唤醒空闲会话或授权后续模型测试/);
+  p.select(form.elements.verdict, 'verified');
+  await wait(() => form.querySelector('button').textContent === '审核通过，允许继续');
   form.querySelector('button').click();
   assert.equal(p.calls.filter(c => c.method === 'POST').length, 0);
   form.elements.confirmed.click();
@@ -272,9 +278,34 @@ test('absent review capability leaves checkpoint history read-only', async (t) =
   }));
   (await wait(() => p.$('button.chip'))).click();
   await wait(() => p.$('.checkpoint-history')?.textContent.includes('此页面仅供查看'));
+  assert.match(p.$('.checkpoint-history').textContent, /python -I scripts\/configure_checkpoint_review.py/);
   assert.equal(p.$('.checkpoint-history form'), null);
   assert.equal(p.btn('只读复核'), undefined);
   assert.equal(p.calls.filter(c => c.method === 'POST').length, 0);
+});
+test('operator may separately request continuation with a valid reported attempt; queued is not resumed', async t => {
+  const cp = {step:1, attempt:1, label:'基线', status:'reported', source:'agent', evidence:'proof'};
+  const checkpoints = [cp];
+  const p = page(t, '?project=p#tab-workflow', call => {
+    if (call.url.pathname === '/api/capabilities') return {};
+    if (call.method === 'POST') {
+      assert.equal(call.url.pathname, '/api/workflow-checkpoint-review');
+      assert.equal(call.headers['X-FL-Operator-UI'], 'checkpoint');
+      assert.deepEqual(call.body, {run_id:'r', step:1, attempt:1, status:'verified', confirmed:true, review_key:'local-test', continue_after:true});
+      checkpoints.push({...cp, source:'operator', status:'verified'});
+      return {ok:true, continuation:{state:'queued'}};
+    }
+    return {checkpoint_review_enabled:true, runs:[{run_id:'r', project_id:'p', session:'sid', executor:'harness', steps:['基线','验收'], status:'idle', checkpoints}]};
+  });
+  (await wait(() => p.$('button.chip'))).click();
+  const form = await wait(() => p.$('.checkpoint-history form'));
+  p.select(form.elements.verdict, 'verified');
+  const resume = await wait(() => form.elements.continue_after);
+  assert.equal(resume.checked, false);
+  form.elements.confirmed.click(); resume.click(); p.input(form.elements.secret,'local-test');
+  form.querySelector('button').click();
+  await wait(() => p.$('.run-item').textContent.includes('已登记原会话续跑请求，尚未确认执行'));
+  assert.equal(p.calls.filter(c => c.method === 'POST').length, 1);
 });
 test('workflow approvals require an explicitly entered scope; subsequent refresh does not repeat approval', async (t) => {
   let approved = false;

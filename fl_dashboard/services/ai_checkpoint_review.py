@@ -62,7 +62,8 @@ def _git(repo, *args, limit=8192):
     env.update(GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', GIT_OPTIONAL_LOCKS='0')
     timeout = _budget(8)
     with subprocess.Popen(['git', '-c', f'safe.directory={repo}', '-C', str(repo), *args], env=env,
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0) as proc:
         timer = threading.Timer(timeout, proc.kill)
         timer.start()
         try:

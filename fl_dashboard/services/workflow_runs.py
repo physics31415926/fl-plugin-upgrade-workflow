@@ -225,13 +225,15 @@ class WorkflowRuns:
         self.rows[key] = row
         return row
 
-    def enqueue(self, row, action, prompt="", direct=False):
+    def enqueue(self, row, action, prompt="", direct=False, *, continuation=None):
         key = row["run_id"]
         if key in self.pending:
             raise ValueError("该运行已有待处理请求")
         ticket = secrets.token_hex(16)
         cmd = dict(action=action, project=row["project_id"], run_id=key, ticket=ticket,
                    session=row.get("session"), branch=row["branch"], prompt=prompt)
+        if continuation:
+            cmd['continuation'] = continuation
         if action != "open":
             row.pop("step_progress", None)  # A resumed turn hasn't reported its own step yet.
             plan = "；".join(f"{n}. {label}" for n, label in enumerate(row["steps"], 1))
@@ -245,7 +247,7 @@ class WorkflowRuns:
                               "范围确认仍须人工核验）。"
                               "不含日志、路径、凭据。上报本身不授予权限。"
                               "服务端返回 verification.status 和 reason。verified 表示本步通过，无需重复人工核验；开始下一步前仍须 report_step。"
-                              "reported 请按 reason 补充证据后提交新 attempt，或申请人工核验；"
+                              "reported 先读 reason：若缺环境配置或可信探针回执，说明缺项和补证方式，不要告知必须人工签字。可请独立只读子任务协查，但不得冒充操作员。补齐证据后提交新 attempt，确需人工判断时再申请人工核验；"
                               "failed 请解决问题并上报新 attempt。report_step 被拒绝时立即停止，不得执行后续步骤或外部命令。"
                               "自动核验不代替新版本模型测试的人工范围授权。")
             row["ticket"] = ticket
@@ -269,6 +271,13 @@ class WorkflowRuns:
                     row["open_result"] = "expired"
                 dirty = True
             elif not claimed and command is None:
+                if cmd['action'] == 'continue' and (row.get('archived') or row['status'] != 'queued' or
+                        cmd['session'] != row.get('session') or self.continuation_target(row, *cmd['continuation'][:2]) != cmd['continuation'][2]):
+                    del self.pending[key]
+                    if row['status'] == 'queued':
+                        row.update(status=self.idle_state(row), updated_at=stamp())
+                    dirty = True
+                    continue
                 if cmd["action"] == "confirm":
                     gate = self.checkpoint_gate(row)
                     if gate and gate["step"] < row["steps"].index("新版本支持模型测试") + 1:
@@ -453,6 +462,46 @@ class WorkflowRuns:
             with self.lock:
                 self.reviewing.discard(key)
 
+    @classmethod
+    def continuation_target(cls, row, n, attempt):
+        """Never dispatch on an outdated review or across an authorization boundary."""
+        c = next((c for c in reversed(row['checkpoints']) if c['step'] == n), {})
+        if (c.get('source'), c.get('status'), c.get('attempt')) != ('operator', 'verified', attempt):
+            return None
+        gate = cls.checkpoint_gate(row)
+        if not gate or gate['step'] <= n or cls.idle_state(row) == 'waiting_approval':
+            return None
+        return gate['step']
+
+    def continue_reviewed(self, row, n, attempt):
+        if row['executor'] != 'harness' or not SESSION_ID.fullmatch(row.get('session') or '') or row.get('archived'):
+            return {'state': 'unavailable'}
+        if sum(r.get('executor') == 'harness' and r.get('session') == row['session'] for r in self.rows.values()) != 1:
+            return {'state': 'unavailable'}
+        if row.get('continued_review') == [n, attempt]:
+            return {'state': 'already_requested'}
+        if row['status'] in ('running', 'accepted', 'starting'):
+            return {'state': 'already_active'}
+        if row['status'] not in ('idle', 'waiting_approval') or row['run_id'] in self.pending:
+            return {'state': 'unavailable'}
+        target = self.continuation_target(row, n, attempt)
+        if not target:
+            return {'state': ('finished' if not self.checkpoint_gate(row) else
+                              'awaiting_scope' if self.idle_state(row) == 'waiting_approval' else 'review_only')}
+        if not self.online():
+            return {'state': 'offline'}
+        prompt = (f"操作员已核验第 {n} 步（尝试 {attempt}）。请在本会话从第 {target} 步「{row['steps'][target-1]}」继续。"
+                  "先报告该步，不重复已核验工作。本次继续不扩大范围，不代替模型测试授权。")
+        previous = row.copy()
+        row['continued_review'] = [n, attempt]
+        try:
+            self.enqueue(row, 'continue', prompt, continuation=[n, attempt, target])
+        except OSError:
+            row.clear()
+            row.update(previous)
+            return {'state': 'unavailable'}  # Review was already durably saved.
+        return {'state': 'queued', 'step': target}
+
     def review(self, project, body):
         """Called only by the separately authenticated operator endpoint."""
         with self.lock:
@@ -460,6 +509,9 @@ class WorkflowRuns:
             if not row or row["project_id"] != project.id or row.get("archived") or row["status"] == "missing":
                 raise ValueError("Workflow unavailable")
             n, attempt, status = body.get("step"), body.get("attempt"), body.get("status")
+            resume = body.get('continue_after', False)
+            if type(resume) is not bool or (resume and status != 'verified'):
+                raise ValueError('Only a verified checkpoint may request continuation')
             if (type(n) is not int or type(attempt) is not int or status not in ("verified", "failed")
                     or body.get("confirmed") is not True):
                 raise ValueError("Explicit review of a specific checkpoint is required")
@@ -467,7 +519,10 @@ class WorkflowRuns:
             if not previous or previous["attempt"] != attempt:
                 raise ValueError("Checkpoint is missing or superseded; refresh before reviewing")
             if previous["status"] == status:
-                return {"ok": True, "checkpoint": previous}
+                result = {"ok": True, "checkpoint": previous}
+                if resume:
+                    result['continuation'] = self.continue_reviewed(row, n, attempt) if previous['source'] == 'operator' else {'state': 'review_only'}
+                return result
             if previous["status"] != "reported":
                 raise ValueError("This attempt was already reviewed")
             if status == "verified":
@@ -478,7 +533,10 @@ class WorkflowRuns:
             decision = dict(previous, status=status, at=stamp(), source="operator")
             decision.pop("reason", None)  # The automatic rationale belongs to its own audit event.
             decision.pop("review_method", None)
-            return self.append_checkpoints(row, decision)
+            result = self.append_checkpoints(row, decision)
+            if resume:
+                result['continuation'] = self.continue_reviewed(row, n, attempt)
+            return result
 
     def admit_report(self, project, body):
         # Host-only operation: session comes from ToolRunContext, never the model's arguments.

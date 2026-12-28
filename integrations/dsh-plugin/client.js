@@ -330,6 +330,20 @@ window.__ModuleLoader__.load({
         wfLegacyReport: 'No automatic verification was recorded. For an unreviewed report, open this step on the private local web dashboard and choose 只读复核 (read-only preview). This does not advance the workflow.',
         wfEnvEvidence: 'Automatic verification requires an environment probe: env <probe_id> <40-hex commit SHA>. A regression run cannot substitute.',
         wfReviewHint: 'Not verified. Check the reason and supply missing evidence or configure the reviewer.',
+        wfReviewNeedKey: 'Enter the operator passphrase first.',
+        wfEnvReviewHint: 'This is not asking for a person to sign the probe result. The trusted device model, package expectations, and probe receipt source are not configured; add those and collect a fresh probe for automatic verification.',
+        wfManualReview: 'Operator review',
+        wfEnableReview: 'Enable operator review', wfVerdict: 'Verdict', wfReviewRejected: 'Review not saved. Check the passphrase and refresh the current attempt.',
+        wfManualClosed: 'Operator review is disabled for this local dashboard. Start it from a trusted local terminal using the setup command in docs/DEPLOYMENT.md, then restart the controller.',
+        wfReviewKey: 'Local review passphrase',
+        wfReviewKeyHint: 'This passphrase is held only in this form while you submit the review; it is not saved or sent to an agent.',
+        wfReviewConfirm: 'I independently checked the evidence and this exact attempt.',
+        wfReviewVerified: 'Verified',
+        wfReviewFailed: 'Failed',
+        wfReviewContinue: 'After verifying, request that the original session continue when safe',
+        wfReviewSubmit: 'Record operator review',
+        wfReviewSubmitting: 'Submitting…',
+        wfReviewResult: state => ({ queued: 'Review saved; continuation queued.', already_active: 'Review saved; the original session is already active.', already_requested: 'Review saved; continuation was already requested.', awaiting_scope: 'Review saved. The next step still requires explicit model/test scope authorization.', finished: 'Review saved; no later blocked step remains.', review_only: 'Review saved; no safe automatic continuation is available. Inspect the workflow state.', offline: 'Review saved; the controller is offline, so no continuation was queued.', unavailable: 'Review saved; continuation was not queued. Refresh and inspect the original run.' })[state] || 'Review saved; inspect the workflow state.',
         wfHideEvidence: 'Hide evidence',
         wfShowEvidence: 'Show evidence',
         wfPrevious: 'Previous records',
@@ -756,6 +770,20 @@ window.__ModuleLoader__.load({
         wfLegacyReport: '本次尝试没有自动核验记录。尚未核验的历史上报可在本机私有网页打开对应步骤，点「只读复核」预览，不会推进任务。',
         wfEnvEvidence: '自动核验需提供环境探针：env <probe_id> <40位提交SHA>。回归测试不能替代环境探针。',
         wfReviewHint: '本步尚未通过。请按核验原因补充证据或检查审核配置。',
+        wfManualReview: '人工核验',
+        wfEnableReview: '启用人工核验', wfVerdict: '审核结论', wfReviewRejected: '审核未保存。请核对口令并刷新当前步骤。',
+        wfManualClosed: '人工审核服务未启用。请在可信本机终端运行 docs/DEPLOYMENT.md 中的 configure_checkpoint_review.py，并重启原控制器。审核口令不要发给 Agent 或粘贴到聊天中。',
+        wfReviewKey: '本机人工审核口令',
+        wfReviewKeyHint: '口令只在此表单内存中保留到本次提交结束，不保存、不回显给 Agent。',
+        wfReviewConfirm: '我已独立核对本次证据和尝试编号。',
+        wfReviewVerified: '核验通过',
+        wfReviewFailed: '核验失败',
+        wfReviewContinue: '通过后请求原会话安全地继续（不自动授权模型测试）',
+        wfReviewSubmit: '记录人工核验',
+        wfReviewSubmitting: '正在提交…',
+        wfReviewResult: state => ({ queued: '审核已保存；继续请求已排队。', already_active: '审核已保存；原会话已在运行。', already_requested: '审核已保存；继续请求已经提交。', awaiting_scope: '审核已保存；下一步仍须人工明确授权模型和测试范围。', finished: '审核已保存；没有更后续的阻塞步骤。', review_only: '审核已保存，但未安全续跑；请检查任务状态。', offline: '审核已保存，但控制器离线，未排队续跑。', unavailable: '审核已保存，但未排队续跑；请刷新并检查原运行。' })[state] || '审核已保存；请检查工作流状态。',
+        wfReviewNeedKey: '请先输入本机人工审核口令。',
+        wfEnvReviewHint: '这不是在请求人工给探针签字。当前缺少可信设备型号、依赖期望值或探针回执配置；应补齐配置并重新采集，自动核验才可放行。',
         wfHideEvidence: '收起证据',
         wfShowEvidence: '查看证据',
         wfPrevious: '本步历史',
@@ -4064,8 +4092,8 @@ window.__ModuleLoader__.load({
         if (action === 'open') {
           await ui.openSession(session)
           await reportDelivery(cmd, 'opened')
-        } else if (action === 'confirm' && !member.running) {
-          await sendGoal(ctx.get('sessions'), session, cmd.prompt)
+        } else if ((action === 'confirm' || action === 'continue') && !member.running) {
+          await sendGoal(ctx.get('sessions'), session, cmd.prompt, action === 'continue' ? cmd.ticket : undefined)
           accepted = true
           await reportDelivery(cmd, 'accepted')
         } else throw new Error('Session is busy')
@@ -4270,7 +4298,50 @@ window.__ModuleLoader__.load({
       return ''
     }
 
-    function checkpointDetails(run, t, step) {
+    function CheckpointOperatorReview({ run, step, attempt, enabled, t, onDone }) {
+      const [key, setKey] = React.useState('')
+      const [status, setStatus] = React.useState('')
+      const [confirmed, setConfirmed] = React.useState(false)
+      const [continueAfter, setContinueAfter] = React.useState(false)
+      const [busy, setBusy] = React.useState(false)
+      const [notice, setNotice] = React.useState('')
+      if (!enabled) return h('details', { className: 'checkpoint-operator-review' },
+        h('summary', { className: 'btn small' }, t.wfEnableReview), h('p', null, t.wfManualClosed),
+        h('code', null, 'python -I scripts/configure_checkpoint_review.py --projects-config <projects.json>'))
+      async function submit(event) {
+        event?.preventDefault?.()
+        if (busy || !confirmed || key.length < 16 || !['verified', 'failed'].includes(status)) { if (!key) setNotice(t.wfReviewNeedKey); return }
+        setBusy(true); setNotice('')
+        const reviewKey = key
+        setKey('')
+        try {
+          const result = await callJson(BASE + 'workflow-checkpoint-review', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-FL-Operator-UI': 'checkpoint' }, redirect: 'error',
+            body: JSON.stringify({ project: run.project, run_id: run.id, step, attempt, status,
+              confirmed: true, review_key: reviewKey, ...(continueAfter && status === 'verified' ? { continue_after: true } : {}) }) })
+          if (result?.ok !== true) throw new Error('rejected')
+          const message = t.wfReviewResult(result.continuation?.state)
+          setNotice(message); onDone?.(message)
+        } catch { setNotice(t.wfReviewRejected) } finally {
+          setKey(''); setBusy(false)
+        }
+      }
+      return h('form', { className: 'checkpoint-operator-review', onSubmit: submit },
+        h('strong', null, t.wfManualReview),
+        h('label', null, t.wfReviewKey, h('input', { type: 'password', autoComplete: 'off', value: key,
+          onChange: event => setKey(event.target.value), disabled: busy, maxLength: 512 })),
+        h('label', null, t.wfVerdict, h('select', { value: status, onChange: event => setStatus(event.target.value), disabled: busy },
+          h('option', { value: '' }, '—'), h('option', { value: 'verified' }, t.wfReviewVerified), h('option', { value: 'failed' }, t.wfReviewFailed))),
+        h('label', null, h('input', { type: 'checkbox', checked: confirmed, disabled: busy,
+          onChange: event => setConfirmed(event.target.checked) }), t.wfReviewConfirm),
+        status === 'verified' ? h('label', null, h('input', { type: 'checkbox', checked: continueAfter, disabled: busy,
+          onChange: event => setContinueAfter(event.target.checked) }), t.wfReviewContinue) : null,
+        h('p', { className: 'flup-meta' }, t.wfReviewKeyHint),
+        h('button', { type: 'submit', className: 'btn small primary', disabled: busy || !confirmed || key.length < 16 || !status }, busy ? t.wfReviewSubmitting : t.wfReviewSubmit),
+        notice ? h('p', { role: 'status' }, notice) : null)
+    }
+
+    function checkpointDetails(run, t, step, enabled, onReview) {
       const rows = checkpointHistory(run).filter(c => c.step === step)
       const autoAttempts = new Set(rows.filter(row => row.source === 'auto').map(row => row.attempt))
       const c = rows.at(-1)
@@ -4283,7 +4354,8 @@ window.__ModuleLoader__.load({
           h('ol', null, h(CheckpointEntry, { c, t, autoAttempts, stale: run.stale_checkpoint_steps?.includes(step) })),
           rows.length > 1 ? h('details', { key: `${c.attempt}/${c.source}/${c.status}` }, h('summary', null, t.wfPrevious),
             h('ol', null, rows.slice(0,-1).reverse().map(row => h(CheckpointEntry, { key: `${row.attempt}/${row.source}/${row.status}`, c: row, t, autoAttempts })))) : null,
-          c.status === 'reported' ? h('p', { className: 'refresh-ts' }, t.wfReviewHint) : null))
+          c.status === 'reported' ? h('p', { className: 'refresh-ts' }, c.reason?.includes('未为此后端配置实测设备型号') ? t.wfEnvReviewHint : t.wfReviewHint) : null,
+          c.status === 'reported' && !run.archived && !run.stale_checkpoint_steps?.includes(step) && (!run.checkpoint_gate?.blocked || run.checkpoint_gate.step === step) ? h(CheckpointOperatorReview, { key: [run.project,run.id,step,c.attempt,enabled].join('/'), run, step, attempt: c.attempt, enabled, t, onDone: onReview }) : null))
     }
 
     function workflowStages(run, t, step = projectedStep(run)) {
@@ -4449,6 +4521,8 @@ window.__ModuleLoader__.load({
       const workspaces = React.useContext(PluginContext)?.get('workspaces')?.list
       const [, refreshArchives] = React.useState(0)
       const [checkpoint, setCheckpoint] = React.useState(null)
+      const [reviewNotice, setReviewNotice] = React.useState(null)
+      const [refreshCount, refreshRuns] = React.useState(0)
       React.useEffect(() => workspaces?.subscribe(() => refreshArchives(n => n + 1)), [workspaces])
       const archived = new Set(workspaces?.getSnapshot()?.archivedSessionIds)
       const runs = received?.filter(run => !run.session || !archived.has(run.session))
@@ -4460,7 +4534,7 @@ window.__ModuleLoader__.load({
           try {
             const data = await Promise.all(JSON.parse(ids).map(async project => {
               const body = await callJson(BASE + 'workflow-runs?project=' + encodeURIComponent(project))
-              return body.runs.map((row, index) => ({ ...row, project, key: project + '/' + (row.id || index) }))
+              return body.runs.map((row, index) => ({ ...row, project, key: project + '/' + (row.id || index), reviewEnabled: body.checkpoint_review_enabled === true }))
             }))
             if (live) { setRuns(data.flat()); setObserved(new Date().toLocaleTimeString()); setError(null) }
           } catch (failure) {
@@ -4472,7 +4546,7 @@ window.__ModuleLoader__.load({
           .catch(() => { if (live) setRepos([]) })
         refresh()
         return () => { live = false; clearTimeout(timer) }
-      }, [ids])
+      }, [ids, refreshCount])
       const counts = [() => true, s => ['running', 'preparing', 'pausing', 'pending', 'queued'].includes(s),
         runPassed, runFailed, s => s === 'waiting_approval']
       const toggle = key => setDetail(current => current === key ? null : key)
@@ -4516,7 +4590,9 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'chip-dot', 'aria-hidden': true }, stageMark(stage, n)),
                   h('span', { className: 'chip-lbl' }, [`${n}. ${stage.label}`, checkpointMethod(stage.label, t), stage.caption || t.wfGateStates.missing].filter(Boolean).join(' · ')))
               })) : null,
-              hasCheckpoints && selected && selected <= stages.length ? checkpointDetails(run, t, selected) : null,
+              hasCheckpoints && selected && selected <= stages.length ? checkpointDetails(run, t, selected, run.reviewEnabled === true,
+                message => { setReviewNotice({ key: run.key, step: selected, message }); refreshRuns(n => n + 1) }) : null,
+              reviewNotice?.key === run.key && reviewNotice.step === selected ? h('p', { role: 'status' }, reviewNotice.message) : null,
               expanded ? h('div', { className: 'drawer' },
                 h('dl', { className: 'drawer-grid' }, [
                    [t.runHead[5], run.id], [t.runHead[2], run.executor === 'harness' ? report?.label || run.phase : phase?.label || run.phase],
@@ -5877,7 +5953,7 @@ window.__ModuleLoader__.load({
      * functions of their props and hold no credential, so exposing them costs
      * nothing; it is what lets the blocking rules be tested without a browser.
      */
-    globalThis.__probe = { deliver, startWorkflowBridge, Panel, WorkflowPage, TaskDetail, ProjectView, DevBranchCard, CreateTask, LaunchWorkflowCard, PipelineBar, WorkflowRuns, WorkspaceSessions, workflowStages, RunActions, CheckpointEntry, runNative, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
+    globalThis.__probe = { deliver, startWorkflowBridge, Panel, WorkflowPage, TaskDetail, ProjectView, DevBranchCard, CreateTask, LaunchWorkflowCard, PipelineBar, WorkflowRuns, WorkspaceSessions, workflowStages, RunActions, CheckpointEntry, CheckpointOperatorReview, runNative, CredentialView, TaskTable, RepoCard, dictFor, Dot, Skeleton, Pending, DeviceView, DeviceTable, shortBackend, CollectionBadge, collectionVerdict, VIEW_CACHE, dropCache, useCached, UpdateButton }
 
     return {
       inject: ['slots'],

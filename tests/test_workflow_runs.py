@@ -120,6 +120,30 @@ class WorkflowTests(unittest.TestCase):
         self.send("report_step", session=self.session, step=6)
         self.assertEqual(self.runs.rows[self.key]["step_progress"]["label"], "新版本支持模型测试")
 
+    def test_operator_continue_uses_original_session_once_and_stops_before_scope(self):
+        self.send('poll')
+        cmd = self.create(direct=True)['command']
+        self.report(cmd, 'created', session=self.session)
+        self.report(cmd, 'accepted', session=self.session)
+        self.report(cmd, 'idle', session=self.session)
+        def review(step):
+            return self.runs.review(self.project, dict(run_id=self.key, step=step, attempt=1,
+                                    status='verified', confirmed=True, continue_after=True))['continuation']
+        self.send('report_checkpoint', session=self.session, step=1, attempt=1, summary='checked', evidence='ref 1')
+        self.assertEqual(review(1), {'state':'queued', 'step':2})
+        self.assertEqual(review(1)['state'], 'already_requested')
+        cmd = self.send('poll')['command']
+        self.assertEqual((cmd['action'], cmd['session']), ('continue',self.session))
+        self.assertIn('第 2 步', cmd['prompt'])
+        self.assertIsNone(self.send('poll')['command'])
+        self.report(cmd, 'accepted', session=self.session)
+        self.report(cmd, 'idle', session=self.session)
+        for n in (2,3,4,5):
+            self.verify(n)
+        self.assertEqual(review(5)['state'], 'awaiting_scope')
+        self.assertIsNone(self.send('poll')['command'])
+        self.assertFalse(self.runs.rows[self.key].get('approval'))
+
     def test_one_delivery_reopen_and_approval(self):
         with self.assertRaisesRegex(ValueError, "未连接"):
             self.create()

@@ -1357,6 +1357,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                 if target == "/api/workflow-checkpoint-review":
                     key = body.pop("review_key", None)
                     if (not review_enabled or self.headers.get("X-FL-Harness") is not None
+                            or self.headers.get("X-FL-Operator-UI") != "checkpoint"
                             or not self.headers.get("Origin") or not isinstance(key, str) or not 16 <= len(key) <= 512
                             or not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), review_digest)):
                         self._json(HTTPStatus.FORBIDDEN, {"error": "Local operator authentication required"})
