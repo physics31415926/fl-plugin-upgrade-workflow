@@ -369,6 +369,7 @@ window.__ModuleLoader__.load({
         wfQueued: 'Request submitted. Check the run for the result.',
         wfModels: 'Check the original session, then specify the approved models and test scope. No implicit device permission.',
         wfConfirm: 'Confirm scope and continue',
+        wfRetry: step => `Recover from step ${step}`,
         wfMissing: 'Session unavailable or archived',
         wfType: 'Workflow type',
         wfUpgrade: 'Upgrade',
@@ -811,6 +812,7 @@ window.__ModuleLoader__.load({
         wfQueued: '请求已提交，请查看运行状态。',
         wfModels: '请先查看原会话，再填写确认的新增模型与测试范围。不会自动授权使用设备。',
         wfConfirm: '确认范围并继续',
+        wfRetry: step => `从第 ${step} 步恢复`,
         wfMissing: '原会话不可用或已归档',
         wfType: 'Workflow 类型',
         wfUpgrade: '版本升级',
@@ -4085,8 +4087,8 @@ window.__ModuleLoader__.load({
         if (action === 'open') {
           await ui.openSession(session)
           await reportDelivery(cmd, 'opened')
-        } else if ((action === 'confirm' || action === 'continue') && !member.running) {
-          await sendGoal(ctx.get('sessions'), session, cmd.prompt, action === 'continue' ? cmd.ticket : undefined)
+        } else if ((action === 'confirm' || action === 'continue' || action === 'retry') && !member.running) {
+          await sendGoal(ctx.get('sessions'), session, cmd.prompt, action === 'confirm' ? undefined : cmd.ticket)
           accepted = true
           await reportDelivery(cmd, 'accepted')
         } else throw new Error('Session is busy')
@@ -4165,6 +4167,8 @@ window.__ModuleLoader__.load({
       return h('div', null,
         h('p', { className: 'flup-meta' }, [run.executor, run.branch, run.session || run.task].filter(Boolean).join(' · ')),
         gate ? h('p', { className: 'notice', role: 'status' }, t.wfGate(gate.step, gate.label, t.wfGateStates[gate.status] || t.wfGateStates.reported)) : null,
+        run.retry_step ? h('button', { type: 'button', className: 'btn small', disabled: busy,
+          onClick: () => request('retry_step') }, t.wfRetry(run.retry_step)) : null,
         run.session ? h('button', { type: 'button', className: 'btn small', disabled: busy,
           onClick: () => request('open') }, t.wfOpen) : null,
         run.status === 'waiting_approval' && !run.approved ? h('div', { className: 'field' },

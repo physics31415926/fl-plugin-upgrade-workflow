@@ -145,6 +145,67 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNone(self.send('poll')['command'])
         self.assertFalse(self.runs.rows[self.key].get('approval'))
 
+    @patch('fl_dashboard.services.checkpoint_verifier.evaluate_checkpoint')
+    def test_retry_step_asks_the_same_session_to_redo_only_the_blocked_step(self, evaluate):
+        cmd = self.create(direct=True)['command']
+        self.report(cmd, 'created', session=self.session)
+        self.report(cmd, 'accepted', session=self.session)
+        self.report(cmd, 'idle', session=self.session)
+        self.assertEqual(self.runs.view([self.project])[0]['retry_step'], 1)  # Idle before any checkpoint.
+        evaluate.return_value = dict(status='failed', reason='Independent CI failure')
+        self.send('report_checkpoint', session=self.session, step=1, attempt=1, summary='Checked',
+                  evidence='ci 42 ' + 'a' * 40)
+        row, = self.runs.view([self.project])
+        self.assertEqual((row['checkpoint_gate']['status'], row['retry_step']), ('failed', 1))
+        self.runs.last_seen = 0
+        with self.assertRaisesRegex(ValueError, '未连接'):
+            self.send('retry_step')
+        self.send('poll')
+        self.assertEqual(self.send('retry_step'), {'ok': True, 'run_id': self.key, 'step': 1})
+        row, = self.runs.view([self.project])
+        self.assertEqual((row['retry_step'], row['status']), (None, 'queued'))
+        with self.assertRaisesRegex(ValueError, '待处理'):
+            self.send('retry_step')
+        retry = self.send('poll')['command']
+        self.assertEqual((retry['action'], retry['session']), ('retry', self.session))
+        self.assertIn('第 1 步「环境准备」', retry['prompt'])
+        self.assertIn('attempt=2', retry['prompt'])
+        self.assertIn('Independent CI failure', retry['prompt'])
+        self.assertIsNone(self.send('poll')['command'])
+        self.report(retry, 'accepted', session=self.session)
+        with self.assertRaisesRegex(ValueError, '正在运行'):
+            self.send('retry_step')
+        self.report(retry, 'idle', session=self.session)
+        self.assertEqual(self.runs.view([self.project])[0]['retry_step'], 1)
+        evaluate.return_value = dict(status='verified', reason='Independent checks passed')
+        self.send('report_checkpoint', session=self.session, step=1, attempt=2, summary='Fixed',
+                  evidence='ci 43 ' + 'b' * 40)
+        self.assertEqual(self.runs.view([self.project])[0]['retry_step'], 2)
+        self.send('report_step', session=self.session, step=2)
+
+    @patch('fl_dashboard.services.checkpoint_verifier.evaluate_checkpoint')
+    def test_retry_is_not_offered_while_awaiting_review_scope_or_flagscale(self, evaluate):
+        self.send('poll')
+        cmd = self.create(direct=True)['command']
+        self.report(cmd, 'created', session=self.session)
+        self.report(cmd, 'accepted', session=self.session)
+        self.report(cmd, 'idle', session=self.session)
+        evaluate.return_value = dict(status='reported', reason='Awaiting review')
+        self.send('report_checkpoint', session=self.session, step=1, attempt=1, summary='Checked',
+                  evidence='ci 42 ' + 'a' * 40)
+        self.assertEqual(self.runs.view([self.project])[0]['checkpoint_gate']['status'], 'reported')
+        self.assertIsNone(self.runs.view([self.project])[0]['retry_step'])
+        with self.assertRaisesRegex(ValueError, '没有可恢复的步骤'):
+            self.send('retry_step')
+        self.runs.review(self.project, dict(run_id=self.key, step=1, attempt=1, confirmed=True, status='verified'))
+        for n in (2, 3, 4, 5):
+            self.verify(n)
+        self.assertEqual(self.runs.rows[self.key]['status'], 'waiting_approval')
+        self.assertIsNone(self.runs.view([self.project])[0]['retry_step'])
+        with self.assertRaisesRegex(ValueError, '等待范围确认'):
+            self.send('retry_step')
+        self.assertIsNone(self.runs.retry_target(dict(self.runs.rows[self.key], executor='flagscale')))
+
     def test_one_delivery_reopen_and_approval(self):
         with self.assertRaisesRegex(ValueError, "未连接"):
             self.create()

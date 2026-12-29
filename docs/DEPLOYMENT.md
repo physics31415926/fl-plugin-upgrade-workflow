@@ -18,6 +18,8 @@
 
 在本机 Workflow 时间轴上点任一节点，查看本步的结果、证据来源和核验理由。新的 Harness 检查点上报时控制器自动核验，不需要设置人工审核口令。绿色表示已核验通过；红色表示对应证据明确失败；黄色表示已上报但证据不足，或只缺项目配置。Agent 的摘要、“全部通过”、其他 backend 或历史版本的绿灯，都不能单独放行。缺项目配置（`config_missing`）的黄色步骤不计入阻塞门禁，直到管理员补齐配置；其余黄色仍需补证或人工判断。自动核验不执行测试、不提交 PR，也不代替新增模型测试前的人工范围授权。
 
+**步骤恢复。** 自动核验判定失败（红色）或证据不足（黄色）后，可在本机 Workflow 时间轴展开该运行，点「从第 N 步恢复」（或对本机控制服务提交 `POST /api/workflow-control?project=<项目ID>`，请求体为 `{"op":"retry_step","run_id":"<运行ID>"}`）。只有 Harness 执行器在运行空闲（非运行中、没有待处理请求）且当前门禁停在这一步时才显示该入口。控制器把恢复请求排队，等原 Harness 会话空闲后再投递：要求它在原会话只重做当前这一步，先用 `report_step` 报告该步，再以新的 `attempt` 调用 `report_checkpoint` 提交新结果，并附上上次的核验原因。已上报等待人工审核（`reported`）或等待范围确认（`waiting_approval`）的步骤不提供恢复；FlagScale 执行器也没有该入口。恢复只是要求重新提交，仍要经过同样的自动核验，不会自动放行任何检查点。
+
 `report_checkpoint.evidence` 是查找可信证据的**引用**，不是结论：环境准备用 `env <probe_id> <40位提交SHA>`，版本基线用 `git <40位基线SHA>`，本机严格执行器用 `flflow <执行器run_id> <40位提交SHA>`，GitHub Actions 用 `ci <Actions run ID> <40位提交SHA>`。环境探针不需要加载模型，也不能用提前执行后续回归代替。CI 还需在项目 monitor 配置的 `checkpoint_ci` 按 backend 登记必需 workflow ID 和确切 job 名；下例为占位值，需替换为项目真实配置，不能照抄当作通过标准：
 
 ```json

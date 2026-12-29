@@ -215,6 +215,8 @@ class WorkflowRuns:
                         item["status"] = self.idle_state(row)  # Normalize legacy idle receipts for display.
                 if row["executor"] == "harness" and not self.online() and row["status"] in ("running", "accepted"):
                     item["status"] = "disconnected"
+                if row["executor"] == "harness":
+                    item["retry_step"] = self.retry_state(row)
                 result.append(item)
             return sorted(result, key=lambda r: r["started_at"], reverse=True)
 
@@ -280,6 +282,14 @@ class WorkflowRuns:
             elif not claimed and command is None:
                 if cmd['action'] == 'continue' and (row.get('archived') or row['status'] != 'queued' or
                         cmd['session'] != row.get('session') or self.continuation_target(row, *cmd['continuation'][:2]) != cmd['continuation'][2]):
+                    del self.pending[key]
+                    if row['status'] == 'queued':
+                        row.update(status=self.idle_state(row), updated_at=stamp())
+                    dirty = True
+                    continue
+                if cmd['action'] == 'retry' and (row.get('archived') or row['status'] != 'queued' or
+                        cmd['session'] != row.get('session') or
+                        (self.retry_target(row) or {}).get('step') != cmd['continuation'][0]):
                     del self.pending[key]
                     if row['status'] == 'queued':
                         row.update(status=self.idle_state(row), updated_at=stamp())
@@ -511,6 +521,51 @@ class WorkflowRuns:
             return {'state': 'unavailable'}  # Review was already durably saved.
         return {'state': 'queued', 'step': target}
 
+    @classmethod
+    def retry_target(cls, row):
+        """The blocked step an operator may ask the original Harness session to redo."""
+        if row.get('executor') != 'harness' or row.get('archived') or not SESSION_ID.fullmatch(row.get('session') or ''):
+            return None
+        if cls.idle_state(row) == 'waiting_approval':
+            return None  # The model/test scope is an operator authorization, not a retry.
+        gate = cls.checkpoint_gate(row)
+        if not gate or gate['status'] == 'reported':
+            return None  # A report is still awaiting review; do not run ahead of it.
+        return gate
+
+    def retry_state(self, row):
+        if row['run_id'] in self.pending or row['status'] not in ('idle', 'waiting_approval', 'interrupted', 'failed'):
+            return None
+        gate = self.retry_target(row)
+        return gate['step'] if gate else None
+
+    def retry_step(self, row):
+        """Operator: ask the original session to redo only the step the gate is on."""
+        with self.lock:
+            if row['run_id'] in self.pending:
+                raise ValueError("该运行已有待处理请求")
+            if row['status'] in ('running', 'accepted', 'starting'):
+                raise ValueError("会话正在运行，不能恢复步骤")
+            if row['status'] not in ('idle', 'waiting_approval', 'interrupted', 'failed'):
+                raise ValueError("当前状态不能恢复步骤")
+            if not self.online():
+                raise ValueError("Harness 未连接")
+            gate = self.retry_target(row)
+            if not gate:
+                raise ValueError("当前没有可恢复的步骤：已上报的检查点请先审核，等待范围确认时请确认范围")
+            n = gate['step']
+            attempt = 1 + sum(c['step'] == n and c['source'] == 'agent' for c in row.get('checkpoints', []))
+            latest = next((c for c in reversed(row.get('checkpoints', [])) if c['step'] == n), {})
+            reason = next((c['reason'] for c in reversed(row.get('checkpoints', []))
+                           if c['step'] == n and c.get('attempt') == latest.get('attempt') and c.get('reason')), '')
+            prompt = (f"操作员要求从第 {n} 步「{gate['label']}」恢复：该步尚未通过核验。"
+                      "请在本会话只重做这一步骤，不重复已完成或已核验的步骤。"
+                      f"先调用 report_step 报告第 {n} 步，再以 attempt={attempt} 调用 report_checkpoint 提交新结果。")
+            if reason:
+                prompt += f"上次核验原因：{reason}。"
+            result = self.enqueue(row, 'retry', prompt, continuation=[n])
+            return {**result, 'step': n}
+
     def review(self, project, body):
         """Called only by the separately authenticated operator endpoint."""
         with self.lock:
@@ -614,6 +669,8 @@ class WorkflowRuns:
                 return self.report(row, body)
             if row.get("archived") or row["status"] == "missing":
                 raise ValueError("会话已归档或不可用")
+            if op == "retry_step":
+                return self.retry_step(row)
             if not row.get("session") or not self.online() or row["run_id"] in self.pending:
                 raise ValueError("原会话未就绪或 Harness 未连接")
             if op == "open":

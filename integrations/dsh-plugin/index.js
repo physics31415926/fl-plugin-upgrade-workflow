@@ -896,6 +896,8 @@ function workflowRows(body, project) {
       approved: Boolean(run.approval?.at),
       checkpoints: checkpoints(run),
       checkpoint_gate: gate(run),
+      ...(run.executor === 'harness' && Number.isInteger(run.retry_step) && run.retry_step >= 1 &&
+        run.retry_step <= 15 && run.retry_step <= (run.steps?.length || 0) ? { retry_step: run.retry_step } : {}),
       stale_checkpoint_steps: Array.isArray(run.stale_checkpoint_steps) ? run.stale_checkpoint_steps.filter(n =>
         Number.isInteger(n) && n >= 1 && n <= 15 && n <= (run.steps?.length || 0)).slice(0, 15) : [],
       steps: Array.isArray(run.steps) ? run.steps.filter(v => typeof v === 'string' && v.length < 30).slice(0, 15) : [],
@@ -2474,7 +2476,7 @@ export function apply(ctx, rawConfig) {
         if (req.method === 'POST' && action === 'workflow-control') {
           const data = JSON.parse(await readBody(req))
           const project = scalar(data?.project)
-          if (!['create', 'poll', 'report', 'confirm', 'open'].includes(data?.op) ||
+          if (!['create', 'poll', 'report', 'confirm', 'open', 'retry_step'].includes(data?.op) ||
               (!project && data.op !== 'poll')) {
             sendJson(res, 400, { error: 'Invalid workflow action' }); return
           }

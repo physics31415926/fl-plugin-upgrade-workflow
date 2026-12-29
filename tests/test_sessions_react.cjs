@@ -319,6 +319,29 @@ test('blocked upstream step prevents confirmation, not checkpoint work; disclosu
   await wait(() => !p.$('.checkpoint-history'));
   assert.equal(p.calls.filter(c => c.method === 'POST').length, 0);
 });
+test('a blocked step can be recovered in the original session and the button disappears once queued', async (t) => {
+  let posted = null;
+  const p = page(t, '?project=p#tab-workflow', call => {
+    if (call.url.pathname === '/api/capabilities') return {};
+    if (call.method === 'POST') {
+      assert.equal(call.url.pathname + call.url.search, '/api/workflow-control?project=p');
+      posted = call.body;
+      return { ok: true, step: 2 };
+    }
+    return { harness_online: true, checkpoint_review_enabled: true, runs: [{ executor: 'harness', project_id: 'p',
+      run_id: 'run', status: 'idle', branch: 'b', steps: ['基线', '验收'],
+      checkpoint_gate: { blocked: true, step: 2, label: '验收', status: 'failed' }, retry_step: posted ? null : 2 }] };
+  });
+  (await wait(() => p.$('.run-more'))).click();
+  const recover = await wait(() => p.btn('从第 2 步恢复'));
+  assert.equal(recover.disabled, false);
+  recover.click();
+  await wait(() => posted);
+  assert.deepEqual(posted, { op: 'retry_step', run_id: 'run' });
+  await wait(() => !p.btn('从第 2 步恢复'));
+  assert.match(p.$('.drawer').textContent, /请求已登记/);
+  assert.equal(p.calls.filter(c => c.method === 'POST').length, 1);
+});
 test('a configuration gap is labelled as non-blocking and is not described as a failed check', async t => {
   const gap = { step: 1, label: '环境准备', attempt: 1, status: 'reported', source: 'auto', config_missing: true,
     reason: '项目未配置分支监视器，无法核验环境探针。', summary: '预检', evidence: 'env probe a'.padEnd(20, 'a') };

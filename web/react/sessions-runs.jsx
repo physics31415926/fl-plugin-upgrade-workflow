@@ -216,6 +216,11 @@ function AgentDetail({ run, online, reload, scope, setScope }) {
         </details>
       )}
       {gate && <p role="status" className="notice">第 {gate.step} 步「{gate.label}」：{({ missing: '尚无检查点', reported: '已上报，待核验', failed: '核验失败', stale: '上游已重报，需重新核验' })[gate.status] || '尚未核验'}。此步通过核验后才能进入后续步骤。</p>}
+      {run.retry_step ? (
+        <button className="btn small" disabled={busy || !online} onClick={() => action('retry_step')}>
+          从第 {run.retry_step} 步恢复
+        </button>
+      ) : null}
       {run.executor === 'harness' ? (
         <>
           {run.session && (

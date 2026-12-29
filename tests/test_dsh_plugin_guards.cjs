@@ -50,7 +50,7 @@ test('workflow projection keeps only this project and no raw diagnostics even fo
       target_vllm_ref: 'v1.2.3', plugin_base_sha: '1234567890abcdef', error: 'private',
       platforms: { gpu: { status: 'passed', log_file: '/private', attempts: [{error:'private'}] } } },
   ]}, 'demo')
-  assert.deepEqual(JSON.parse(JSON.stringify(data)), [{
+  assert.deepEqual(JSON.parse(JSON.stringify(data)), [{ checkpoint_review_enabled: false,
     id: '42', status: 'running', phase: 'backend', step_progress: null, target: 'v1.2.3', base: '1234567890',
     platforms: [{ name: 'gpu', status: 'passed', cuda: false }],
   }])
@@ -76,6 +76,13 @@ test('workflow projection keeps only this project and no raw diagnostics even fo
   assert.deepEqual(projected.stale_checkpoint_steps, [2])
   run.checkpoint_gate.label = 'private'
   assert.equal(rows({runs: [run]}, 'demo')[0].checkpoint_gate, null)
+  for (const retry_step of [0, 3, '1', 1.5, true, null]) {
+    run.retry_step = retry_step
+    assert.equal('retry_step' in rows({runs: [run]}, 'demo')[0], false)
+  }
+  run.retry_step = 2
+  assert.equal(rows({runs: [run]}, 'demo')[0].retry_step, 2)
+  assert.equal('retry_step' in rows({runs: [{ ...run, executor: 'flagscale' }]}, 'demo')[0], false)
   assert.equal(host.slice(host.indexOf('const READ_PATHS'),host.indexOf('const TRANSCRIPT_PATH')).includes('/api/workflow-runs'), false)
 })
 

@@ -973,6 +973,28 @@ test('checkpoint continuation prompts only the idle original workspace member wi
   assert.deepEqual(reports,['accepted','failed'])
 })
 
+test('step recovery prompts the original idle session with its delivery key', async t => {
+  const calls = [], reports = [], member = { running: false }
+  const services = {
+    workspaces: { list: { getSnapshot: () => ({ items: [{workspaceId:'repo',sessionIds:['s']}], archivedSessionIds:[] }) } },
+    sessions: { list: { getSnapshot: () => ({byId:{s:member}}) }, using: async (id, _, fn) => fn({ready: Promise.resolve({session:{
+      prompt: async (content, mode, unused, key) => { calls.push([id, content[0].text, mode, key]); return {ok:true,value:{accepted:true}} },
+    }})}) },
+  }
+  const ctx = { get: k => services[k] }
+  t.mock.method(sandbox, 'fetch', async (url, init) => {
+    if (url.endsWith('/repos')) return {ok:true,text:async()=>JSON.stringify({repos:[{project:'vllm',workspace:'repo'}]})}
+    reports.push(JSON.parse(init.body).state)
+    return {ok:true,text:async()=>'{}'}
+  })
+  const cmd = {action:'retry',project:'vllm',session:'s',run_id:'run',ticket:'ticket',prompt:'Redo step 1'}
+  await probe.deliver(ctx,cmd)
+  member.running = true
+  await assert.rejects(probe.deliver(ctx,cmd), /busy/)
+  assert.deepEqual(calls,[['s','Redo step 1','queue','ticket']])
+  assert.deepEqual(reports,['accepted','failed'])
+})
+
 test('reopening uses the exact workspace member and excludes archived or unrelated sessions', t => {
   const opened = []
   const services = {
@@ -1095,8 +1117,8 @@ test('private plugin checkpoint history preserves earlier evidence without showi
   const dots = buttons().map(b => find(b, 'span').find(n => n.props.className === 'chip-dot'))
   assert.deepEqual(dots.map(n => text(n).trim()), ['✓','?','✕','4'])
   assert.ok(buttons().every(b => classes(b).has('chip-lbl')))
-  assert.match(src, /\.checkpoint-buttons\{display:flex;[^}]*overflow-x:auto/)
-  assert.match(src, /:is\(\.run-toggle,\.checkpoint-buttons\) \.chip:not\(:last-child\)::before/)
+  assert.match(src, /\.checkpoint-buttons\{display:flex;align-items:stretch;flex-wrap:nowrap;/)
+  assert.match(src, /\.checkpoint-buttons \.step-link\{position:absolute;pointer-events:none;left:50%;top:17px;width:100%;height:2px;background:var\(--line\);\}/)
   assert.ok(buttons().every((b, i) => b.props.type === 'button' && !b.props['aria-expanded'] && text(b).includes(run.steps[i])))
   assert.equal(find(find(tree, 'button').find(b => b.props.className === 'run-toggle'), 'button').length, 1)
   assert.equal(records().length, 0)
@@ -1135,6 +1157,17 @@ test('workflow gate blocks only a transition past the first unverified checkpoin
     assert.equal(confirm.props.disabled, blocked)
     assert.equal(find(tree,'button').find(button => text(button).trim() === t.wfOpen).props.disabled, false)
   }
+})
+
+test('a blocked run offers recovery from its blocked step in the original session', () => {
+  const base = { id: '1', project: 'sample', executor: 'harness', session: 'test', status: 'idle',
+    steps: ['Prerequisite', '新版本支持模型测试'],
+    checkpoint_gate: { blocked: true, step: 1, status: 'failed', label: 'Prerequisite' } }
+  const buttons = run => find(render(probe.RunActions, { run, t }, []), 'button')
+  const retry = buttons({ ...base, retry_step: 1 }).find(button => text(button).trim() === t.wfRetry(1))
+  assert.ok(retry)
+  assert.equal(retry.props.disabled, false)
+  assert.equal(buttons(base).some(button => text(button).includes(t.wfRetry(1))), false)
 })
 
 test('invalid or absent session reports do not invent a step or hide engine progress', () => {
