@@ -199,7 +199,7 @@ class WorkflowRuns:
                     continue
                 if row.get("archived") or (row["executor"] == "harness" and row["status"] == "missing"):
                     continue
-                item = {k: v for k, v in row.items() if k not in ("ticket", "prompt")}
+                item = {k: v for k, v in row.items() if k != "ticket"}
                 item.update(label=labels[row["project_id"]], platforms={}, step_progress=row.get("step_progress"),
                             checkpoints=list(row.get("checkpoints", [])))
                 if row["executor"] == "harness":
@@ -572,7 +572,8 @@ class WorkflowRuns:
                 return self.poll()
             if op == "create":
                 row = self.create(project, body)
-                return self.enqueue(row, "start", row.pop("prompt"), body.get("direct") is True)
+                # Keep the assembled prompt on the receipt so the run detail can show it.
+                return self.enqueue(row, "start", row["prompt"], body.get("direct") is True)
             row = self.rows.get(field(body, "run_id"))
             if not row or row["project_id"] != project.id:
                 raise ValueError("运行不属于所选项目")
@@ -629,7 +630,7 @@ class WorkflowRuns:
                 del self.rows[row["run_id"]]
                 raise ValueError("任务说明过长（已选设备时上限 4800 字符）；请缩短任务目标后重试")
             row["status"] = "starting"
-            payload = {**payload, "goal": row.pop("prompt")}
+            payload = {**payload, "goal": row["prompt"]}
             payload.pop("start", None)
             if not payload.get("profile_id"):
                 payload.update(local_only=True, backend=row["backend"])

@@ -85,6 +85,7 @@ test('conversation deep link polls only the scoped session; archived history can
     can_delete: false,
     can_send: true,
     status: 'idle',
+    prompt: 'Archived assembled prompt',
     messages: [{ role: 'assistant', text: '<b>history</b>' }],
   };
   const p = page(t, `?project=p&session=${id}`, (call) => {
@@ -97,6 +98,8 @@ test('conversation deep link polls only the scoped session; archived history can
   assert.equal(p.btn('删除').disabled, true);
   assert.equal(p.$('#fs-history p').textContent, '<b>history</b>');
   assert.equal(p.$('#fs-history b'), null);
+  assert.equal(p.$('#fs-prompt summary').textContent, '我们组装的 Prompt');
+  assert.equal(p.$('#fs-prompt pre').textContent, 'Archived assembled prompt');
   assert.equal(p.calls.length, 1);
 });
 test('send uses trimmed scoped payload, clears successful input and exposes interrupt only while running', async (t) => {
@@ -169,7 +172,7 @@ test('a running turn shows what the agent is doing, and a stale heartbeat stops 
     status: 'running',
     activity: '调用工具：Shell',
     messages: [{ role: 'user', text: 'run' }],
-    live: { phase: 'thinking', iteration: 2, names: [], age_sec: 1 },
+    live: { phase: 'thinking', iteration: 2, names: [], age_sec: 1, elapsed_sec: 5 },
   };
   const polls = new Map();
   const p = page(t, `?project=p&session=${id}`, () => row, { polls });
@@ -179,18 +182,20 @@ test('a running turn shows what the agent is doing, and a stale heartbeat stops 
   assert.equal(live.getAttribute('role'), 'status');
   assert.match(live.textContent, /模型正在思考/);
   assert.match(live.textContent, /第 2 轮/);
-  assert.match(live.textContent, /已运行 1 秒/);
+  // Running time comes from elapsed_sec, so heartbeats do not reset it.
+  assert.match(live.textContent, /已运行 5 秒/);
   assert.equal(live.className.includes('stale'), false);
   assert.equal(p.$('#fs-live .fs-dot') !== null, true);
   // The message log is not confused with the live row.
   assert.equal(p.doc.querySelectorAll('#fs-history .fs-message:not(.live)').length, 1);
 
-  row = { ...row, live: { phase: 'tools', iteration: 2, names: ['Shell', 'Read'], age_sec: 2 } };
+  row = { ...row, live: { phase: 'tools', iteration: 2, names: ['Shell', 'Read'], age_sec: 2, elapsed_sec: 8 } };
   await polls.get(1000)();
   await wait(() => p.$('#fs-live')?.textContent.includes('Shell · Read'));
   assert.match(p.$('#fs-live').textContent, /正在调用工具/);
+  assert.match(p.$('#fs-live').textContent, /已运行 8 秒/);
 
-  row = { ...row, live: { phase: 'tools', iteration: 2, names: ['Shell'], age_sec: 42 } };
+  row = { ...row, live: { phase: 'tools', iteration: 2, names: ['Shell'], age_sec: 42, elapsed_sec: 10 } };
   await polls.get(1000)();
   await wait(() => p.$('#fs-live')?.className.includes('stale'));
   assert.match(p.$('#fs-live').textContent, /已 42 秒 无新进展/);
@@ -434,6 +439,26 @@ test('workflow approvals require an explicitly entered scope; subsequent refresh
   await wait(() => approved && !p.$('#scope-draft'));
   assert.equal(p.calls.filter((c) => c.method === 'POST').length, 1);
 });
+test('run detail shows the assembled prompt when present and omits it when missing', async (t) => {
+  const runs = [
+    { project_id: 'p', executor: 'harness', run_id: 'h1', label: 'Harness', prompt: 'Harness assembled prompt', steps: [] },
+    { project_id: 'p', executor: 'flagscale', run_id: 'f1', label: 'FlagScale', prompt: 'FlagScale assembled prompt', steps: [] },
+    { project_id: 'p', executor: 'harness', run_id: 'h2', label: 'No prompt', prompt: '', steps: [] },
+  ];
+  const p = page(t, '?project=p#tab-workflow', (call) =>
+    call.url.pathname === '/api/capabilities' ? {} : { runs },
+  );
+  await wait(() => p.doc.querySelectorAll('.run-more').length === 3);
+  const toggle = (i) => p.doc.querySelectorAll('.run-more')[i].click();
+  toggle(0);
+  await wait(() => p.$('#run-prompt pre')?.textContent === 'Harness assembled prompt');
+  assert.equal(p.$('#run-prompt summary').textContent, '我们组装的 Prompt');
+  toggle(1);
+  await wait(() => p.$('#run-prompt pre')?.textContent === 'FlagScale assembled prompt');
+  toggle(2);
+  await wait(() => p.$('.run-item:nth-child(3) .drawer'));
+  assert.equal(p.$('#run-prompt'), null);
+});
 test('workflow creation validates backend, keeps dry-run local, and does not allocate an unselected machine', async (t) => {
   const p = page(t, '?project=p#tab-new-workflow', (call) => {
     const result = {
@@ -561,6 +586,42 @@ test('restoring a filtered archived session only posts restore, never a message 
   (await wait(() => p.btn('恢复'))).click();
   await wait(() => !archived && !p.$('.fs-entry'));
   assert.equal(p.calls.filter((c) => c.method === 'POST').length, 1);
+});
+
+test('default Harness creation prefills the assembled prompt and respects manual edits', async (t) => {
+  const p = page(t, '?project=p#tab-new-workflow', (call) => {
+    const fixtures = {
+      '/api/capabilities': {},
+      '/api/workflow-runs': { runs: [] },
+      '/api/projects': { projects: [{ id: 'p', label: 'Project', engine: true, status: { branch: 'main' } }] },
+      '/api/branches': { branch: 'main', branches: ['main'] },
+      '/api/branch-status': { branch: 'main', head: '123456789012345', upstream_version: 'v1' },
+      '/api/task-options': { backends: ['cuda'], machine_profiles: [] },
+      '/api/upstream-tags': { tags: [] },
+      '/api/workflow-preview': { prompt: 'Generated preview' },
+      '/api/workflow-control': {},
+    };
+    return fixtures[call.url.pathname];
+  });
+  await wait(() => p.$('#nwf-goal')?.value === 'Generated preview');
+  assert.equal(p.$('#nwf-executor').value, 'harness');
+  assert.equal(p.calls.filter((c) => c.url.pathname === '/api/workflow-preview').length, 1);
+  assert.match(p.doc.body.textContent, /已自动填写提示词/);
+  // A manual edit survives a later preview refetch.
+  p.input(p.$('#nwf-goal'), 'My own Harness goal');
+  p.input(p.$('#nwf-upstream'), 'v2');
+  await wait(() =>
+    p.calls.some(
+      (c) => c.url.pathname === '/api/workflow-preview' && c.url.searchParams.get('upstream') === 'v2',
+    ),
+  );
+  assert.equal(p.$('#nwf-goal').value, 'My own Harness goal');
+  p.$('#nwf-submit').click();
+  const sent = await wait(() => p.calls.find((c) => c.method === 'POST'));
+  assert.equal(sent.url.pathname, '/api/workflow-control');
+  assert.equal(sent.url.search, '?project=p');
+  assert.equal(sent.body.op, 'create');
+  assert.equal(sent.body.goal, 'My own Harness goal');
 });
 
 test('FlagScale creation sends edited prompt and local-only profile, without Harness create', async (t) => {

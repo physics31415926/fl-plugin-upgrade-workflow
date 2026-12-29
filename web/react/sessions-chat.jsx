@@ -207,7 +207,7 @@ function Live({ live }) {
   return (
     <article className={'fs-message live' + (stale ? ' stale' : '')} id="fs-live" role="status" aria-live="polite">
       <small>
-        FlagScale{live.iteration > 0 ? ' · 第 ' + live.iteration + ' 轮' : ''} · {stale ? '已 ' + age(live.age_sec) + ' 无新进展' : '已运行 ' + age(live.age_sec)}
+        FlagScale{live.iteration > 0 ? ' · 第 ' + live.iteration + ' 轮' : ''} · {stale ? '已 ' + age(live.age_sec) + ' 无新进展' : '已运行 ' + age(live.elapsed_sec ?? live.age_sec)}
       </small>
       <p>
         <span className="fs-dot" aria-hidden="true" />
@@ -352,6 +352,12 @@ export function Conversation({ id, project, onSettings, verifiedModel }) {
           .filter(Boolean)
           .join(' · ')}
       </div>
+      {row?.prompt && (
+        <details id="fs-prompt" className="fs-prompt">
+          <summary>我们组装的 Prompt</summary>
+          <pre>{row.prompt}</pre>
+        </details>
+      )}
       {row?.activity && !row?.live && (
         <div className="fs-meta" id="fs-activity" role="status">
           {row.activity}

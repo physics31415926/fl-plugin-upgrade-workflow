@@ -106,7 +106,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
     [failed, setFailed] = useState(false),
     [busy, setBusy] = useState(false);
   const flag = executor === 'flagscale',
-    goal = manualGoal ?? (flag ? preview : '');
+    goal = manualGoal ?? preview;
   useEffect(() => {
     let live = true;
     if (flag)
@@ -120,7 +120,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
   useEffect(() => {
     let live = true;
     setPreview('');
-    if (!flag || !branch) return;
+    if (!branch) return;
     const timer = setTimeout(
       () =>
         request(
@@ -145,7 +145,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [pid, flag, kind, branch, upstream, activeBackend, head]);
+  }, [pid, kind, branch, upstream, activeBackend, head]);
   const lock = useRef(false);
   async function submit(e) {
     e.preventDefault();
@@ -335,7 +335,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
         <Field full id="nwf-goal" label="目标（可选）">
           <textarea
             id="nwf-goal"
-            rows={flag && preview ? Math.min(20, Math.max(6, goal.split('\n').length + 1)) : 4}
+            rows={preview ? Math.min(20, Math.max(6, goal.split('\n').length + 1)) : 4}
             maxLength={8000}
             placeholder="填写任务范围、验收目标和执行限制"
             value={goal}
@@ -345,7 +345,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
             {(plans?.[kind] || []).join(' → ')}
             {kind === 'version_upgrade' && '。新增模型测试需要人工确认。'}
           </span>
-          {flag && preview && (
+          {preview && (
             <span className="hint">已自动填写提示词。可直接修改，修改后不会再自动覆盖。</span>
           )}
         </Field>

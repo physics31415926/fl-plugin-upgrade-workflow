@@ -164,8 +164,10 @@ class WorkflowTests(unittest.TestCase):
         self.report(cmd, "idle", session=self.session)
         row, = self.runs.view([self.project])
         self.assertEqual(row["status"], "idle")
-        for key in ("ticket", "prompt", str(self.root)):
-            self.assertNotIn(key, str(row))
+        self.assertNotIn("ticket", str(row))
+        self.assertNotIn(str(self.root), str({k: v for k, v in row.items() if k != "prompt"}))
+        # The run view carries the assembled prompt so the detail drawer can show it.
+        self.assertIn("本次任务：", row["prompt"])
         self.assertFalse(self.runs.view([self.other]))
         with self.assertRaises(ValueError):
             self.runs.control(self.other, dict(op="open", run_id=self.key))

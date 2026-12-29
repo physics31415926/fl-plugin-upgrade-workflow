@@ -166,6 +166,7 @@ class FlagScaleClient:
         self._lock = threading.RLock()
         self._thread_id = self._turn_id = self._child = self._reader = None
         self._live = None
+        self._turn_started = None
         self._interrupted, self.closed = False, False
         self.process, self.stderr = _ConnectionProcess(self), []
         self.info = {"userAgent": "FlagScale Agent private single-shot worker", **CAPABILITIES}
@@ -213,7 +214,10 @@ class FlagScaleClient:
             value = self._live
             if not value or not self.active:
                 return None
-            return {**value, "age_sec": int(max(0.0, time.time() - value["at"]))}
+            now = time.time()
+            started = self._turn_started if self._turn_started is not None else value["at"]
+            return {**value, "age_sec": int(max(0.0, now - value["at"])),
+                    "elapsed_sec": int(max(0.0, now - started))}
 
     def _emit(self, method, params):
         try:
@@ -307,6 +311,7 @@ class FlagScaleClient:
             raise SessionError("Could not start the private FlagScale worker") from None
         self._child, self._turn_id, self._interrupted = child, turn_id, False
         self._live = None
+        self._turn_started = time.time()
         self._emit("turn/started", {"turn": {"id": turn_id}})
         self._reader = threading.Thread(target=self._read, args=(child, turn_id), daemon=True)
         threading.Thread(target=self._read_stderr, args=(child,), daemon=True).start()
@@ -384,6 +389,7 @@ class FlagScaleClient:
             pass
         with self._lock:
             self._live = None
+            self._turn_started = None
         if result and isinstance(result.get("text"), str):
             self._emit("item/completed", {"item": {"type": "agentMessage", "text": result["text"]}})
         self._emit("flagscale/result", {"status": status, "stop_reason": reason, "native_session_id": native_id,
@@ -415,6 +421,7 @@ class FlagScaleClient:
         with self._lock:
             self.closed, self._interrupted = True, True
             self._live = None
+            self._turn_started = None
             child = self._child
         if child is not None:
             self._stop(child)
@@ -641,6 +648,9 @@ class FlagScaleSessionManager(CodexSessionManager):
         result.update(local_only=row.get("local_only"), flagscale_session_id=row.get("flagscale_session_id"),
                       session_model=row.get("session_model", ""))
         result["default_model"] = self.agent_settings.snapshot()["model"]
+        # The assembled workflow prompt, so the conversation can show exactly
+        # what the agent was asked to do (the first message only keeps its goal).
+        result["prompt"] = row.get("prompt", "")
         messages = []
         goal = row.get("goal", "")
         if goal.startswith("本次任务："):
@@ -686,7 +696,7 @@ class FlagScaleSessionManager(CodexSessionManager):
         # In-memory worker activity (phase, tool names, iteration, staleness). It
         # is never persisted, so a restarted dashboard simply reports no live state.
         if live and row["status"] in ("running", "starting"):
-            result["live"] = {name: live[name] for name in ("phase", "iteration", "names", "age_sec")}
+            result["live"] = {name: live[name] for name in ("phase", "iteration", "names", "age_sec", "elapsed_sec")}
         return result
 
     def _availability(self, public):

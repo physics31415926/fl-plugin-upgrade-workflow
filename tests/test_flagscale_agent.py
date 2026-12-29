@@ -920,10 +920,16 @@ def get_provider(provider, model, key, base, tokens):
             seen=self.manager.conversation(sid).get("live")
             if not seen: time.sleep(0.1)
         self.assertIsNotNone(seen,"a running turn must report live activity")
-        self.assertLessEqual(set(seen),{"phase","iteration","names","age_sec"})
+        self.assertLessEqual(set(seen),{"phase","iteration","names","age_sec","elapsed_sec"})
         self.assertIn(seen["phase"],{"starting","thinking","answering","tools","finishing"})
         self.assertIsInstance(seen["iteration"],int)
         self.assertIsInstance(seen["age_sec"],int)
+        self.assertIsInstance(seen["elapsed_sec"],int)
+        # Elapsed time runs from the start of the turn, never from the last heartbeat.
+        self.assertGreaterEqual(seen["elapsed_sec"],seen["age_sec"])
+        view=self.manager.conversation(sid)
+        self.assertEqual(view["prompt"],self.manager._get(sid)["prompt"])
+        self.assertTrue(view["prompt"].strip())
         self.assertNotIn(DUMMY_KEY,json.dumps(seen))
         # Live activity is a display hint: it is never persisted.
         for file in self.manager.root.rglob("*.json*"):
