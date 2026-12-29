@@ -628,6 +628,57 @@ done
             raise SessionError(result.stderr.strip()[:3000] or "Git command failed")
         return result.stdout.strip()
 
+    def _monitored_remote(self, names):
+        """Recover a renamed remote alias only when github_repo identifies one remote.
+
+        A fork or an unrelated clone must never supply the task baseline, so the
+        configured alias wins whenever it still exists and no guess is made when
+        the monitored repository is ambiguous. Remote URLs are compared without
+        exposing any embedded credentials.
+        """
+        repository = self.config.get("github_repo")
+        if not repository:
+            return None
+        if (not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+                or any(part in {".", ".."} for part in repository.split("/"))):
+            raise SessionError("github_repo must be an owner/repo without URL or path escapes")
+        from fl_dashboard.monitoring.branch_monitor import BranchMonitor
+        wanted = repository.casefold()
+        matches = []
+        for name in names:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", name):
+                continue
+            try:
+                url = self._git("remote", "get-url", name)
+            except SessionError:
+                continue
+            if BranchMonitor._github_remote_repo(url) == wanted:
+                matches.append(name)
+        if len(matches) > 1:
+            raise SessionError("多个 Git 远端指向同一监控仓库，请在配置中明确 remote。")
+        return matches[0] if matches else None
+
+    def _baseline_refs(self, branch):
+        """List the refs that may supply the task baseline, most specific first."""
+        try:
+            names = [line.strip() for line in self._git("remote").splitlines() if line.strip()]
+        except SessionError:
+            # An unreadable remote list must not hide an existing local branch.
+            names = []
+        refs = []
+        if self.remote in names:
+            # An existing configured alias keeps its own tracking refs.
+            refs.append(f"refs/remotes/{self.remote}/{branch}")
+        elif not names:
+            # A deliberately offline repository keeps read-only tracking refs.
+            refs.append(f"refs/remotes/{self.remote}/{branch}")
+        else:
+            alias = self._monitored_remote(names)
+            if alias:
+                refs.append(f"refs/remotes/{alias}/{branch}")
+        refs.append("refs/heads/" + branch)
+        return refs, names
+
     def _save(self, session):
         session_id = session["id"]
         self._dirty_sessions.add(session_id)
@@ -1271,7 +1322,7 @@ done
         # Resolve the baseline from the tracked remote first, then a local
         # branch. A missing ref must report which refs were tried instead of
         # leaking git's bare "fatal: Needed a single revision".
-        candidates = [f"refs/remotes/{self.remote}/{branch}", "refs/heads/" + branch]
+        candidates, remotes = self._baseline_refs(branch)
         commit = None
         for ref in candidates:
             try:
@@ -1280,9 +1331,13 @@ done
             except SessionError:
                 continue
         if commit is None:
+            hint = ""
+            if remotes and self.remote not in remotes:
+                hint = f"配置的远端 {self.remote} 不存在"
+                hint += "，且没有远端匹配 github_repo。" if self.config.get("github_repo") else "。"
             raise SessionError(
                 f"分支 {branch} 在仓库 {self.repo} 中不存在；已尝试 {'、'.join(candidates)}。"
-                f"请先获取该分支，或在任务中改用已存在的分支。")
+                f"{hint}请先获取该分支，或在任务中改用已存在的分支。")
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             raise SessionError("Branch did not resolve to one Git commit")
         session_id = uuid.uuid4().hex

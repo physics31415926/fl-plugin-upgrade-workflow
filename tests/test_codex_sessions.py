@@ -821,5 +821,109 @@ class ReportedProvenanceTest(unittest.TestCase):
         self.assertNotIn("reported_provenance", self.state())
 
 
+class BaselineRemoteAliasTests(unittest.TestCase):
+    """A task baseline follows the monitored repository, never an unrelated fork."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.repo = self.base / "plugin"
+        self.repo.mkdir()
+        self.git("init", "-b", "0.36.0-dev")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.test")
+        (self.repo / "README.md").write_text("base\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "base")
+        self.remote_head = self.git("rev-parse", "HEAD")
+        (self.repo / "README.md").write_text("local only\n")
+        self.git("commit", "-am", "local")
+        self.local_head = self.git("rev-parse", "HEAD")
+        self.config = {"repo": str(self.repo), "remote": "upstream", "branch": "0.36.0-dev",
+                       "github_repo": "flagos-ai/vllm-plugin-FL", "codex_executable": "fake-codex"}
+        self.payload = {"backend": "cuda", "branch": "0.36.0-dev", "ssh_alias": "gpu_a100",
+                        "remote_workspace": "/work/plugin", "model_paths": {"Qwen3.6-27B": "/models/Qwen"}}
+        self.manager = None
+        FakeClient.instances.clear()
+
+    def tearDown(self):
+        if self.manager is not None:
+            self.manager.close()
+            # Git worktree metadata must be cleaned by Git before TemporaryDirectory.
+            for worktree in (self.manager.root / "worktrees").glob("*"):
+                self.git("worktree", "remove", "--force", str(worktree))
+        self.temp.cleanup()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.repo), *args],
+                                       stderr=subprocess.STDOUT, text=True).strip()
+
+    def remote(self, name, url, branch="0.36.0-dev", sha=None):
+        self.git("remote", "add", name, url)
+        self.git("update-ref", f"refs/remotes/{name}/{branch}", sha or self.remote_head)
+
+    def open_manager(self, **changes):
+        self.manager = CodexSessionManager({**self.config, **changes}, self.base, FakeClient)
+        return self.manager
+
+    def test_renamed_alias_resolves_the_monitored_repository(self):
+        self.remote("origin", "https://github.com/flagos-ai/vllm-plugin-FL.git")
+        self.remote("fork", "https://github.com/physics31415926/vllm-plugin-FL.git", sha=self.local_head)
+        session = self.open_manager().create(self.payload)
+        self.assertEqual(session["ref"], "refs/remotes/origin/0.36.0-dev")
+        self.assertEqual(session["commit"], self.remote_head)
+        self.assertEqual((Path(session["worktree"]) / "README.md").read_text(), "base\n")
+
+    def test_existing_configured_alias_keeps_its_own_tracking_refs(self):
+        self.remote("upstream", "https://example.invalid/private/configured.git")
+        self.remote("origin", "https://github.com/flagos-ai/vllm-plugin-FL.git")
+        session = self.open_manager().create(self.payload)
+        self.assertEqual(session["ref"], "refs/remotes/upstream/0.36.0-dev")
+        self.assertEqual(session["commit"], self.remote_head)
+
+    def test_ambiguous_monitored_remotes_fail_without_guessing(self):
+        self.remote("origin", "https://github.com/flagos-ai/vllm-plugin-FL.git")
+        self.remote("backup", "git@github.com:flagos-ai/vllm-plugin-FL.git")
+        manager = self.open_manager()
+        with self.assertRaisesRegex(SessionError, "多个 Git 远端"):
+            manager.create(self.payload)
+        self.assertEqual(manager.snapshot()["sessions"], [])
+        self.assertFalse((manager.root / "worktrees").exists())
+        self.assertEqual(FakeClient.instances, [])
+
+    def test_unrelated_remote_never_supplies_a_missing_branch(self):
+        self.remote("origin", "https://dummy-secret@example.invalid/flagos-ai/vllm-plugin-FL.git",
+                    branch="release/0.36.0")
+        manager = self.open_manager()
+        with self.assertRaises(SessionError) as caught:
+            manager.create({**self.payload, "branch": "release/0.36.0"})
+        message = str(caught.exception)
+        self.assertIn("refs/heads/release/0.36.0", message)
+        self.assertIn("upstream", message)
+        self.assertNotIn("refs/remotes/origin", message)
+        self.assertNotIn("dummy-secret", message)
+        self.assertNotIn("example.invalid", message)
+        self.assertEqual(manager.snapshot()["sessions"], [])
+
+    def test_unconfigured_github_repo_does_not_assume_origin(self):
+        self.remote("origin", "https://github.com/flagos-ai/vllm-plugin-FL.git", branch="release/0.36.0")
+        manager = self.open_manager(github_repo="")
+        with self.assertRaises(SessionError) as caught:
+            manager.create({**self.payload, "branch": "release/0.36.0"})
+        self.assertIn("refs/heads/release/0.36.0", str(caught.exception))
+        self.assertNotIn("refs/remotes/origin", str(caught.exception))
+
+    def test_offline_repository_keeps_read_only_tracking_refs(self):
+        self.git("update-ref", "refs/remotes/upstream/0.36.0-dev", self.remote_head)
+        session = self.open_manager().create(self.payload)
+        self.assertEqual(session["ref"], "refs/remotes/upstream/0.36.0-dev")
+        self.assertEqual(session["commit"], self.remote_head)
+
+    def test_local_branch_still_resolves_without_any_remote(self):
+        session = self.open_manager().create(self.payload)
+        self.assertEqual(session["ref"], "refs/heads/0.36.0-dev")
+        self.assertEqual(session["commit"], self.local_head)
+
+
 if __name__ == "__main__":
     unittest.main()
