@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fl_dashboard.agents.agent_settings import FlagScaleSettingsStore
 from fl_dashboard.services import ai_checkpoint_review as ai
 from fl_dashboard.services.workflow_runs import PLANS, checkpoint_text
 
@@ -56,13 +57,22 @@ class IndependentReview(unittest.TestCase):
         self.assertEqual(checkpoint_text(verdict, 'reason'), verdict['reason'])
         return verdict
 
+    def flagscale_store(self, **values):
+        store = FlagScaleSettingsStore(Path(tempfile.mkdtemp(dir=self.repo.parent)),
+                                       encrypt=lambda value: value[::-1], decrypt=lambda value: value[::-1])
+        payload = {'api_key': 'workbench-secret-key', 'llm_provider': 'openai',
+                   'base_url': 'http://127.0.0.1:8000/', 'model': 'workbench-model'}
+        payload.update(values)
+        store.update(payload)
+        return store
+
     @staticmethod
     def reply(payload, **updates):
         req = json.loads(payload['messages'][1]['content'])
         obj = dict(nonce=req['nonce'], verdict='verified', criteria=['+new = 2'], files=['+new = 2'])
         obj.update(updates)
-        return json.dumps(dict(model='review-model', choices=[dict(finish_reason='stop', message=dict(role='assistant',
-                                                                                                       content=json.dumps(obj)))] )).encode()
+        return json.dumps(dict(model=req['model'], choices=[dict(finish_reason='stop', message=dict(role='assistant',
+                                                                                                    content=json.dumps(obj)))] )).encode()
 
     def test_local_nonagent_request_and_evidence(self):
         requests = []
@@ -146,3 +156,120 @@ class IndependentReview(unittest.TestCase):
             path.write_text(json.dumps(receipt))
             self.assertEqual(self.evaluate()['status'], 'reported')
             chat.assert_called_once()
+
+    def test_workbench_default_model_supplies_missing_endpoint_model_and_key(self):
+        self.cfg.pop('endpoint')
+        self.cfg.pop('model')
+        self.cfg.pop('api_key_env', None)
+        for attr in ('flagscale_settings', 'agent_settings'):
+            for base_url, expected in (('http://127.0.0.1:8000/', 'http://127.0.0.1:8000/v1/chat/completions'),
+                                       ('http://127.0.0.1:8000/v1/', 'http://127.0.0.1:8000/v1/chat/completions')):
+                with self.subTest(attr=attr, base_url=base_url):
+                    store = self.flagscale_store(base_url=base_url)
+                    project = SimpleNamespace(id='project', monitor=self.monitor, **{attr: store})
+                    seen = {}
+
+                    def chat(config, payload):
+                        seen.update(config)
+                        return self.reply(payload)
+
+                    with patch.object(ai, '_chat', side_effect=chat):
+                        verdict = ai.evaluate_ai_checkpoint(project, self.row, self.report)
+                    self.assertEqual((verdict.get('review_method'), verdict['status']), ('ai', 'verified'), verdict)
+                    self.assertEqual(seen['endpoint'], expected)
+                    self.assertEqual(seen['model'], 'workbench-model')
+                    self.assertEqual(seen['_runtime_api_key'], 'workbench-secret-key')
+                    self.assertEqual(store._runtime_settings()['api_key'], 'workbench-secret-key')
+                    public = store.snapshot()
+                    self.assertNotIn('api_key', public)
+                    self.assertNotIn('workbench-secret-key', json.dumps(public))
+                    self.assertNotIn('workbench-secret-key', json.dumps(project.monitor.config))
+
+    def test_explicit_review_config_wins_over_workbench_default_model(self):
+        store = self.flagscale_store(base_url='http://127.0.0.1:9000/', model='workbench-model')
+        self.project = SimpleNamespace(id='project', monitor=self.monitor, flagscale_settings=store)
+        self.cfg['api_key_env'] = 'FL_TEST_REVIEW_KEY'
+        seen = {}
+
+        def chat(config, payload):
+            seen.update(config)
+            return self.reply(payload)
+
+        with patch.dict('os.environ', {'FL_TEST_REVIEW_KEY': 'env-secret'}), \
+                patch.object(ai, '_chat', side_effect=chat):
+            verdict = self.evaluate()
+        self.assertEqual((verdict.get('review_method'), verdict['status']), ('ai', 'verified'), verdict)
+        self.assertEqual(seen['endpoint'], 'http://127.0.0.1:9/v1/chat/completions')
+        self.assertEqual(seen['model'], 'review-model')
+        self.assertEqual(seen['api_key_env'], 'FL_TEST_REVIEW_KEY')
+        self.assertNotIn('_runtime_api_key', seen)
+
+    def test_explicit_key_environment_works_with_workbench_endpoint_and_model(self):
+        self.cfg.pop('endpoint')
+        self.cfg.pop('model')
+        self.cfg['api_key_env'] = 'FL_TEST_REVIEW_KEY'
+        store = self.flagscale_store(api_key='', base_url='http://127.0.0.1:9000/')
+        self.project = SimpleNamespace(id='project', monitor=self.monitor, flagscale_settings=store)
+        seen = {}
+
+        def chat(config, payload):
+            seen.update(config)
+            return self.reply(payload)
+
+        with patch.dict('os.environ', {'FL_TEST_REVIEW_KEY': 'env-secret'}), \
+                patch.object(ai, '_chat', side_effect=chat):
+            verdict = self.evaluate()
+        self.assertEqual((verdict.get('review_method'), verdict['status']), ('ai', 'verified'), verdict)
+        self.assertEqual(seen['endpoint'], 'http://127.0.0.1:9000/v1/chat/completions')
+        self.assertEqual(seen['model'], 'workbench-model')
+        self.assertNotIn('_runtime_api_key', seen)
+
+    def test_workbench_fallbacks_are_reported_without_calling_the_model(self):
+        self.cfg.pop('endpoint')
+        self.cfg.pop('model')
+        self.cfg.pop('api_key_env', None)
+
+        class Broken:
+            def _load(self):
+                raise RuntimeError('secret-should-not-leak')
+
+        cases = [
+            ('anthropic', self.flagscale_store(llm_provider='anthropic'), 'OpenAI 兼容协议'),
+            ('no-key', self.flagscale_store(api_key=''), '工作台未配置可用的 API key'),
+            ('unreadable', Broken(), '无法读取工作台本地模型设置'),
+            ('unconfigured', None, '工作台未配置本地模型设置'),
+        ]
+        for name, settings, expected in cases:
+            with self.subTest(name=name):
+                project = SimpleNamespace(id='project', monitor=self.monitor,
+                                          flagscale_settings=settings, agent_settings=None)
+                with patch.object(ai, '_chat') as chat:
+                    verdict = ai.evaluate_ai_checkpoint(project, self.row, self.report)
+                self.assertEqual(verdict['status'], 'reported')
+                self.assertNotIn('review_method', verdict)
+                self.assertIn(expected, verdict['reason'])
+                self.assertNotIn('secret-should-not-leak', verdict['reason'])
+                self.assertNotIn('workbench-secret-key', verdict['reason'])
+                chat.assert_not_called()
+
+    def test_derived_endpoint_still_requires_local_or_explicitly_allowed_target(self):
+        self.cfg.pop('endpoint')
+        self.cfg.pop('model')
+        self.cfg.pop('api_key_env', None)
+        store = self.flagscale_store(base_url='https://remote.example.test')
+        self.project = SimpleNamespace(id='project', monitor=self.monitor, flagscale_settings=store)
+        with patch.object(ai, '_chat') as chat:
+            verdict = self.evaluate()
+        self.assertEqual(verdict['status'], 'reported')
+        self.assertIn('未明确授权', verdict['reason'])
+        chat.assert_not_called()
+
+    def test_flagscale_executor_enters_review_scope(self):
+        self.row['executor'] = 'flagscale'
+        with patch.object(ai, '_chat', side_effect=lambda config, payload: self.reply(payload)):
+            verdict = self.evaluate()
+        self.assertEqual((verdict.get('review_method'), verdict['status']), ('ai', 'verified'), verdict)
+        self.row['executor'] = 'codex'
+        with patch.object(ai, '_chat') as chat:
+            self.assertEqual(self.evaluate()['status'], 'reported')
+            chat.assert_not_called()

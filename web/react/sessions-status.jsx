@@ -86,6 +86,8 @@ export function stepCaption(run) {
   return p ? `第 ${p.current} 步 / 共 ${p.total} 步 · ${p.label}` : '运行中 · 尚未上报当前步骤';
 }
 export const checkpointNames = { reported: '已上报，待核验', verified: '核验通过', failed: '核验失败' };
+export const checkpointLabel = c => c && c.source === 'auto' && c.config_missing === true && c.status === 'reported'
+  ? '缺项目配置，未阻塞' : checkpointNames[c?.status];
 export const staleCheckpoint = (run, step) => Array.isArray(run.stale_checkpoint_steps) && run.stale_checkpoint_steps.includes(step);
 export function checkpoints(run) {
   return Array.isArray(run.checkpoints) ? run.checkpoints.filter(c => c &&
@@ -98,7 +100,7 @@ function stepChips(run) {
     return (run.steps || []).map((label, i) => {
       const c = latest.get(i + 1);
       if (staleCheckpoint(run, i + 1)) return { label, caption: '需重新上报', cls: 'review' };
-      return { label, caption: c && checkpointNames[c.status], cls: c ?
+      return { label, caption: c && checkpointLabel(c), cls: c ?
         { verified: 'done', failed: 'fail', reported: 'review' }[c.status] :
         i + 1 === reportedStep(run)?.current ? 'active' :
           label === '新版本支持模型测试' && run.status === 'waiting_approval' ? 'review' : 'skip' };

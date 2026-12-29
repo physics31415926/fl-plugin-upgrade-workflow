@@ -185,6 +185,11 @@ class AgentSettingsStore:
         with self._lock:
             return self._public(self._load())
 
+    def _runtime_settings(self):
+        """Key-bearing settings for trusted in-process runtime, never public API output."""
+        with self._lock:
+            return self._load()
+
     def update(self, payload):
         if not isinstance(payload, dict) or set(payload) - (set(self.defaults) | {"api_key", "delete_api_key", "provider"}):
             raise SessionError(f"Unknown {self.label} setting")

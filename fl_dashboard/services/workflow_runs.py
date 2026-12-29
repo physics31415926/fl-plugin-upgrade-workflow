@@ -147,8 +147,10 @@ class WorkflowRuns:
     @staticmethod
     def checkpoint_admission(row):
         """Derive admission from append order, not clocks, cursor or delivery state."""
-        if row.get("executor") != "harness":
+        if row.get("executor") not in ("harness", "flagscale"):
             return None, []
+        if row.get("executor") == "flagscale" and not row.get("checkpoints") and not row.get("step_progress"):
+            return None, []  # Legacy FlagScale runs predate checkpoint reporting.
         latest, reported_at, report_attempt, retry_at = {}, {}, {}, {}
         for i, c in enumerate(row.get("checkpoints", [])):
             n = c["step"]
@@ -165,7 +167,12 @@ class WorkflowRuns:
             if n in reported_at and reported_at[n] < last_retry:
                 state = "stale"  # Earlier-stage rework supersedes downstream evidence.
                 stale.append(n)
-            if gate is None and (state != "verified" or c.get("source") not in ("operator", "auto") or n not in reported_at
+            # A checkpoint that could not be auto-verified only because the
+            # project lacks configuration stays visible as reported but does
+            # not block the next step.
+            config_missing = (state == "reported" and c.get("source") == "auto" and c.get("config_missing") is True
+                              and c.get("attempt") == report_attempt.get(n))
+            if gate is None and not config_missing and (state != "verified" or c.get("source") not in ("operator", "auto") or n not in reported_at
                                  or c.get("attempt") != report_attempt[n]):
                 gate = dict(blocked=True, step=n, label=label, status=state if state in ("reported", "failed", "stale") else "missing")
             last_retry = max(last_retry, retry_at.get(n, -1))
@@ -202,7 +209,7 @@ class WorkflowRuns:
                 item = {k: v for k, v in row.items() if k != "ticket"}
                 item.update(label=labels[row["project_id"]], platforms={}, step_progress=row.get("step_progress"),
                             checkpoints=list(row.get("checkpoints", [])))
-                if row["executor"] == "harness":
+                if row["executor"] in ("harness", "flagscale"):
                     item["checkpoint_gate"], item["stale_checkpoint_steps"] = self.checkpoint_admission(row)
                     if row["status"] in ("idle", "waiting_approval"):
                         item["status"] = self.idle_state(row)  # Normalize legacy idle receipts for display.
@@ -247,7 +254,7 @@ class WorkflowRuns:
                               "范围确认仍须人工核验）。"
                               "不含日志、路径、凭据。上报本身不授予权限。"
                               "服务端返回 verification.status 和 reason。verified 表示本步通过，无需重复人工核验；开始下一步前仍须 report_step。"
-                              "reported 先读 reason：若缺环境配置或可信探针回执，说明缺项和补证方式，不要告知必须人工签字。可请独立只读子任务协查，但不得冒充操作员。补齐证据后提交新 attempt，确需人工判断时再申请人工核验；"
+                              "reported 读 reason：config_missing 为 true 表示项目缺配置，本步不阻塞，下一步前简要告知操作员缺项后继续；否则先补证并提交新 attempt（可请独立只读子任务协查，但不得冒充操作员），仍无法自动核验时再申请人工核验；"
                               "failed 请解决问题并上报新 attempt。report_step 被拒绝时立即停止，不得执行后续步骤或外部命令。"
                               "自动核验不代替新版本模型测试的人工范围授权。")
             row["ticket"] = ticket
@@ -363,6 +370,8 @@ class WorkflowRuns:
             result = evaluate_checkpoint(project, row, report, allow_ai=allow_ai)
             if result.get("review_method") == "ai":
                 metadata["review_method"] = "ai"
+            if result.get("config_missing") is True:
+                metadata["config_missing"] = True
             status = result["status"]
             if status not in ("verified", "failed", "reported"):
                 raise ValueError("Invalid verifier status")
@@ -395,7 +404,7 @@ class WorkflowRuns:
         """Explicit read-only comparison with today's evidence, not a historical decision."""
         with self.lock:
             row = self.rows.get(run_id)
-            if not row or row["project_id"] != project.id or row["executor"] != "harness":
+            if not row or row["project_id"] != project.id or row["executor"] not in ("harness", "flagscale"):
                 raise ValueError("Workflow unavailable")
             snapshot = deepcopy(row)
         report = next((c for c in snapshot.get("checkpoints", []) if c["step"] == step and c["attempt"] == attempt
@@ -540,8 +549,15 @@ class WorkflowRuns:
 
     def admit_report(self, project, body):
         # Host-only operation: session comes from ToolRunContext, never the model's arguments.
-        session = field(body, "session", required=True)
-        matches = [r for r in self.rows.values() if r["executor"] == "harness" and r.get("session") == session]
+        ticket = body.get("ticket")
+        if isinstance(ticket, str) and ticket:
+            # FlagScale runs report through the local HTTP control endpoint; the
+            # one-use ticket is issued with the prompt they were started with.
+            matches = [r for r in self.rows.values() if r.get("executor") == "flagscale"
+                       and r.get("ticket") and secrets.compare_digest(str(r["ticket"]), ticket)]
+        else:
+            session = field(body, "session", required=True)
+            matches = [r for r in self.rows.values() if r["executor"] == "harness" and r.get("session") == session]
         if len(matches) != 1 or matches[0]["project_id"] != project.id:
             raise ValueError("No matching Harness workflow")
         row = matches[0]
@@ -620,10 +636,27 @@ class WorkflowRuns:
         return ("人工确认的新版本模型及测试范围：" + scope +
                 "。只按此范围继续，未明确授权不得使用设备。保留每个模型的结果，最后按以下格式起草 PR。\n" + PR_FORMAT)
 
-    def flagscale(self, project, meta, payload, create, start, *, prepare=None):
+    @staticmethod
+    def flagscale_prompt(row, control_url):
+        """Checkpoint reporting instructions for a FlagScale task prompt."""
+        ticket = row["ticket"]
+        url = control_url.rstrip("/") + "/api/workflow-control?project=" + row["project_id"]
+        plan = "；".join(f"{n}. {label}" for n, label in enumerate(row["steps"], 1))
+        return (f"\n工作台步骤编号：{plan}。每步开始前先 POST {url}，头 X-FL-Harness: local-client，"
+                f'JSON {{"op":"report_step","ticket":"{ticket}","step":N}}；完成后 POST 同一地址 '
+                f'{{"op":"report_checkpoint","ticket":"{ticket}","step":N,"attempt":A,"summary":"实际结果","evidence":"证据"}}。'
+                "evidence：ci <run_id> <40位SHA>、flflow <run_id> <40位SHA>、env <probe_id> <40位SHA>、git <40位SHA>，"
+                "差异分析、兼容适配、复现定位、后端适配用 review <40位基线SHA> <40位候选SHA>。不含日志、路径、凭据；上报不授权。"
+                "按返回的 verification.status 处理：verified 通过，下一步前仍须 report_step；"
+                "reported 读 reason：config_missing 为 true 表示项目缺配置，本步不阻塞，下一步前向操作员说明缺项后继续；否则补证后提交新 attempt，不反复重试；"
+                "failed 修复后上报新 attempt。report_step 被拒绝立即停止。新版本模型测试与范围确认仍须人工授权。")
+
+    def flagscale(self, project, meta, payload, create, start, *, prepare=None, control_url="http://127.0.0.1:8766"):
         """Reserve before starting. Never retry a provider call after an ambiguous failure."""
         with self.lock:
             row = self.create(project, {**meta, "branch": payload.get("branch"), "goal": payload.get("goal", "")}, "flagscale")
+            row["ticket"] = secrets.token_hex(16)
+            row["prompt"] += self.flagscale_prompt(row, control_url)
             # 8000 is the receipt limit. A device task wraps this prompt in the
             # probe facts and must stay under the 6000-character session limit.
             if len(row["prompt"]) > (4800 if payload.get("profile_id") else 8000):

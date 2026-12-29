@@ -319,6 +319,21 @@ test('blocked upstream step prevents confirmation, not checkpoint work; disclosu
   await wait(() => !p.$('.checkpoint-history'));
   assert.equal(p.calls.filter(c => c.method === 'POST').length, 0);
 });
+test('a configuration gap is labelled as non-blocking and is not described as a failed check', async t => {
+  const gap = { step: 1, label: '环境准备', attempt: 1, status: 'reported', source: 'auto', config_missing: true,
+    reason: '项目未配置分支监视器，无法核验环境探针。', summary: '预检', evidence: 'env probe a'.padEnd(20, 'a') };
+  const p = page(t, '?project=p#tab-workflow', call => call.url.pathname === '/api/capabilities' ? {} : {
+    checkpoint_review_enabled: true, runs: [{ executor: 'harness', project_id: 'p', run_id: 'gap', status: 'idle',
+      steps: ['环境准备', '范围确认'], checkpoints: [gap] }] });
+  const chip = await wait(() => p.$('button.chip'));
+  assert.match(chip.textContent, /缺项目配置，未阻塞/);
+  chip.click();
+  const step = await wait(() => p.$('.checkpoint-step'));
+  assert.match(step.textContent, /缺项目配置，未阻塞/);
+  assert.match(step.textContent, /不阻塞后续步骤/);
+  assert.doesNotMatch(step.textContent, /本步尚未通过/);
+  assert.match(p.$('.checkpoint-history').textContent, /项目未配置分支监视器，无法核验环境探针。/);
+});
 test('polling keeps the selected checkpoint open but does not open a new attempt or its review form', async t => {
   const polls = new Map(), cp = (step, attempt) => ({step, attempt, label: `s${step}`, status:'reported', summary:`summary ${attempt}`, evidence:`evidence ${step}:${attempt}`});
   const checkpoints = [cp(1,1), cp(2,1)];

@@ -17,7 +17,7 @@ def preview(project, directory, run_id):
 
     store = WorkflowRuns(directory, disallow_save, recover=False)
     row = store.rows.get(run_id)
-    if not row or row.get('project_id') != project.id or row.get('executor') != 'harness':
+    if not row or row.get('project_id') != project.id or row.get('executor') not in ('harness', 'flagscale'):
         raise ValueError('No matching Harness run in this project')
     reports = {c['step']: c for c in row.get('checkpoints', ())
                if c.get('source') == 'agent' and c.get('status') == 'reported'}

@@ -18,7 +18,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from fl_dashboard.services.checkpoint_verifier import SHA, Missing, base_sha, bound, need, result, scheduler_json, window
+from fl_dashboard.services.checkpoint_verifier import (SHA, Missing, MissingConfig, base_sha, bound, need, need_config,
+                                                        result, scheduler_json, window)
 from fl_dashboard.services.flflow import is_protected_repo_path
 from fl_dashboard.services.workflow_runs import PLANS
 
@@ -134,10 +135,101 @@ def _reproduction(project, row, report, base, head):
 
 def _target(config):
     u = urlsplit(config['endpoint'])
-    need(u.hostname and u.username is None and u.password is None and not u.query and not u.fragment and
-         u.path == '/v1/chat/completions' and (u.scheme in ('http', 'https') and u.hostname in ('127.0.0.1', '::1') or
-         u.scheme == 'https' and config.get('allow_remote_source') is True), '项目未明确授权向此推理服务提供源码。')
+    need_config(u.hostname and u.username is None and u.password is None and not u.query and not u.fragment and
+                u.path == '/v1/chat/completions' and (u.scheme in ('http', 'https') and u.hostname in ('127.0.0.1', '::1') or
+                u.scheme == 'https' and config.get('allow_remote_source') is True), '项目未明确授权向此推理服务提供源码。')
     return u
+
+
+def _workbench_defaults(project, *, require_key=True):
+    """Read the local workbench model settings for the optional default reviewer.
+
+    Returns ``(defaults, None)`` only for an OpenAI-compatible configured model
+    with a stored key; otherwise returns a constant Chinese fallback reason.
+    The key-bearing private view is read in-process and never returned to HTTP
+    clients, logged, or placed in a reason string.
+    """
+    stores = []
+    for attr in ('flagscale_settings', 'agent_settings'):
+        try:
+            store = getattr(project, attr, None)
+        except Exception:
+            store = None
+        if store is not None:
+            stores.append(store)
+    if not stores:
+        return None, '工作台未配置本地模型设置，无法使用默认模型。'
+    read_failed = provider_mismatch = incomplete = key_missing = False
+    openai_seen = False
+    for store in stores:
+        value = store if isinstance(store, dict) else None
+        if value is None:
+            for method in ('_runtime_settings', '_load'):
+                reader = getattr(store, method, None)
+                if not callable(reader):
+                    continue
+                try:
+                    candidate = reader()
+                except Exception:
+                    continue
+                if isinstance(candidate, dict):
+                    value = candidate
+                    break
+        if value is None:
+            read_failed = True
+            continue
+        if value.get('llm_provider') != 'openai':
+            provider_mismatch = True
+            continue
+        openai_seen = True
+        base_url, model, api_key = value.get('base_url'), value.get('model'), value.get('api_key')
+        valid_base = (isinstance(base_url, str) and bool(base_url) and base_url == base_url.strip()
+                      and all(ord(c) > 32 for c in base_url))
+        valid_model = isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9_.:/-]{1,100}', model)
+        if not (valid_base and valid_model):
+            incomplete = True
+            continue
+        valid_key = isinstance(api_key, str) and bool(api_key) and all(ord(c) > 32 for c in api_key)
+        if require_key and not valid_key:
+            key_missing = True
+            continue
+        root = base_url.rstrip('/')
+        endpoint = root + ('/chat/completions' if root.endswith('/v1') else '/v1/chat/completions')
+        return {'endpoint': endpoint, 'model': model,
+                '_runtime_api_key': api_key if valid_key else None}, None
+    if openai_seen and key_missing:
+        return None, '工作台未配置可用的 API key，无法使用默认模型。'
+    if openai_seen and incomplete:
+        return None, '工作台模型设置缺少可用的 base_url 或 model，无法推导独立审核端点。'
+    if provider_mismatch:
+        return None, '工作台模型服务不是 OpenAI 兼容协议，无法用于独立审核。'
+    if read_failed:
+        return None, '无法读取工作台本地模型设置，无法使用默认模型。'
+    return None, '工作台未配置本地模型设置，无法使用默认模型。'
+
+
+def _resolve_config(project, cfg):
+    """Fill missing endpoint/model/key from workbench settings; explicit values win."""
+    resolved = dict(cfg)
+    endpoint_missing = resolved.get('endpoint') in (None, '')
+    model_missing = resolved.get('model') in (None, '')
+    key_missing = 'api_key_env' not in resolved
+    if not (endpoint_missing or model_missing or key_missing):
+        return resolved
+    defaults, reason = _workbench_defaults(project, require_key=key_missing)
+    if defaults is None:
+        # Keep the previous unauthenticated explicit-endpoint behaviour when the
+        # operator supplied both endpoint and model and only omitted a key.
+        if endpoint_missing or model_missing:
+            need_config(False, reason)
+        return resolved
+    if endpoint_missing:
+        resolved['endpoint'] = defaults['endpoint']
+    if model_missing:
+        resolved['model'] = defaults['model']
+    if key_missing:
+        resolved['_runtime_api_key'] = defaults['_runtime_api_key']
+    return resolved
 
 
 def _chat(config, payload):
@@ -145,8 +237,10 @@ def _chat(config, payload):
     headers = {'Content-Type': 'application/json'}
     if 'api_key_env' in config:
         key = config['api_key_env']
-        need(re.fullmatch(r'[A-Z_][A-Z0-9_]{0,79}', key) and os.environ.get(key), '项目审核服务凭据不可用。')
+        need_config(re.fullmatch(r'[A-Z_][A-Z0-9_]{0,79}', key) and os.environ.get(key), '项目审核服务凭据不可用。')
         headers['Authorization'] = 'Bearer ' + os.environ[key]
+    elif config.get('_runtime_api_key'):
+        headers['Authorization'] = 'Bearer ' + config['_runtime_api_key']
     cls = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
     conn = cls(u.hostname, u.port, timeout=_budget(25))
     try:
@@ -193,16 +287,22 @@ def evaluate_ai_checkpoint(project, row, report):
     try:
         kind, step = row['kind'], report['step']
         need(type(step) is int and (kind, step) in _ALLOWED and row['steps'] == PLANS[kind] and
-             report['label'] == PLANS[kind][step - 1] and row['project_id'] == project.id and row['executor'] == 'harness'
+             report['label'] == PLANS[kind][step - 1] and row['project_id'] == project.id
+             and row['executor'] in ('harness', 'flagscale')
              and report['source'] == 'agent' and report['status'] == 'reported' and type(report['attempt']) is int and
              1 <= report['attempt'] <= 100, '此步骤或报告不在独立静态审核范围内。')
-        cfg = project.monitor.config.get('checkpoint_ai_review') or {}
-        need(cfg.get('enabled') is True and all(isinstance(cfg.get(k), str) and re.fullmatch(r'[A-Za-z0-9_.:/-]{1,100}', cfg[k])
-             for k in ('model', 'reviewer_id')), '该项目未启用独立模型审核或未锁定审核器和模型。')
+        need_config(project.monitor is not None, '项目未配置分支监视器，无法读取独立审核配置。')
+        raw_cfg = project.monitor.config.get('checkpoint_ai_review') or {}
+        model = raw_cfg.get('model')
+        need_config(raw_cfg.get('enabled') is True and isinstance(raw_cfg.get('reviewer_id'), str) and
+                    re.fullmatch(r'[A-Za-z0-9_.:/-]{1,100}', raw_cfg['reviewer_id']) and
+                    (model in (None, '') or isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9_.:/-]{1,100}', model)),
+                    '该项目未启用独立模型审核或未锁定审核器和模型。')
+        cfg = _resolve_config(project, raw_cfg)
         _target(cfg)
-        criteria = cfg.get('criteria', {}).get(f'{kind}:{step}')
-        need(type(criteria) is list and 0 < len(criteria) <= 16 and all(isinstance(s, str) and 0 < len(s.strip()) <= 512 for s in criteria),
-             '项目未为该步骤配置完整的独立审核验收项。')
+        criteria = raw_cfg.get('criteria', {}).get(f'{kind}:{step}')
+        need_config(type(criteria) is list and 0 < len(criteria) <= 16 and all(isinstance(s, str) and 0 < len(s.strip()) <= 512 for s in criteria),
+                    '项目未为该步骤配置完整的独立审核验收项。')
         m = re.fullmatch(rf'review ({SHA}) ({SHA})', report['evidence'])
         need(m, '需提供 review 加完整基线及候选提交编号。')
         base, head = m.groups()
@@ -225,6 +325,8 @@ def evaluate_ai_checkpoint(project, row, report):
             need(_reproduction(project, row, report, base, head) == request['observations'], '审核期间复现收据发生变化。')
         _budget(1)
         return {**verdict, **method}
+    except MissingConfig as exc:
+        return {**result('reported', str(exc), config_missing=True), **method}
     except Missing as exc:
         return {**result('reported', str(exc)), **method}
     except Exception:

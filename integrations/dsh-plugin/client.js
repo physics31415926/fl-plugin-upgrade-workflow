@@ -4262,7 +4262,7 @@ window.__ModuleLoader__.load({
 
     function projectedStep(run) {
       const step = run.step_progress
-      return run.executor === 'harness' && Array.isArray(run.steps) && step &&
+      return ['harness', 'flagscale'].includes(run.executor) && Array.isArray(run.steps) && step &&
         Number.isSafeInteger(step.current) && step.total === run.steps.length && step.current >= 1 &&
         step.current <= step.total && typeof step.label === 'string' && step.label.trim() &&
         step.label === run.steps[step.current - 1] ? step : null
@@ -4563,7 +4563,7 @@ window.__ModuleLoader__.load({
             const step = report ? t.wfStepNumber(report.current, report.total, report.label)
               : run.executor === 'harness' && runActive(run.status) ? t.wfStepMissing : null
             const stages = workflowStages(run, t, report)
-            const hasCheckpoints = run.executor === 'harness' && stages.length > 0
+            const hasCheckpoints = ['harness', 'flagscale'].includes(run.executor) && stages.length > 0
             const selected = checkpoint?.key === run.key ? checkpoint.step : null
             const phase = stages.find(s => s.state === 'fail' || s.state === 'active' || s.state === 'review')
             const tone = runPassed(run.status) ? 'passed' : runActive(run.status) ? 'running' : runFailed(run.status) ? 'failed' : 'waiting'

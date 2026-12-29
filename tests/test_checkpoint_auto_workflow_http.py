@@ -110,22 +110,22 @@ class CheckpointAutoWorkflowHTTP(unittest.TestCase):
             "attempt": attempt, "summary": "checked fixture environment", "evidence": evidence,
         })
 
-    def test_missing_probe_policy_is_reported_and_cannot_advance(self):
+    def test_missing_probe_receipt_is_a_config_gap_and_does_not_block(self):
         self.start_and_enter_environment()
         status, reply = self.submit(1, f"env cuda-test {self.sha}")
         self.assertEqual(status, 200, reply)
         self.assertEqual(reply["verification"]["status"], "reported")
-        self.assertIn("环境探针规则", reply["verification"]["reason"])
+        self.assertIs(reply["verification"].get("config_missing"), True)
+        self.assertIn("可信执行器收据文件", reply["verification"]["reason"])
         status, snap = self.get("/api/workflow-runs")
         self.assertEqual(status, 200)
         run = next(row for row in snap["runs"] if row["run_id"] == self.run_id)
-        self.assertEqual(run["checkpoint_gate"]["step"], 1)
-        self.assertEqual(run["checkpoint_gate"]["status"], "reported")
-        status, rejected = self.post("/api/workflow-control?project=vllm", {
+        self.assertEqual(run["checkpoint_gate"]["step"], 2)
+        self.assertEqual(run["checkpoint_gate"]["status"], "missing")
+        status, allowed = self.post("/api/workflow-control?project=vllm", {
             "op": "report_step", "session": self.session, "step": 2,
         })
-        self.assertEqual(status, 400)
-        self.assertIn("Checkpoint gate", rejected["error"])
+        self.assertEqual(status, 200, allowed)
 
     def test_trusted_live_probe_auto_verifies_and_opens_next_step_without_human_review(self):
         self.start_and_enter_environment()
@@ -176,6 +176,41 @@ class CheckpointAutoWorkflowHTTP(unittest.TestCase):
         run = next(row for row in snap["runs"] if row["run_id"] == self.run_id)
         self.assertEqual(run["checkpoint_gate"]["step"], 2)
         self.assertEqual(run["checkpoints"][-1]["status"], "verified")
+
+    def test_trusted_live_probe_without_policy_auto_verifies(self):
+        self.start_and_enter_environment()
+        root = Path(self.temp.name)
+        policy_file = root / "probe-receipt.json"
+        self.config["checkpoint_environment_file"] = str(policy_file)
+        evidence = f"env cuda-fallback {self.sha}"
+        self.config["checkpoint_bindings"] = {self.run_id: {"1:1": evidence}}
+        receipt_path = root / "state" / "project-vllm" / "workflow-receipts.json"
+        row = json.loads(receipt_path.read_text(encoding="utf-8"))[self.run_id]
+        start = datetime.fromisoformat(row["step_started_at"].replace("Z", "+00:00"))
+        probe_start = start + timedelta(milliseconds=50)
+        probe_finish = start + timedelta(milliseconds=250)
+        now = datetime.now(timezone.utc)
+        if probe_finish > now:
+            time.sleep((probe_finish - now).total_seconds() + 0.01)
+        atomic_json(policy_file, {
+            "schema_version": 1, "probe_id": "cuda-fallback", "commit": self.sha,
+            "project_id": "vllm", "run_id": self.run_id, "branch": "main", "backend": "cuda",
+            "target_ref": "v0.36.0", "step": 1, "attempt": 1,
+            "started_at": probe_start.isoformat().replace("+00:00", "Z"),
+            "finished_at": probe_finish.isoformat().replace("+00:00", "Z"),
+            "device_available": True, "device_type": "cuda", "device_model": "measured GPU",
+            "tensor_roundtrip": True, "packages": {"vllm": "0.36.0"},
+        })
+        time.sleep(1.0)
+        status, reply = self.submit(1, evidence)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply["verification"]["status"], "verified", reply)
+        self.assertEqual(reply["verification"]["source"], "auto")
+        status, next_step = self.post("/api/workflow-control?project=vllm", {
+            "op": "report_step", "session": self.session, "step": 2,
+        })
+        self.assertEqual(status, 200, next_step)
+        self.assertEqual(next_step["step_progress"]["current"], 2)
 
 
 if __name__ == "__main__":

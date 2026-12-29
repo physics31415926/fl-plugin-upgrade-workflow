@@ -33,9 +33,11 @@ class ProbeTests(unittest.TestCase):
         self.args = argparse.Namespace(checkout=self.checkout, monitor=self.monitor, run_id='run-123',
                                        project_id='vllm', step=2, attempt=1, backend='cuda', target_ref='v0.24.0')
 
-    def configure(self, backend='cuda', path=None):
-        self.monitor.write_text(json.dumps({'checkpoint_environment': {backend: self.policy},
-                                           'checkpoint_environment_file': str(path or self.receipt)}), encoding='utf-8')
+    def configure(self, backend='cuda', path=None, policy=True):
+        config = {'checkpoint_environment_file': str(path or self.receipt)}
+        if policy:
+            config['checkpoint_environment'] = {backend: self.policy}
+        self.monitor.write_text(json.dumps(config), encoding='utf-8')
 
     def git(self, *args):
         return subprocess.run(['git', '-C', str(self.checkout), *args], check=True,
@@ -138,6 +140,47 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'engine version'):
             probe.run(self.args)
         self.assertFalse(self.receipt.exists())
+
+    def test_absent_policy_measures_device_and_requires_only_engine(self):
+        self.configure(policy=False)
+        code, record = self.measure(self.fake_torch())
+        self.assertEqual(code, 0)
+        self.assertEqual(record['packages'], {'vllm': '0.24.0'})
+        self.assertEqual(record['device_type'], 'cuda')
+        self.assertEqual(record['device_model'], 'NVIDIA test GPU')
+        code, record = self.measure(self.fake_torch(), {'vllm': '0.25.0'})
+        self.assertEqual(code, 1)
+        self.assertEqual(record['packages'], {'vllm': '0.25.0'})
+        code, record = self.measure(self.fake_torch(), {})
+        self.assertEqual(code, 1)
+        self.assertEqual(record['packages'], {})
+        down = self.fake_torch()
+        down.cuda.is_available = lambda: False
+        self.assertEqual(self.measure(down)[0], 1)
+
+    def test_absent_policy_requires_version_like_target_ref(self):
+        self.configure(policy=False)
+        self.args.target_ref = 'release'
+        with self.assertRaisesRegex(ValueError, 'incomplete environment policy'):
+            probe.run(self.args)
+        self.assertFalse(self.receipt.exists())
+        self.args.target_ref = 'v0.24.0+cu124'
+        code, record = self.measure(self.fake_torch(), {'vllm': '0.24.0+cu124'})
+        self.assertEqual(code, 0)
+        self.assertEqual(record['packages'], {'vllm': '0.24.0+cu124'})
+
+    def test_existing_partial_policy_or_other_backend_policy(self):
+        self.monitor.write_text(json.dumps({'checkpoint_environment': {'cuda': {'packages': self.required}},
+                                            'checkpoint_environment_file': str(self.receipt)}), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'incomplete environment policy'):
+            probe.run(self.args)
+        self.assertFalse(self.receipt.exists())
+        # A policy for another backend does not count as this backend's policy.
+        self.monitor.write_text(json.dumps({'checkpoint_environment': {'ascend': self.policy},
+                                            'checkpoint_environment_file': str(self.receipt)}), encoding='utf-8')
+        code, record = self.measure(self.fake_torch())
+        self.assertEqual(code, 0)
+        self.assertEqual(record['packages'], {'vllm': '0.24.0'})
 
     def test_atomic_bounded_latest_receipt(self):
         records = [{'i': i, 'facts': str(i)*4096} for i in range(8)]

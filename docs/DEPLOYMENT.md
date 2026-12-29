@@ -14,9 +14,9 @@
 | 差异分析、兼容适配、复现定位、后端适配 | 可由项目配置的独立 AI 审核器按本步标准检查证据。通过后不再要求人工确认；缺少独立证据时优先补证，模型判断不替代实际复现或测试。 |
 | 范围确认、新版本支持模型测试前的授权 | 范围由人决定，不能由 AI 代批。模型测试获准后，仍按实际测试结果核验，不需要为通过的结果再签一次。 |
 
-**黄色不等于等人审批。** 先展开节点看原因：缺配置就补一次项目配置，缺证据就用新的尝试提交正确引用。只有范围授权、自动审核无法判断或存在争议时，才需要操作员介入。页面轮询不会调用模型、重审历史或改写运行状态。
+**黄色不等于等人审批。** 先展开节点看原因：缺配置就补一次项目配置，缺证据就用新的尝试提交正确引用。只有范围授权、自动审核无法判断或存在争议时，才需要操作员介入。页面轮询不会调用模型、重审历史或改写运行状态。核验结果带 `config_missing: true`（页面显示「缺项目配置，未阻塞」）时，表示只是项目还没有部署这项自动核验所需的配置：该步仍为黄色，但**不会挡住下一步**，在下一步前把缺项告诉操作员即可。
 
-在本机 Workflow 时间轴上点任一节点，查看本步的结果、证据来源和核验理由。新的 Harness 检查点上报时控制器自动核验，不需要设置人工审核口令。绿色表示已核验通过；红色表示对应证据明确失败；黄色表示已上报但证据不足。Agent 的摘要、“全部通过”、其他 backend 或历史版本的绿灯，都不能单独放行。没有结构化验证规则的步骤仍需补证或人工判断。自动核验不执行测试、不提交 PR，也不代替新增模型测试前的人工范围授权。
+在本机 Workflow 时间轴上点任一节点，查看本步的结果、证据来源和核验理由。新的 Harness 检查点上报时控制器自动核验，不需要设置人工审核口令。绿色表示已核验通过；红色表示对应证据明确失败；黄色表示已上报但证据不足，或只缺项目配置。Agent 的摘要、“全部通过”、其他 backend 或历史版本的绿灯，都不能单独放行。缺项目配置（`config_missing`）的黄色步骤不计入阻塞门禁，直到管理员补齐配置；其余黄色仍需补证或人工判断。自动核验不执行测试、不提交 PR，也不代替新增模型测试前的人工范围授权。
 
 `report_checkpoint.evidence` 是查找可信证据的**引用**，不是结论：环境准备用 `env <probe_id> <40位提交SHA>`，版本基线用 `git <40位基线SHA>`，本机严格执行器用 `flflow <执行器run_id> <40位提交SHA>`，GitHub Actions 用 `ci <Actions run ID> <40位提交SHA>`。环境探针不需要加载模型，也不能用提前执行后续回归代替。CI 还需在项目 monitor 配置的 `checkpoint_ci` 按 backend 登记必需 workflow ID 和确切 job 名；下例为占位值，需替换为项目真实配置，不能照抄当作通过标准：
 
@@ -26,7 +26,7 @@
 
 **证据来源配置。** 只核验读取已有结果，不自动调度 CI 或选择 GPU。对 `ci` / `flflow`，不能仅凭“在相近时间执行过同一提交”认领另一条运行。由可信调度器在私有 `checkpoint_bindings_file` 中写入 `{ "<Harness run_id>": { "5:1": "flflow <执行器run_id> <提交SHA>" } }`（`5:1` 为步骤:尝试）；也可在 monitor 的 `checkpoint_bindings` 静态配置相同结构。绑定文件使用绝对路径，放在仓库和 Agent 工作区之外。只允许受信调度器写入，控制器只读；没有独立写入权限边界时，不应将文件作为可信来源。
 
-对于环境准备，由管理员在 monitor 中配置 `checkpoint_environment_file`（同样是绝对路径、仅可信探针可写）与每个 backend 的 `checkpoint_environment`，明确 `device_type`、精确 `device_model` 和 `packages`（目标引擎及关键依赖的已安装版本）。探针在**指定设备和解释器环境**中运行，使用当前 worktree 的实际分支、提交、设备和版本信息生成回执；配置期望值或填写包名不等于探测成功。只保存最新快照，因此较早结果被替换时须重新采集。`python -I scripts/checkpoint_env_probe.py --help` 可查看调用方式。探针本身和配置也必须由可信账户维护；不要在 Agent 控制的代码副本中运行可信写入程序。
+对于环境准备，由管理员在 monitor 中配置 `checkpoint_environment_file`（同样是绝对路径、仅可信探针可写）。每个 backend 的 `checkpoint_environment`（`device_type`、精确 `device_model`、`packages` 及非发布引用的 `target_ref`）是可选收紧项：未配置时直接按探针实测的设备与目标版本 `target_vllm_ref` 核验引擎版本；配置了才额外比对声明的设备型号和软件包版本。探针在**指定设备和解释器环境**中运行，使用当前 worktree 的实际分支、提交、设备和版本信息生成回执；配置期望值或填写包名不等于探测成功。只保存最新快照，因此较早结果被替换时须重新采集。`python -I scripts/checkpoint_env_probe.py --help` 可查看调用方式。探针本身和配置也必须由可信账户维护；不要在 Agent 控制的代码副本中运行可信写入程序。
 
 历史报告不会在页面轮询时被重写或自动放行。要对一条运行中各步最后一次上报做只读复核，运行以下命令（`--state-dir` 指向包含 `workflow-receipts.json` 的目录）。输出预览不会更改节点颜色、授权或任务状态。
 
@@ -50,6 +50,8 @@ python -B scripts/preview_checkpoints.py --projects <项目配置文件> --state
 ```
 
 工作 Agent 上报 `review <40位基线SHA> <40位候选SHA>`；可信调度器须预先按同一运行、步骤和尝试绑定该引用（格式同上文 `checkpoint_bindings`）。仅有 Agent 自评或一个未经绑定的 diff 不够。优先使用本机审核端点；不要为了放行而扩大源码发送范围或用模型意见覆盖失败的 CI。
+
+`endpoint`、`model` 和 `api_key_env` 可以省略：未写出的字段使用工作台「模型设置」里已配置的 OpenAI 兼容模型及保存的 API key（FlagScale 模型设置优先，其次 Agent 设置），显式写出的字段优先；凭据不会出现在接口响应或核验理由中。工作台也没有可用的模型配置时，该步按 `config_missing` 处理，不会调用模型。
 
 `criteria` 的键为 `version_upgrade:3`（差异分析）、`version_upgrade:4`（兼容适配）、`backend_adapt:3`（复现定位）、`backend_adapt:4`（后端适配）。复现定位还需 `checkpoint_reproduction_file`：由可信执行器在仓库外写入 JSON，包含 `schema_version: 1`、`project_id`、`run_id`、`branch`、`backend`、`step`、`attempt`、`base`、`head`、`reproduced: true`、`started_at`、`finished_at` 和简短脱敏的实测 `observations`。时间须落在本次尝试内。缺失或不匹配时不调用模型。若使用远程审核，须经项目明确授权，在同一配置中设置 `allow_remote_source: true` 并使用受信 HTTPS 服务；`api_key_env` 只能填写凭据环境变量名。
 

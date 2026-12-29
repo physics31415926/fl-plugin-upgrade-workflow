@@ -108,13 +108,22 @@ def run(args):
     if (not path.is_absolute() or path.is_symlink() or path.resolve().is_relative_to(checkout)
             or path.resolve() == monitor or not path.parent.is_dir()):
         raise ValueError('unsafe receipt location')
-    policy = config['checkpoint_environment'][args.backend]
-    required = policy['packages']
-    if (not isinstance(required, dict) or not 2 <= len(required) <= 128 or args.project_id not in required
-            or not all(isinstance(name, str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}', name)
-                       and isinstance(version, str) and version for name, version in required.items())
-            or not all(isinstance(policy[k], str) and policy[k] for k in ('device_model', 'device_type'))):
-        raise ValueError('incomplete environment policy')
+    environments = config.get('checkpoint_environment')
+    declared = isinstance(environments, dict) and args.backend in environments
+    policy = environments[args.backend] if declared else None
+    if declared:
+        required = policy.get('packages') if isinstance(policy, dict) else None
+        if (not isinstance(required, dict) or not 2 <= len(required) <= 128 or args.project_id not in required
+                or not all(isinstance(name, str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}', name)
+                           and isinstance(version, str) and version for name, version in required.items())
+                or not all(isinstance(policy.get(k), str) and policy.get(k) for k in ('device_model', 'device_type'))):
+            raise ValueError('incomplete environment policy')
+    else:
+        # With no per-backend policy, only the engine version implied by the
+        # scheduled release target is expected; device facts are measured.
+        if not isinstance(args.target_ref, str) or not re.fullmatch(r'v?\d+(?:\.\d+)+(?:[a-z0-9.+-]*)', args.target_ref):
+            raise ValueError('incomplete environment policy')
+        required = {args.project_id: args.target_ref.removeprefix('v')}
     if (not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}', args.run_id)
             or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._/+:-]{0,127}', args.target_ref)
             or args.step < 1 or args.attempt < 1):
@@ -136,9 +145,10 @@ def run(args):
     print('env', probe_id, sha)
     # Evidence may also identify a failed or incomplete probe. No success bit
     # from this process is consumed by the verifier; it checks the facts itself.
+    device_ok = (not declared) or (facts.get('device_type') == policy['device_type']
+                                   and facts.get('device_model') == policy['device_model'])
     return 0 if (facts.get('device_available') is True and facts.get('tensor_roundtrip') is True
-                 and facts.get('device_type') == policy['device_type'] and facts.get('device_model') == policy['device_model']
-                 and facts['packages'] == required) else 1
+                 and device_ok and facts['packages'] == required) else 1
 
 
 def main(argv=None):

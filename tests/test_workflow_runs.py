@@ -4,6 +4,7 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 from fl_dashboard.projects.project_registry import ProjectContext
 from fl_dashboard.services.flflow import atomic_json
@@ -416,7 +417,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNone(restored.poll()["command"])
         self.assertEqual(restored.view([self.project])[0]["status"], "interrupted")
 
+    def test_checkpoint_gate_ignores_configuration_gaps(self):
+        row = dict(executor='harness', steps=['A', 'B'], checkpoints=[
+            dict(step=1, attempt=1, source='agent', status='reported', label='A'),
+            dict(step=1, attempt=1, source='auto', status='reported', label='A', config_missing=True),
+        ])
+        self.assertEqual(WorkflowRuns.checkpoint_admission(row),
+                         (dict(blocked=True, step=2, label='B', status='missing'), []))
+        row['checkpoints'][-1].pop('config_missing')
+        self.assertEqual(WorkflowRuns.checkpoint_admission(row)[0],
+                         dict(blocked=True, step=1, label='A', status='reported'))
+
     def test_gate_blocks_skips_but_allows_current_step_and_fresh_rework(self):
+        # No verifier configuration: steps without a project rule are treated as a
+        # configuration gap and do not block, so only the environment report below
+        # (a plain Missing, not MissingConfig) actually gates the workflow.
+        self.project.monitor = SimpleNamespace(config={})
         cmd = self.create(direct=True)["command"]
         self.report(cmd, "created", session=self.session)
         self.report(cmd, "accepted", session=self.session)
@@ -483,4 +499,42 @@ class WorkflowTests(unittest.TestCase):
         self.send("confirm", confirmed=True, scope="test")
         sessions.message.assert_called_once()
         self.assertEqual(sessions.message.call_args.args[0], "task")
+        self.assertIsNone(self.send("poll")["command"])
+
+    def test_flagscale_reports_checkpoints_with_the_ticket_from_its_prompt(self):
+        sessions = self.project.sessions = Mock()
+        sessions.create.return_value = {"id": "task"}
+        sessions.start.return_value = {"id": "task", "status": "running"}
+        self.runs.flagscale(self.project, dict(request_id=self.key), dict(branch="main", goal="Dry check", start=True),
+                            sessions.create, sessions.start, control_url="http://127.0.0.1:9911")
+        row = self.runs.rows[self.key]
+        ticket = row["ticket"]
+        goal = sessions.create.call_args.args[0]["goal"]
+        self.assertIn("http://127.0.0.1:9911/api/workflow-control?project=vllm", goal)
+        self.assertIn(f'"ticket":"{ticket}"', goal)
+        self.assertIn("report_step", goal)
+        self.assertIn("report_checkpoint", goal)
+        view = self.runs.view([self.project])[0]
+        self.assertNotIn("ticket", view)
+        self.assertIsNone(view["checkpoint_gate"])  # A fresh FlagScale run reports nothing yet.
+        self.runs.observe_tasks(self.project, [{"id": "task", "status": "running"}])
+        with self.assertRaisesRegex(ValueError, "No matching"):
+            self.runs.control(self.project, dict(op="report_step", ticket="f" * 32, step=1))
+        self.runs.control(self.project, dict(op="report_step", ticket=ticket, step=1))
+        self.assertEqual(self.runs.view([self.project])[0]["checkpoint_gate"],
+                         dict(blocked=True, step=1, label="环境准备", status="missing"))
+        reported = self.runs.control(self.project, dict(op="report_checkpoint", ticket=ticket, step=1, attempt=1,
+                                                         summary="Prepared", evidence="flflow 7 " + "a" * 40))
+        self.assertEqual(reported["verification"]["status"], "reported")
+        self.assertIs(reported["verification"].get("config_missing"), True)
+        view = self.runs.view([self.project])[0]
+        # A configuration gap is reported but does not block the next step.
+        self.assertEqual(view["checkpoint_gate"]["step"], 2)
+        self.assertEqual(view["checkpoint_gate"]["status"], "missing")
+        self.assertEqual(self.runs.control(self.project, dict(op="report_step", ticket=ticket, step=2))
+                         ["step_progress"]["current"], 2)
+        self.assertTrue(any(c["source"] == "agent" and c["summary"] == "Prepared" for c in view["checkpoints"]))
+        with self.assertRaisesRegex(ValueError, "No matching"):
+            self.runs.control(self.other, dict(op="report_step", ticket=ticket, step=1))
+        # FlagScale never gets a Harness delivery command.
         self.assertIsNone(self.send("poll")["command"])

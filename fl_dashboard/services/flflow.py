@@ -1530,8 +1530,10 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                                     if session_model:
                                         value["session_model"] = session_model
                                     return value
+                            port = self.server.server_address[1]
                             result = workflows.flagscale(project, meta, body, sessions.create, sessions.start,
-                                                         prepare=prepare)
+                                                         prepare=prepare,
+                                                         control_url=f"http://127.0.0.1:{port}")
                         else:
                             task_body = normalize(body)
                             result = sessions.create(task_body)

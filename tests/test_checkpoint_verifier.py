@@ -103,6 +103,86 @@ class VerifierTest(unittest.TestCase):
                 path.write_text(json.dumps({**probe, **diff}))
                 self.expect(status, r)
 
+    def environment_probe(self, **diff):
+        probe = dict(self.row, target_ref='v1.0', commit=BASE, step=1, attempt=1, probe_id='probe-1', schema_version=1,
+                     started_at=EXEC, finished_at=END, device_available=True, tensor_roundtrip=True, device_type='cuda',
+                     device_model='GPU', packages={'vllm': '1.0', 'torch': '2.0'})
+        probe.update(diff)
+        return probe
+
+    def test_environment_falls_back_to_measured_facts_without_policy(self):
+        r = self.report(1, 'env probe-1 ' + BASE)
+        path = self.root/'probe-fallback.json'
+        self.m.config.update(checkpoint_environment_file=str(path))
+        probe = self.environment_probe()
+        for diff, status in [({}, 'verified'),
+                             ({'device_model': 'any measured GPU'}, 'verified'),
+                             ({'packages': {'vllm': '1.0'}}, 'verified'),
+                             ({'packages': {'vllm': '1.0+cu121'}}, 'verified'),
+                             ({'packages': {'vllm': '0.9'}}, 'failed'),
+                             ({'packages': {'torch': '2.0'}}, 'reported'),
+                             ({'packages': {}}, 'reported'),
+                             ({'device_type': ''}, 'reported'),
+                             ({'device_model': ''}, 'reported')]:
+            with self.subTest(diff=diff):
+                path.write_text(json.dumps({**probe, **diff}))
+                self.expect(status, r)
+
+    def test_environment_fallback_derives_engine_version_from_target_ref(self):
+        self.row['target_vllm_ref'] = 'v1.0+cu121'
+        r = self.report(1, 'env probe-1 ' + BASE)
+        path = self.root/'probe-fallback-plus.json'
+        self.m.config.update(checkpoint_environment_file=str(path))
+        probe = self.environment_probe(target_ref='v1.0+cu121', packages={'vllm': '1.0+cu121'})
+        path.write_text(json.dumps(probe))
+        self.expect('verified', r)
+        # An explicit local version in the target must match the full measured version.
+        path.write_text(json.dumps({**probe, 'packages': {'vllm': '1.0'}}))
+        self.expect('failed', r)
+
+    def test_environment_partial_policy_keeps_declared_constraints(self):
+        r = self.report(1, 'env probe-1 ' + BASE)
+        path = self.root/'probe-partial.json'
+        self.m.config.update(checkpoint_environment_file=str(path))
+        probe = self.environment_probe()
+        # Valid packages without device expectations: device facts come from the receipt.
+        self.m.config['checkpoint_environment'] = {'cuda': {'packages': {'vllm': '1.0', 'torch': '2.0'}}}
+        path.write_text(json.dumps({**probe, 'device_type': 'npu', 'device_model': 'other GPU'}))
+        self.expect('verified', r)
+        path.write_text(json.dumps({**probe, 'packages': {'vllm': '1.0', 'torch': '2.1'}}))
+        self.expect('failed', r)
+        # Device expectations without package rules: only the engine is checked.
+        self.m.config['checkpoint_environment'] = {'cuda': {'device_type': 'cuda', 'device_model': 'GPU'}}
+        path.write_text(json.dumps({**probe, 'packages': {'vllm': '1.0', 'torch': '9.9'}}))
+        self.expect('verified', r)
+        path.write_text(json.dumps({**probe, 'device_model': 'other GPU'}))
+        self.expect('failed', r)
+        # A single declared device field is still enforced exactly.
+        self.m.config['checkpoint_environment'] = {'cuda': {'device_type': 'cuda'}}
+        path.write_text(json.dumps({**probe, 'device_model': 'other GPU'}))
+        self.expect('verified', r)
+        path.write_text(json.dumps({**probe, 'device_type': 'cpu'}))
+        self.expect('failed', r)
+
+    def test_environment_non_release_ref_still_needs_policy_binding(self):
+        self.row['target_vllm_ref'] = 'main-nightly'
+        r = self.report(1, 'env probe-1 ' + BASE)
+        path = self.root/'probe-branch.json'
+        self.m.config.update(checkpoint_environment_file=str(path))
+        probe = self.environment_probe(target_ref='main-nightly', packages={'vllm': '1.0'})
+        path.write_text(json.dumps(probe))
+        result = evaluate_checkpoint(self.project, self.row, r)
+        self.assertEqual(result['status'], 'reported')
+        self.assertIn('项目没有为该非发布版本引用绑定目标引擎软件包。', result['reason'])
+        self.m.config['checkpoint_environment'] = {'cuda': {'target_ref': 'main-nightly',
+                                                            'packages': {'vllm': '1.0', 'torch': '2.0'}}}
+        path.write_text(json.dumps({**probe, 'packages': {'vllm': '1.0', 'torch': '2.0'}}))
+        self.expect('verified', r)
+        # A matching ref still cannot fall back to the engine version for a non-release target.
+        self.m.config['checkpoint_environment'] = {'cuda': {'target_ref': 'main-nightly'}}
+        path.write_text(json.dumps(probe))
+        self.expect('reported', r)
+
     def runner(self):
         e = self.workflow()
         r = self.report(5, f'flflow {RUN} {SHA}')
@@ -198,6 +278,22 @@ class VerifierTest(unittest.TestCase):
             self.expect('reported',self.report(n,'all OK'))
         self.project.monitor=None
         self.expect('reported',self.report(1,'any'))
+
+    def test_configuration_gaps_are_reported_with_config_missing(self):
+        self.project.monitor = None
+        gap = evaluate_checkpoint(self.project, self.row, self.report(1, 'env probe-1 ' + BASE))
+        self.assertEqual(gap['status'], 'reported')
+        self.assertIs(gap.get('config_missing'), True)
+        self.project.monitor = self.m
+        plain = evaluate_checkpoint(self.project, self.row, self.report(1, 'not an env probe'))
+        self.assertEqual(plain['status'], 'reported')
+        self.assertNotIn('config_missing', plain)
+        ai_gap = evaluate_checkpoint(self.project, self.row, self.report(3, 'review ' + BASE + ' ' + SHA), allow_ai=True)
+        self.assertEqual(ai_gap['status'], 'reported')
+        self.assertIs(ai_gap.get('config_missing'), True)
+        manual = evaluate_checkpoint(self.project, self.row, self.report(6, 'passed'))
+        self.assertEqual(manual['status'], 'reported')
+        self.assertNotIn('config_missing', manual)
 
     @patch('fl_dashboard.services.ai_checkpoint_review.evaluate_ai_checkpoint')
     def test_ai_routing_allowlist_requires_real_decision(self, ai):

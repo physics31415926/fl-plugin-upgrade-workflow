@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Notice, conversationUrl, post, request, scoped, sessionPath } from './sessions-common';
-import { Pill, PHASE_LABEL, checkpointNames, checkpoints, inferPhase, sName, staleCheckpoint, stepCaption, stepChips, wfType } from './sessions-status';
+import { Pill, PHASE_LABEL, checkpointLabel, checkpointNames, checkpoints, inferPhase, sName, staleCheckpoint, stepCaption, stepChips, wfType } from './sessions-status';
 
 const when = (value) => value && new Date(value).toLocaleString('zh-CN');
 const keyFor = (run) => JSON.stringify([run.project_id, run.executor, run.run_id]);
@@ -94,7 +94,7 @@ function CheckpointOrigin({ c, autoAttempts, previewRun }) {
 function PastCheckpoint({ c, autoAttempts, previewRun }) {
   const [open, setOpen] = useState(false);
   return <li>
-    <strong>第 {c.attempt} 次 · {checkpointNames[c.status]}</strong>
+    <strong>第 {c.attempt} 次 · {checkpointLabel(c)}</strong>
     <CheckpointOrigin c={c} autoAttempts={autoAttempts} previewRun={previewRun}/>
     <p>摘要：{c.summary || '未提供'}</p>
     <button type="button" className="btn small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起历史证据' : '查看历史证据'}</button>
@@ -109,7 +109,7 @@ function CheckpointStep({ run, entries, enabled, previewEnabled, reload, onRevie
   const stale = staleCheckpoint(run, c.step);
   const priorGate = run.checkpoint_gate?.blocked === true && run.checkpoint_gate.step < c.step;
   return <div className="checkpoint-step">
-    <strong>第 {c.step} 步 · {c.label} / 第 {c.attempt} 次 · {stale ? `需重新上报（原记录：${checkpointNames[c.status]}）` : checkpointNames[c.status]}</strong>
+    <strong>第 {c.step} 步 · {c.label} / 第 {c.attempt} 次 · {stale ? `需重新上报（原记录：${checkpointNames[c.status]}）` : checkpointLabel(c)}</strong>
     <CheckpointOrigin c={c} autoAttempts={autoAttempts} previewRun={previewRun(c)}/>
     <p>摘要：{c.summary || '未提供'}</p>
     <pre>{c.evidence || '未提供'}</pre>
@@ -117,7 +117,7 @@ function CheckpointStep({ run, entries, enabled, previewEnabled, reload, onRevie
         <p>请先核验第 {run.checkpoint_gate.step} 步，再审核本步。</p> : <CheckpointReview run={run} entry={c} reload={reload} onReviewed={onReviewed}/>)}
       {entries.length > 1 && <><h4>本步历史</h4><ol>{entries.slice(0, -1).reverse().map(entry =>
         <PastCheckpoint key={`${entry.attempt}/${entry.source}/${entry.status}`} c={entry} autoAttempts={autoAttempts} previewRun={previewRun(entry)}/>)}</ol></>}
-    {c.status === 'reported' && <p>{!enabled && <>此页面仅供查看，无法提交人工审核。如需启用，请由操作员在可信本机终端运行 <code>python -I scripts/configure_checkpoint_review.py</code> 并按提示完成配置。不要在对话中输入审核口令。 </>}本步尚未通过。请按核验原因补充证据或检查审核配置。</p>}
+    {c.status === 'reported' && (c.config_missing ? <p>项目缺少自动核验所需的配置，本步仅记录原因，不阻塞后续步骤。请管理员按核验原因补全配置。</p> : <p>{!enabled && <>此页面仅供查看，无法提交人工审核。如需启用，请由操作员在可信本机终端运行 <code>python -I scripts/configure_checkpoint_review.py</code> 并按提示完成配置。不要在对话中输入审核口令。 </>}本步尚未通过。请按核验原因补充证据或检查审核配置。</p>)}
     {c.source === 'operator' && !stale && c.status === 'verified' && <p>本次人工审核已通过，允许继续。审核不会自动恢复会话；如会话空闲，请打开原会话继续。</p>}
     {enabled && c.source === 'operator' && !stale && !priorGate && c.status === 'verified' && run.executor === 'harness' && run.session && run.status === 'idle' && c.step < (run.steps?.length || 0) && run.checkpoint_gate?.step === c.step + 1 && <CheckpointReview run={run} entry={c} reload={reload} onReviewed={onReviewed}/>}
   </div>;

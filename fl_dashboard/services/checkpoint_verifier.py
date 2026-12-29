@@ -22,13 +22,25 @@ class Missing(Exception):
     """Only constant, non-sensitive explanations may be used here."""
 
 
+class MissingConfig(Missing):
+    """The project has not configured a source needed to verify this checkpoint."""
+
+
 def need(condition, reason):
     if not condition:
         raise Missing(reason)
 
 
-def result(status, reason):
-    return {"status": status, "reason": reason}
+def need_config(condition, reason):
+    if not condition:
+        raise MissingConfig(reason)
+
+
+def result(status, reason, *, config_missing=False):
+    value = {"status": status, "reason": reason}
+    if config_missing:
+        value["config_missing"] = True
+    return value
 
 
 def moment(value):
@@ -66,19 +78,19 @@ def runner_context(project, row):
     from fl_dashboard.services.flflow import canonical_config_sha256, read_json
 
     engine = project.workflow
-    need(engine and project.engine_name == 'vllm', '项目未配置支持此引擎的本机严格执行器。')
+    need_config(engine and project.engine_name == 'vllm', '项目未配置支持此引擎的本机严格执行器。')
     cfg, monitor = engine.cfg, project.monitor
-    need(monitor and Path(cfg['repo']).resolve() == monitor.repo, '执行器仓库与项目分支监控未绑定。')
+    need_config(monitor and Path(cfg['repo']).resolve() == monitor.repo, '执行器仓库与项目分支监控未绑定。')
     need(canonical_config_sha256(read_json(engine.config_path)) == engine.config_sha256,
          '执行器配置已更改，不能使用先前的验收范围。')
     monitor._validate_branch(row['branch'])
     _, head = monitor._head(row['branch'])
     need(head == base_sha(monitor, row) == cfg['plugin_base_sha'] and re.fullmatch(SHA, head),
          '监控分支基线与任务或执行器预期提交不一致。')
-    need(row['target_vllm_ref'] and cfg['target_vllm_ref'] == row['target_vllm_ref'],
-         '任务目标上游版本与执行器锁定的版本不一致。')
+    need_config(row['target_vllm_ref'] and cfg['target_vllm_ref'] == row['target_vllm_ref'],
+                '任务目标上游版本与执行器锁定的版本不一致。')
     platforms = [p for p in cfg['platforms'] if p['name'] == row['backend']]
-    need(len(platforms) == 1, '执行器未为此后端定义唯一的验收范围。')
+    need_config(len(platforms) == 1, '执行器未为此后端定义唯一的验收范围。')
     return engine, platforms[0]
 
 
@@ -102,18 +114,18 @@ def baseline(project, row, report):
 def cases_for(engine, command, scope):
     # Arbitrary custom adapters do not have independently known case semantics.
     argv = command['argv']
-    need(len(argv) > 2 and argv[1] == '{tool_dir}/scripts/strict_test.py', '该测试命令没有使用工作台已知的严格验收适配器。')
+    need_config(len(argv) > 2 and argv[1] == '{tool_dir}/scripts/strict_test.py', '该测试命令没有使用工作台已知的严格验收适配器。')
     if scope in ('unit', 'functional', 'benchmark'):
         return [(scope, '', '')]
-    need(scope == 'e2e' and argv.count('--cases-json') == 1, '执行器未定义可独立核验的必需用例清单。')
+    need_config(scope == 'e2e' and argv.count('--cases-json') == 1, '执行器未定义可独立核验的必需用例清单。')
     path = Path(argv[argv.index('--cases-json') + 1].replace('{tool_dir}', str(APP_ROOT))).resolve()
-    need(path in engine.protected_tool_hashes, '必需用例清单不在执行器保护范围内。')
+    need_config(path in engine.protected_tool_hashes, '必需用例清单不在执行器保护范围内。')
     data = path.read_bytes()
     need(hashlib.sha256(data).hexdigest() == engine.protected_tool_hashes[path], '必需用例清单与执行器锁定内容不一致。')
     rows = json.loads(data)
     expected = [(item['task'], item['model'], item['case']) for item in rows]
-    need(expected and all(all(isinstance(s, str) and s for s in item) for item in expected)
-         and len(set(expected)) == len(expected), '必需用例清单为空、有重复项或结构不完整。')
+    need_config(expected and all(all(isinstance(s, str) and s for s in item) for item in expected)
+                and len(set(expected)) == len(expected), '必需用例清单为空、有重复项或结构不完整。')
     return expected
 
 
@@ -204,8 +216,8 @@ def runner(project, row, report):
 
 def scheduler_json(monitor, name):
     path = Path(monitor.config.get(name, ''))
-    need(path.is_absolute() and path.is_file() and not path.resolve().is_relative_to(monitor.repo.resolve()),
-         '可信执行器收据文件未配置，或不在项目仓库之外。')
+    need_config(path.is_absolute() and path.is_file() and not path.resolve().is_relative_to(monitor.repo.resolve()),
+                '可信执行器收据文件未配置，或不在项目仓库之外。')
     with path.open('rb') as stream:
         data = stream.read(1024 * 1024 + 1)
     need(len(data) <= 1024 * 1024, '可信执行器收据文件超出可核验范围。')
@@ -214,20 +226,29 @@ def scheduler_json(monitor, name):
 
 def environment(project, row, report):
     m = project.monitor
-    policy = m.config.get('checkpoint_environment', {}).get(row['backend']) if m else None
-    need(policy and policy.get('device_type') and policy.get('device_model'), '项目未为此后端配置实测设备型号与环境探针规则。')
-    packages = policy.get('packages')
-    need(isinstance(packages, dict) and project.engine_name in packages and len(packages) >= 2
-         and all(isinstance(v, str) and v for v in packages.values()), '环境规则缺少目标引擎和关键依赖的确切版本。')
+    need_config(m is not None, '项目未配置分支监视器，无法核验环境探针。')
+    configured = m.config.get('checkpoint_environment') if m else None
+    policy = configured.get(row['backend']) if isinstance(configured, dict) else None
+    if not isinstance(policy, dict):
+        policy = {}
+    declared = policy.get('packages')
+    packages = (declared if isinstance(declared, dict) and project.engine_name in declared and len(declared) >= 2
+                and all(isinstance(v, str) and v for v in declared.values()) else None)
     match = re.fullmatch(rf'env ([A-Za-z0-9-]{{1,80}}) ({SHA})', report['evidence'])
     need(match, '环境准备需要 env 探针编号和完整基线提交 SHA，不使用后续回归替代。')
     ref = row['target_vllm_ref']
-    if re.fullmatch(r'v?\d+(?:\.\d+)+(?:[a-z0-9.+-]*)', ref or ''):
-        expected = ref.removeprefix('v')
-        version = packages[project.engine_name]
-        need((version if '+' in expected else version.split('+')[0]) == expected, '环境规则的目标引擎版本与任务版本不一致。')
-    elif ref:
-        need(policy.get('target_ref') == ref, '项目没有为该非发布版本引用绑定目标引擎软件包。')
+    version_like = bool(re.fullmatch(r'v?\d+(?:\.\d+)+(?:[a-z0-9.+-]*)', ref or ''))
+    expected = ref.removeprefix('v') if version_like else None
+    if version_like:
+        if packages is not None:
+            version = packages[project.engine_name]
+            need((version if '+' in expected else version.split('+')[0]) == expected, '环境规则的目标引擎版本与任务版本不一致。')
+    else:
+        if ref:
+            # A non-release ref has no version to compare the engine against, so
+            # it still needs an explicit policy binding ref to its packages.
+            need_config(policy.get('target_ref') == ref, '项目没有为该非发布版本引用绑定目标引擎软件包。')
+        need_config(packages is not None, '环境规则缺少目标引擎和关键依赖的确切版本。')
     m._validate_branch(row['branch'])
     need(m._head(row['branch'])[1] == base_sha(m, row) == match[2], '环境探针对应的提交不是任务的分支基线。')
     e = scheduler_json(m, 'checkpoint_environment_file')
@@ -243,14 +264,20 @@ def environment(project, row, report):
         return result('failed', '本次环境探针未能在目标设备执行张量并读回结果。')
     for k in ('device_type', 'device_model'):
         need(isinstance(e.get(k), str) and e[k], '环境探针未返回设备类型或具体型号。')
-        if e[k] != policy[k]:
+        if policy.get(k) and e[k] != policy[k]:
             return result('failed', '实际设备类型或型号与项目的环境要求不一致。')
-    for k, version in packages.items():
-        actual = e.get('packages', {}).get(k)
-        need(isinstance(actual, str) and actual, '环境探针未报告全部必需软件包的实测版本。')
-        if actual != version:
-            return result('failed', '实际引擎或关键依赖版本与项目的环境要求不一致。')
-    return result('verified', '本次环境探针验证了实际可用设备、具体型号、目标引擎和关键依赖版本。')
+    if packages is not None:
+        for k, version in packages.items():
+            actual = e.get('packages', {}).get(k)
+            need(isinstance(actual, str) and actual, '环境探针未报告全部必需软件包的实测版本。')
+            if actual != version:
+                return result('failed', '实际引擎或关键依赖版本与项目的环境要求不一致。')
+        return result('verified', '本次环境探针验证了实际可用设备、具体型号、目标引擎和关键依赖版本。')
+    actual = e.get('packages', {}).get(project.engine_name)
+    need(isinstance(actual, str) and actual, '环境探针未报告全部必需软件包的实测版本。')
+    if (actual if '+' in expected else actual.split('+')[0]) != expected:
+        return result('failed', '实际引擎版本与任务目标版本不一致。')
+    return result('verified', '本次环境探针验证了实际可用设备、具体型号和目标引擎版本。')
 
 
 def bound(project, row, report):
@@ -259,7 +286,7 @@ def bound(project, row, report):
     # from a separate trusted scheduler/operator, never from the reporting API.
     monitor = project.monitor
     key = f"{report['step']}:{report['attempt']}"
-    need(monitor, '项目未配置分支监控与可信执行器关联来源。')
+    need_config(monitor, '项目未配置分支监控与可信执行器关联来源。')
     bindings = monitor.config.get('checkpoint_bindings', {})
     if 'checkpoint_bindings_file' in monitor.config:
         # Provisioned once outside the repository; only the trusted scheduler
@@ -276,18 +303,18 @@ def ci(project, row, report):
     bound(project, row, report)
     m, backend, branch = project.monitor, row['backend'], row['branch']
     m._validate_branch(branch)
-    need(m.github_repo, '未配置项目的 GitHub 仓库。')
+    need_config(m.github_repo, '未配置项目的 GitHub 仓库。')
     policy = m.config.get('checkpoint_ci', {}).get(backend, {})
     wid, names = policy.get('workflow_id'), policy.get('required_jobs')
-    need(type(wid) is int and wid > 0 and isinstance(names, list) and names
-         and all(isinstance(s, str) and s.strip() for s in names) and len(names) == len(set(names))
-         and all(m._ci_job_kind(backend, {'name': s}) in ('setup', 'test') for s in names)
-         and any(m._ci_job_kind(backend, {'name': s}) == 'test' for s in names),
-         '项目没有为此后端定义完整的必需 CI 作业清单及工作流编号。')
+    need_config(type(wid) is int and wid > 0 and isinstance(names, list) and names
+                and all(isinstance(s, str) and s.strip() for s in names) and len(names) == len(set(names))
+                and all(m._ci_job_kind(backend, {'name': s}) in ('setup', 'test') for s in names)
+                and any(m._ci_job_kind(backend, {'name': s}) == 'test' for s in names),
+                '项目没有为此后端定义完整的必需 CI 作业清单及工作流编号。')
     pr_number = m.pins(branch).get(backend) or m.backend_prs.get(backend)
     if isinstance(pr_number, dict):
         pr_number = pr_number.get('number')
-    need(type(pr_number) is int and pr_number > 0, '目标分支和后端未绑定唯一的 PR。')
+    need_config(type(pr_number) is int and pr_number > 0, '目标分支和后端未绑定唯一的 PR。')
     pr = m._api(f'pulls/{pr_number}', True)
     base = base_sha(m, row)
     need(pr.get('number') == pr_number and pr.get('state') == 'open' and pr.get('base', {}).get('ref') == branch
@@ -333,7 +360,8 @@ def evaluate_checkpoint(project, row, report, *, allow_ai=False):
     try:
         from fl_dashboard.services.workflow_runs import PLANS
 
-        need(row.get('project_id') == project.id and row.get('executor') == 'harness', '此报告不属于该项目的 Harness 工作流。')
+        need(row.get('project_id') == project.id and row.get('executor') in ('harness', 'flagscale'),
+             '此报告不属于该项目的 Harness 工作流。')
         plan, step = PLANS[row['kind']], report['step']
         need(row['steps'] == plan and type(step) is int and 1 <= step <= len(plan)
              and report['label'] == plan[step - 1], '步骤编号或标签与项目流程定义不一致。')
@@ -361,7 +389,11 @@ def evaluate_checkpoint(project, row, report, *, allow_ai=False):
             return decision
         reasons = {'范围确认': '请由操作员确认目标后端范围及验收项清单后核验。',
                    '新版本支持模型测试': '缺少与已授权新增模型清单逐项绑定的本次执行结果，普通回归不能替代。'}
-        raise Missing(reasons.get(label, '此步骤尚无项目定义的自动核验规则。'))
+        if label in reasons:
+            raise Missing(reasons[label])
+        raise MissingConfig('此步骤尚无项目定义的自动核验规则。')
+    except MissingConfig as exc:
+        return result('reported', str(exc), config_missing=True)
     except Missing as exc:
         return result('reported', str(exc))
     except Exception:
