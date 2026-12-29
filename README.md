@@ -13,7 +13,7 @@ Harness 工作流不要求逐步人工签字：环境、测试和 CI 根据实�
 从 [Releases](../../releases) 下载最新 `.tgz`，在侧边栏 **插件 → 添加插件** 里填绝对路径安装，或命令行：
 
 ```sh
-dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.16.2.tgz
+dsh plugin install /绝对路径/physics31415926-fl-upgrade-workflow-0.16.3.tgz
 ```
 
 依赖：本机有 **Python 3.11+** 和 **Git**（纯标准库，无需 pip 依赖，无需 GPU）。
