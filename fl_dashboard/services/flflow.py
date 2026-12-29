@@ -1331,7 +1331,7 @@ def make_server(engine: Engine | None, host: str, port: int, monitor: object | N
                         self._json(200, item)
                         return
                     current = manager.conversation(sid)
-                    if action == "message" and set(body) == {"text"} and current["can_send"]:
+                    if action == "message" and set(body) == {"text"} and (current["can_send"] or current.get("can_steer")):
                         manager.message(sid, body["text"])
                     elif action == "model" and set(body) == {"session_model"} and current["can_send"]:
                         manager.set_session_model(sid, body["session_model"])

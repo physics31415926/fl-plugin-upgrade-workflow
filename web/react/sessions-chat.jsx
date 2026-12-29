@@ -294,7 +294,7 @@ export function Conversation({ id, project, onSettings, verifiedModel }) {
   }, [load]);
   async function act(op, body = {}, retry = false) {
     if (lock.current || !row) return;
-    if ((op === 'message' || op === 'model') && (!row.can_send || row.archived)) return;
+    if ((op === 'message' || op === 'model') && (!(row.can_send || (op === 'message' && row.can_steer)) || row.archived)) return;
     if (op === 'message' && !body.text) return;
     ++revision.current;
     lock.current = true;
@@ -368,7 +368,7 @@ export function Conversation({ id, project, onSettings, verifiedModel }) {
             aria-label="发送给 FlagScale"
             rows={3}
             maxLength={12000}
-            placeholder="输入跟进要求，Ctrl + Enter 发送"
+            placeholder={row?.can_steer ? '输入补充要求，将在下一轮模型调用前插入当前执行；Ctrl + Enter 发送' : '输入跟进要求，Ctrl + Enter 发送'}
             value={text}
             disabled={busy || !row}
             onChange={(e) => setText(e.target.value)}
@@ -410,7 +410,7 @@ export function Conversation({ id, project, onSettings, verifiedModel }) {
               <button
                 id="fs-send"
                 className="btn primary"
-                disabled={busy || !row?.can_send || !text.trim()}
+                disabled={busy || !(row?.can_send || row?.can_steer) || !text.trim()}
                 onClick={send}
               >
                 发送

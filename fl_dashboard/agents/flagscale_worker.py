@@ -3,6 +3,8 @@
 This file is executed by the configured Python, never imported as flagscale_agent.
 Only framed, scrubbed records are written to stdout; native terminal output is
 suppressed. It neither reads agent.yaml nor performs native session resumption.
+The stdin pipe stays open after the first request line so the dashboard can
+inject follow-up user messages on the same turn; each line is one JSON record.
 """
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import queue
 import re
 import sys
 import threading
@@ -162,7 +165,7 @@ def outcome(result, text, failed=False):
     return "waiting_input", "iteration_limit" if not reason else "unrecognized_stop"
 
 
-def execute(request, key, output):
+def execute(request, key, output, incoming=None):
     thread_id, turn_id = request["thread_id"], request["turn_id"]
     write_lock = threading.Lock()
     sealed = False
@@ -186,6 +189,36 @@ def execute(request, key, output):
         # Arguments/results may carry raw credentials; show tool names only.
         return [item.get("name") for item in calls if isinstance(item, dict)
                 and isinstance(item.get("name"), str) and TOOL_NAME.fullmatch(item["name"])]
+
+    steering = queue.Queue()
+
+    def read_steering():
+        # Reads {"type": "steer", "turn_id": ..., "text": ...} lines while the
+        # turn runs. Invalid or foreign records are ignored, never fatal.
+        stream = incoming
+        while True:
+            try:
+                line = stream.readline(RECORD_LIMIT + 1)
+            except (OSError, ValueError, AttributeError):
+                return
+            if not line:
+                return
+            try:
+                if len(line.encode("utf-8")) > RECORD_LIMIT:
+                    continue
+                message = json.loads(line)
+            except (ValueError, UnicodeError):
+                continue
+            if (not isinstance(message, dict) or message.get("type") != "steer"
+                    or message.get("turn_id") != turn_id):
+                continue
+            text = message.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text) > 12000:
+                continue
+            steering.put(text)
+
+    if incoming is not None:
+        threading.Thread(target=read_steering, daemon=True).start()
 
     # Pop the credential before importing the agent or creating its Shell tool.
     os.environ.pop(KEY_ENV, None)
@@ -309,11 +342,29 @@ def execute(request, key, output):
         names = tool_names(calls)
         emit("tools", names=names[:100])
 
+    def inject_steering(messages):
+        # The dashboard sends no approval requests; mid-turn input is inserted
+        # as an ordinary user message before the next model call.
+        changed = False
+        while True:
+            try:
+                text = steering.get_nowait()
+            except queue.Empty:
+                break
+            message = scrub({"role": "user", "content": "【用户补充】" + text}, key)
+            agent.history.append(message)
+            if isinstance(messages, list):
+                messages.append(message)
+            changed = True
+        return changed
+
     original_call = getattr(kernel.deps, "call_llm_fn", None)
     if callable(original_call):
         def call_llm(*args, **kwargs):
             live["iteration"] += 1
             activity("thinking")
+            if args and isinstance(args[0], list):
+                inject_steering(args[0])
             value = original_call(*args, **kwargs)
             activity("answering")
             return value
@@ -360,7 +411,7 @@ def main():
     output = sys.stdout
     request = None
     try:
-        raw = sys.stdin.read(RECORD_LIMIT + 1)
+        raw = sys.stdin.readline(RECORD_LIMIT + 1)
         if len(raw.encode("utf-8")) > RECORD_LIMIT or not key:
             raise ValueError("invalid worker input")
         request = json.loads(raw)
@@ -370,7 +421,7 @@ def main():
                 or not re.fullmatch(r"[0-9a-f]{32}", request.get("turn_id", ""))):
             raise ValueError("invalid worker request")
         with contextlib.redirect_stdout(NullOutput()), contextlib.redirect_stderr(NullOutput()):
-            execute(request, key, output)
+            execute(request, key, output, sys.stdin)
         return 0
     except BaseException:
         # Never forward exception text, native stderr, or configuration.

@@ -68,6 +68,17 @@ class AgentKernel:
         a = self.agent
         if a.prompt == 'slow':
             time.sleep(20)
+        if a.prompt == 'steerable':
+            messages = []
+            for _ in range(400):
+                self.deps.call_llm_fn(messages, '')
+                if messages: break
+                time.sleep(0.05)
+            a.text = 'steered '+json.dumps([m.get('content') for m in messages], ensure_ascii=False)+' [TASK_COMPLETE]'
+            a.history.append({'role':'assistant','content':a.text})
+            if self.deps.on_response_fn:
+                self.deps.on_response_fn({'content':a.text})
+            return SimpleNamespace(stop_reason='explicit_signal', interrupted=False, iterations=3, input_tokens=10, output_tokens=20)
         if self.deps.call_llm_fn:
             self.deps.call_llm_fn([], '')
         if self.deps.execute_tools_fn:
@@ -306,7 +317,25 @@ class WorkerIntegrationTest(unittest.TestCase):
         self.assertEqual(self.result()["threadId"],self.thread)
         self.assertEqual(self.client.info["follow_up_mode"],"fresh_turn_with_context")
         self.assertFalse(self.client.info["supports_resume"])
-        self.assertFalse(self.client.info["supports_mid_turn_steer"])
+        self.assertTrue(self.client.info["supports_mid_turn_steer"])
+
+    def test_mid_turn_steer_is_inserted_before_the_next_model_call(self):
+        self.client.request("turn/start",{"threadId":self.thread,"input":[{"type":"text","text":"steerable"}]})
+        turn_id=self.client._turn_id
+        with self.assertRaises(SessionError):
+            self.client.request("turn/steer",{"threadId":self.thread,"expectedTurnId":"wrong","input":[{"type":"text","text":"x"}]})
+        with self.assertRaises(SessionError):
+            self.client.request("turn/steer",{"threadId":self.thread,"expectedTurnId":turn_id,"input":[{"type":"text","text":" "}]})
+        with self.assertRaises(SessionError):
+            self.client.request("turn/steer",{"threadId":self.thread,"expectedTurnId":turn_id,"input":[{"type":"text","text":"leak "+DUMMY_KEY}]})
+        self.client.request("turn/steer",{"threadId":self.thread,"expectedTurnId":turn_id,"input":[{"type":"text","text":"先核对 B 方案"}]})
+        self.client._reader.join(20)
+        self.assertFalse(self.client._reader.is_alive())
+        self.assertEqual(self.result()["status"],"completed")
+        text=next(e["params"]["item"]["text"] for e in reversed(self.events)
+                  if e["method"]=="item/completed" and e["params"]["item"].get("type")=="agentMessage")
+        self.assertIn("【用户补充】先核对 B 方案",text)
+        self.assertNotIn(DUMMY_KEY,json.dumps(self.events))
 
     def test_native_completion_override_and_hard_reset_save_are_supported(self):
         self.run_turn("override")
@@ -415,7 +444,7 @@ class WorkerIntegrationTest(unittest.TestCase):
 
 PROTOCOL = r'''
 import json,sys
-request=json.loads(sys.stdin.read())
+request=json.loads(sys.stdin.readline())
 kind=request['prompt']
 def emit(type, **kwargs):
     print(json.dumps({'type':type,'thread_id':request['thread_id'],'turn_id':request['turn_id'],**kwargs}),flush=True)
@@ -902,6 +931,29 @@ def get_provider(provider, model, key, base, tokens):
         self.manager.interrupt(sid)
         self.settle(sid)
         self.assertNotIn("live",self.manager.conversation(sid))
+
+    def test_running_turn_accepts_a_steer_message_and_records_it_once(self):
+        session=self.manager.create(self.payload)
+        sid=session["id"]
+        self.manager._launch(sid,"steerable")
+        view=None
+        deadline=time.time()+10
+        while time.time()<deadline:
+            view=self.manager.conversation(sid)
+            if view.get("can_steer"): break
+            time.sleep(0.05)
+        self.assertTrue(view and view.get("can_steer"),"a running turn must accept steering")
+        self.assertFalse(view["can_send"])
+        self.manager.message(sid,"补充：只检查本地改动")
+        self.assertEqual(self.settle(sid)["status"],"completed")
+        done=self.manager.conversation(sid)
+        self.assertFalse(done["can_steer"])
+        texts=[message["text"] for message in done["messages"]]
+        self.assertIn("补充：只检查本地改动",texts)
+        self.assertTrue(any("【用户补充】补充：只检查本地改动" in text for text in texts))
+        events=self.manager._get(sid)["events"]
+        self.assertEqual(sum(1 for event in events if event.get("method")=="dashboard/message"),1)
+        self.assertNotIn(DUMMY_KEY,json.dumps(done))
 
     def test_waiting_input_projection_never_exposes_a_freed_machine_lease(self):
         session=self.manager.create(self.payload)

@@ -19,7 +19,7 @@ from fl_dashboard.agents.claude_agent import process_environment
 from fl_dashboard.agents.codex_sessions import CodexSessionManager, SessionError, now
 
 KEY_ENV = "FLFLOW_FLAGSCALE_API_KEY"
-CAPABILITIES = {"supports_resume": False, "supports_mid_turn_steer": False,
+CAPABILITIES = {"supports_resume": False, "supports_mid_turn_steer": True,
                 "follow_up_mode": "fresh_turn_with_context"}
 SAFE_REASONS = {"native_error", "missing_kernel_result", "llm_error", "task_complete",
                 "need_user_input", "unverified_completion_signal", "max_continuations",
@@ -237,7 +237,7 @@ class FlagScaleClient:
             if method == "turn/start":
                 return self._start(params)
             if method == "turn/steer":
-                raise SessionError("FlagScale is running; wait or interrupt before starting a follow-up")
+                return self._steer(params)
             if method != "turn/interrupt":
                 raise SessionError("Unsupported FlagScale operation")
             if params.get("threadId") != self._thread_id or params.get("turnId") != self._turn_id:
@@ -246,6 +246,30 @@ class FlagScaleClient:
             child = self._child
         if child is not None:
             self._stop(child)
+        return {}
+
+    def _steer(self, params):
+        """Write one steering line to the running worker's stdin pipe."""
+        if not self.active or self._child is None or self._child.poll() is not None:
+            raise SessionError("FlagScale is not running a turn to steer")
+        if params.get("threadId") != self._thread_id or params.get("expectedTurnId") != self._turn_id:
+            raise SessionError("FlagScale turn identity mismatch")
+        parts = params.get("input", [])
+        if (not isinstance(parts, list) or not parts
+                or any(not isinstance(item, dict) or item.get("type") != "text"
+                       or not isinstance(item.get("text"), str) for item in parts)):
+            raise SessionError("FlagScale input must contain text")
+        text = "\n".join(item["text"] for item in parts)
+        if not text.strip() or len(text) > 12000:
+            raise SessionError("FlagScale message is empty or too large")
+        if self._settings["api_key"] and self._settings["api_key"] in text:
+            raise SessionError("API key must not be included in task text")
+        record = {"type": "steer", "turn_id": self._turn_id, "text": text}
+        try:
+            self._child.stdin.write(json.dumps(record, ensure_ascii=False) + "\n")
+            self._child.stdin.flush()
+        except (OSError, ValueError):
+            raise SessionError("FlagScale worker is no longer accepting input") from None
         return {}
 
     def _start(self, params):
@@ -287,9 +311,10 @@ class FlagScaleClient:
         self._reader = threading.Thread(target=self._read, args=(child, turn_id), daemon=True)
         threading.Thread(target=self._read_stderr, args=(child,), daemon=True).start()
         try:
-            child.stdin.write(json.dumps(payload, ensure_ascii=False))
-            child.stdin.close()
-        except (OSError, BrokenPipeError):
+            # One JSON record per line; the pipe stays open for steering.
+            child.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            child.stdin.flush()
+        except (OSError, ValueError):
             pass
         self._reader.start()
         return {"turn": {"id": turn_id, "status": "inProgress"}}
@@ -352,6 +377,10 @@ class FlagScaleClient:
         try:
             child.stdout.close()
         except OSError:
+            pass
+        try:
+            child.stdin.close()
+        except (OSError, ValueError):
             pass
         with self._lock:
             self._live = None
@@ -544,6 +573,9 @@ class FlagScaleSessionManager(CodexSessionManager):
                                          "created_at", "updated_at", "archived_at")}
         item.update(title=row.get("title", ""), archived=bool(row.get("archived_at") or row.get("deleted_at")),
                     can_send=not row.get("archived_at") and row["status"] in SENDABLE,
+                    can_steer=bool(not row.get("archived_at") and row["status"] == "running"
+                                   and (self._clients.get(row["id"]) is not None)
+                                   and self._clients[row["id"]].active),
                     can_archive=self._can_archive(row), can_delete=self._can_delete(row))
         return item
 
@@ -717,12 +749,18 @@ class FlagScaleSessionManager(CodexSessionManager):
     def message(self, session_id, text):
         self._reject_secret(text)
         self._prepare_followup(session_id)
+        with self._lock:
+            before = {id(event) for event in self._get(session_id).get("events", [])}
         result = super().message(session_id, text)
-        # The shared manager only records mid-turn steer messages; FlagScale
-        # accepts idle follow-ups and must retain them for subsequent fresh runs.
+        # The shared manager records a mid-turn steer itself; idle follow-ups
+        # are only kept here, for the next fresh FlagScale execution.
         with self._lock:
             thread_id = self._get(session_id).get("thread_id")
-        self._event(session_id, {"method": "dashboard/message", "params": {"threadId": thread_id, "text": text}})
+            recorded = any(id(event) not in before and event.get("method") == "dashboard/message"
+                           and event.get("params", {}).get("text") == text
+                           for event in self._get(session_id).get("events", []))
+        if not recorded:
+            self._event(session_id, {"method": "dashboard/message", "params": {"threadId": thread_id, "text": text}})
         return result
 
     def _launch(self, session_id, text):

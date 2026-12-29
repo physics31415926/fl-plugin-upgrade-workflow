@@ -128,6 +128,37 @@ test('send uses trimmed scoped payload, clears successful input and exposes inte
   assert.equal(p.$('#fs-send').disabled, true);
   assert.equal(p.$('#fs-history p').textContent, 'hello');
 });
+test('a running FlagScale turn accepts a steering message without stopping', async (t) => {
+  let row = {
+    id,
+    title: 'Steer',
+    can_send: false,
+    can_steer: true,
+    can_archive: false,
+    can_delete: false,
+    status: 'running',
+    messages: [{ role: 'user', text: 'run' }],
+  };
+  const p = page(t, `?project=p&session=${id}`, (call) => {
+    if (call.method === 'POST') {
+      assert.equal(call.url.pathname, sessionPath + '/message');
+      assert.equal(call.url.search, '?project=p');
+      assert.deepEqual(call.body, { text: 'change plan' });
+      row = { ...row, can_steer: false, messages: [...row.messages, { role: 'user', text: 'change plan' }] };
+    }
+    return row;
+  });
+  await wait(() => p.$('#fs-text') && !p.$('#fs-text').disabled);
+  assert.match(p.$('#fs-text').placeholder, /下一轮模型调用前/);
+  assert.equal(p.btn('停止') !== undefined, true);
+  p.input(p.$('#fs-text'), ' change plan ');
+  await wait(() => !p.$('#fs-send').disabled);
+  p.$('#fs-send').click();
+  await wait(() => p.calls.some((c) => c.method === 'POST'));
+  await wait(() => p.$('#fs-text').value === '');
+  assert.equal(p.$('#fs-send').disabled, true);
+  await wait(() => p.doc.querySelectorAll('#fs-history .fs-message').length === 2);
+});
 test('a running turn shows what the agent is doing, and a stale heartbeat stops claiming progress', async (t) => {
   let row = {
     id,
