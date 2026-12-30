@@ -94,15 +94,15 @@ export function checkpoints(run) {
     Number.isSafeInteger(c.step) && c.step > 0 && typeof c.label === 'string' && c.label === run.steps?.[c.step - 1] &&
     Number.isSafeInteger(c.attempt) && c.attempt > 0 && Object.hasOwn(checkpointNames, c.status)) : [];
 }
-function stepChips(run) {
+function stepChips(run, groups) {
   if (run.executor || run.steps?.length) {
-    const latest = new Map(checkpoints(run).map(c => [c.step, c]));
+    const current = reportedStep(run)?.current;
     return (run.steps || []).map((label, i) => {
-      const c = latest.get(i + 1);
+      const c = groups.get(i + 1)?.at(-1);
       if (staleCheckpoint(run, i + 1)) return { label, caption: '需重新上报', cls: 'review' };
       return { label, caption: c && checkpointLabel(c), cls: c ?
         { verified: 'done', failed: 'fail', reported: 'review' }[c.status] :
-        i + 1 === reportedStep(run)?.current ? 'active' :
+        i + 1 === current ? 'active' :
           label === '新版本支持模型测试' && run.status === 'waiting_approval' ? 'review' : 'skip' };
     });
   }

@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import { Topbar } from "./topbar";
+import React, { useState } from "react";
+import { RefreshTime } from "./polling";
 import { createRoot } from "react-dom/client";
 import { CaseSourceNote } from './case-source-note.jsx';
-import { SiteNav } from './site-nav.jsx';
+import { DashboardTopbar } from "./dashboard-topbar";
 import {
   AcceptanceDialog,
   BackendCard,
@@ -362,43 +364,14 @@ function Dashboard({ page }) {
   const v = useDashboard(page),
     { snapshot: data, cap, branch, project, tasks } = v,
     home = page === "index",
+    Header = home ? Topbar : DashboardTopbar,
     valid = !!data && data.collection?.has_snapshot !== false,
     rows = valid ? [...(data.backends || [])].sort(M.backendOrder) : [],
     ci = data?.branch_ci || {},
     [modal, open] = useState(null);
-  useEffect(() => {
-    if (!home) window.initTopbarActions?.();
-  }, [home]);
   return (
     <div className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <span className="mark" aria-hidden="true">
-            FL
-          </span>
-          <span>Plugin-Workflow</span>
-        </div>
-        {!home && (
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-            <button type="button" className="tb-btn" id="fs-settings-open">
-              FlagScale 设置
-            </button>
-            <button type="button" className="tb-btn" id="check-update">
-              检查更新
-            </button>
-          </div>
-        )}
-      </header>
-      {!home && (
-        <div
-          id="update-info"
-          className="notice"
-          role="status"
-          hidden
-          style={{ margin: "12px 0 0" }}
-        />
-      )}
-      <SiteNav page={page} project={project} publicWorkflow={cap.public_workflow === true} />
+      <Header page={page} project={project} publicWorkflow={cap.public_workflow === true} />
       <main>
         <DeviceHero
           home={home}
@@ -406,6 +379,7 @@ function Dashboard({ page }) {
           onRefresh={() => v.loadDevices()}
         />
         <hr
+          hidden={!home}
           style={{
             border: "none",
             borderTop: "1px solid var(--line,#e1e8f0)",
@@ -466,7 +440,7 @@ function Dashboard({ page }) {
               <p>点击平台查看验收结果与 PR 测试明细。</p>
             </div>
             <span className="stamp" id="refresh-stamp">
-              {v.stamp}
+              <RefreshTime store={v.stamp} />
             </span>
           </div>
           <div className="table-head columns" aria-hidden="true">
@@ -477,8 +451,8 @@ function Dashboard({ page }) {
               "验收结果",
               "逐项场景",
               "",
-            ].map((t, i) => (
-              <span key={i}>{t}</span>
+            ].map((t) => (
+              <span key={t}>{t}</span>
             ))}
           </div>
           <div id="backend-list" className="backend-list" aria-live="polite">
@@ -487,8 +461,8 @@ function Dashboard({ page }) {
                 <BackendCard
                   key={branch + ":" + (backend.id || index)}
                   {...{ backend, data, index, project }}
-                  sessions={tasks.sessions || []}
-                  policies={tasks.policies || {}}
+                  sessions={tasks.sessions}
+                  policies={tasks.policies}
                   readOnly={cap.read_only}
                   onOpen={open}
                 />

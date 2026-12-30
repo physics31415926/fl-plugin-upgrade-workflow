@@ -2,15 +2,16 @@
 // time, scoped to the panel so it cannot restyle Harness or another plugin.
 const fs = require('node:fs')
 const path = require('node:path')
+const topbar = require('../web/react/topbar-styles.cjs')
 
 function webStyles(html) {
-  const sheet = html.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\r\n/g, '\n')
+  const sheet = topbar + html.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\r\n/g, '\n')
   if (/[`\\]|\$\{|<\/style/i.test(sheet)) throw Error('Unexpected template literal content')
   return '.flup-root {' + sheet.trimEnd()
     .replaceAll(':root', '&')
     .replace(/\bbody\{/g, '&{')
     .replaceAll('.sitenav a', '.sitenav button')
-    .replaceAll('@media(max-width:', '@container (max-width:') + '\n}'
+    .replace(/@media\s*\(max-width:/g, '@container (max-width:') + '\n}'
 }
 
 module.exports = { webStyles }

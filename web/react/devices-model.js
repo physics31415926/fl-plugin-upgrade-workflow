@@ -1,3 +1,5 @@
+import { createStore, shareJson } from './snapshot';
+
 export function createFleet(redraw, passwordInput) {
 const labels={cuda:'NVIDIA / 英伟达',rocm:'AMD / 超威半导体',ascend:'Ascend / 昇腾',enflame:'Enflame / 燧原',hygon:'Hygon / 海光',corex:'iluvatar / 天数智芯',kunlunxin:'Kunlunxin / 昆仑芯',metax:'MetaX / 沐曦',musa:'Moore Threads / 摩尔线程',sunrise:'Sunrise / 曦望',thead:'T-Head / 平头哥',tsingmicro:'Tsingmicro / 清微'};
 const statusNames={pending:'等待采集',free:'整机空闲',partial:'部分可用',busy:'占用中',residual:'显存残留',unknown:'可用性待确认',down:'连接失败',cpu:'未识别加速设备',stale:'读数已过期'};
@@ -7,7 +9,14 @@ const resourceRequests=new Set();
 const jumpserver={data:null,loading:null,mutating:null,revision:0,dirty:false,filled:false,error:'',notice:'',uncertain:false,inventoryRecovery:null,awaitedUpdate:null,resourceQueued:false,waitingResources:false,resourceStarted:false};
 const fields={url:'',username:'',sshHost:'',sshPort:'2222',identity:'',account:'',taskAccount:'',remember:false};
 const view={error:'',sharedMode:'',sharedHidden:true,settingsOpen:false};
-const render=redraw, renderStatus=redraw, renderJumpserver=redraw;
+const times = createStore(new Map());
+let displayed = null;
+function render() {
+  // Local actions, failures and source changes invalidate the last poll comparison.
+  displayed = null;
+  redraw();
+}
+const renderStatus=render, renderJumpserver=render;
 const clearPassword=()=>{if(passwordInput.current)passwordInput.current.value='';};
 function reasonText(value){return typeof value==='string'?value.trim().slice(0,240):'';}
 function finite(value){return typeof value==='number'&&Number.isFinite(value);}
@@ -47,7 +56,24 @@ function accept(data,{snapshotRead=false}={}){
  if(snapshotRead&&jumpserver.inventoryRecovery==='readings'&&!data.error&&!jumpserver.mutating&&!jumpserver.resourceQueued&&!jumpserver.waitingResources&&jumpserver.awaitedUpdate===null){
   jumpserver.inventoryRecovery=null;jumpserver.uncertain=false;jumpserver.notice='';
  }
- notify(data.error||'');render();
+ notify(data.error||'');
+ // age_seconds advances even when the readings have not changed. Publish the
+ // labels separately, but keep expiry in the page snapshot for filters and totals.
+ const timeLabels = new Map();
+ const hosts = currentHosts().map(host => {
+   timeLabels.set(host.id, { age: ageText(host), checked: checkedText(host) });
+   const { age_seconds, ...reading } = host;
+   return { ...reading, expired: stale(host) };
+ });
+ const next = shareJson(displayed, {
+   data: { ...data, hosts }, allowed: state.allowed, canRefresh: state.canRefresh,
+   wait: refreshWait(), uncertain: jumpserver.uncertain, notice: jumpserver.notice,
+ });
+ if (next !== displayed) {
+   displayed = next;
+   redraw();
+ }
+ times.set(timeLabels);
 }
 async function readSnapshot(){if(!state.readable||state.loading||state.requesting||state.switching)return;const generation=state.generation,revision=state.revision,project=state.project;state.loading=true;try{const data=await request('/api/devices',undefined,project);if(generation===state.generation&&revision===state.revision)accept(data,{snapshotRead:true});}catch(error){if(generation===state.generation&&revision===state.revision)failure(error);}finally{if(generation===state.generation)state.loading=false;}}
 async function refreshResources(){if(!state.canRefresh||refreshWait()>0||state.requesting||state.switching||state.data?.refreshing||resourceRequests.has(state.project)||jumpserver.mutating||jumpserver.data?.refreshing)return;const generation=state.generation,project=state.project;state.revision++;state.requesting=true;resourceRequests.add(project);renderStatus();try{const data=await request('/api/devices/refresh',{},project);if(generation===state.generation){if(jumpserver.waitingResources)jumpserver.resourceStarted=true;accept(data);}}catch(error){if(generation===state.generation)failure(error);}finally{resourceRequests.delete(project);if(generation===state.generation)state.requesting=false;renderStatus();}}
@@ -163,5 +189,5 @@ async function initialize(){
 }
 function choose(key,value){fields[key]=value;jumpserver.dirty=true;redraw();}
 function dispose(){state.generation++;state.readable=false;state.allowed=false;state.jumpserverSettings=false;clearPassword();}
-return {state,jumpserver,fields,view,dispose,choose,render,hasJumpserverCredential,accountChoices,jumpserverAssets,assetAccounts,labels,statusNames,cardStatusNames,number,finite,percent,memory,age,stale,verdict,cardState,cardSymbol,shownHosts,currentHosts,summarize,memoryText,reasonText,ageText,checkedText,refreshInterval,refreshWait,resourceRequests,readSnapshot,refreshResources,tick,selectProject,initialize,readJumpserver,jumpserverAction,loginJumpserver,acceptJumpserver,refreshSyncedResources,saveJumpserverSettings,resumeJumpserver};
+return {state,jumpserver,fields,view,times,dispose,choose,render,hasJumpserverCredential,accountChoices,jumpserverAssets,assetAccounts,labels,statusNames,cardStatusNames,number,finite,percent,memory,age,stale,verdict,cardState,cardSymbol,shownHosts,currentHosts,summarize,memoryText,reasonText,ageText,checkedText,refreshInterval,refreshWait,resourceRequests,readSnapshot,refreshResources,tick,selectProject,initialize,readJumpserver,jumpserverAction,loginJumpserver,acceptJumpserver,refreshSyncedResources,saveJumpserverSettings,resumeJumpserver};
 }

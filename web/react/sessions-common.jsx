@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { usePolling } from './polling';
 
 export function scoped(path, project) {
   return project ? `${path}${path.includes('?') ? '&' : '?'}project=${encodeURIComponent(project)}` : path;
@@ -22,42 +23,8 @@ export const conversationUrl = (project, session) => '/sessions?' + new URLSearc
 export const readSettings = (project) =>
   request(scoped('/api/agent-settings?provider=flagscale', project)).then((data) => data.settings || data);
 
-// Stop old poll responses from painting over a mutation or a newer project.
 export function useResource(path, interval = 0) {
-  const [data, setData] = useState(null),
-    [error, setError] = useState('');
-  const revision = useRef(0),
-    loading = useRef(false);
-  const reload = useCallback(async () => {
-    if (!path) return;
-    const id = ++revision.current;
-    loading.current = true;
-    try {
-      const result = await request(path);
-      if (id === revision.current) {
-        setData(result);
-        setError('');
-      }
-    } catch (e) {
-      if (id === revision.current) setError(e.message);
-    } finally {
-      if (id === revision.current) loading.current = false;
-    }
-  }, [path]);
-  useEffect(() => {
-    reload();
-    const timer =
-      interval &&
-      setInterval(() => {
-        if (!document.hidden && !loading.current) reload();
-      }, interval);
-    return () => {
-      clearInterval(timer);
-      revision.current++;
-      loading.current = false;
-    };
-  }, [reload, interval]);
-  return { data, error, reload };
+  return usePolling(path, interval, request);
 }
 export function Notice({ id, error, children }) {
   return children ? (
@@ -252,7 +219,7 @@ export function Settings({ project, onClose, onSaved }) {
       const data = await post('/api/flagscale/check', project, changes);
       delete changes.api_key;
       setSaved({ ...saved, ...changes, configured: true });
-      onSaved(form.model);
+      onSaved?.(form.model);
       setFeedback(data.saved ? '连接成功，已保存到本机。' : '连接成功，当前配置可用。');
     } catch (e) {
       setError(true);

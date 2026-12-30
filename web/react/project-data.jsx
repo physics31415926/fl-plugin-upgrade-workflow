@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useSnapshot } from "./polling";
+import { createStore } from "./snapshot";
 import { appUrl, errorMessage, taskPolicy } from "./project-model.mjs";
 
 const emptyCap = {
@@ -38,14 +40,14 @@ export function useDashboard(page) {
     [cap, setCap] = useState(emptyCap),
     [ready, setReady] = useState(false),
     [branch, setBranch] = useState(requested || "0.4.0-dev");
-  const [snapshot, setSnapshot] = useState(null),
-    [options, setOptions] = useState([branch]),
-    [notice, setNotice] = useState(""),
-    [feedback, setFeedback] = useState(""),
+  const [snapshot, setSnapshot] = useSnapshot(null),
+    [options, setOptions] = useSnapshot([branch]),
+    [notice, setNotice] = useSnapshot(""),
+    [feedback, setFeedback] = useSnapshot(""),
     [busy, setBusy] = useState(false),
-    [stamp, setStamp] = useState("");
-  const [tasks, setTasks] = useState({}),
-    [taskError, setTaskError] = useState(""),
+    [stamp] = useState(() => createStore(""));
+  const [tasks, setTasks] = useSnapshot({}),
+    [taskError, setTaskError] = useSnapshot(""),
     [devices, setDevices] = useState(null);
   const controller = useRef(null);
   useEffect(() => {
@@ -152,7 +154,7 @@ export function useDashboard(page) {
         setSnapshot(data);
         const time = new Date().toLocaleTimeString("zh-CN", { hour12: false });
         setFeedback(remote && !data.collection ? "已刷新 · " + time : "");
-        setStamp("页面更新 " + time);
+        stamp.set("页面更新 " + time);
         setOptions((prev) => [
           ...new Set([
             branch,
@@ -160,7 +162,7 @@ export function useDashboard(page) {
             ...(data.branches || []),
           ]),
         ]);
-        updateURL(branch);
+        if (new URLSearchParams(location.search).get("branch") !== branch) updateURL(branch);
       } catch (e) {
         if (alive()) {
           setNotice(
@@ -217,7 +219,7 @@ export function useDashboard(page) {
       clearInterval(taskPulse);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [ready, project, cap, branch]);
+  }, [ready, project, cap, branch, stamp]);
   async function loadDevices(signal) {
     try {
       const d = await request(appUrl("api/devices", project), { signal });
@@ -238,7 +240,7 @@ export function useDashboard(page) {
     setTasks({});
     setNotice("");
     setTaskError("");
-    setStamp("");
+    stamp.set("");
     setFeedback("");
     setBusy(false);
     updateURL(value);

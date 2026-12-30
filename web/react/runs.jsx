@@ -1,6 +1,8 @@
+import { Topbar } from './topbar';
 import React,{useEffect,useRef,useState} from 'react';
+import {RefreshTime} from './polling';
 import {createRoot} from 'react-dom/client';
-import {EmptyRow,Header,Pill,Summary,evidenceCounts,readLog,safe,stateName,usePoll} from './workflow-common.jsx';
+import {EmptyRow,Pill,Summary,evidenceCounts,readLog,safe,stateName,usePoll} from './workflow-common.jsx';
 import {stepChips} from './runs-steps.js';
 import {stepCaption} from './sessions-status.jsx';
 import {CheckpointButtons} from './sessions-runs.jsx';
@@ -48,11 +50,11 @@ function Runs() {
   const runs=data?.runs || [],configured=runs.filter(available);
   const count=(...states)=>data?configured.filter(r=>states.includes(r.status)).length:null;
   async function loadLog(run,platform,attempt){try{setLog(await readLog(platform,attempt,run.project_id));}catch(error){setNotice('无法读取日志：'+error.message);}}
-  return <div className="shell"><Header/><main><header><div><h1>Workflow 运行看板</h1><p className="subtle">按项目分组 · 运行状态 · 当前阶段 · 步骤时间线 · 关联设备与日志</p></div></header>
+  return <div className="shell"><Topbar page="workflow" /><main><header><div><h1>Workflow 运行看板</h1><p className="subtle">按项目分组 · 运行状态 · 当前阶段 · 步骤时间线 · 关联设备与日志</p></div></header>
     <div id="notice" className="notice" role="alert" hidden={!notice}>{notice}</div>
     <Summary items={[["count-projects","项目数",data?runs.length:null],['count-running','运行中',count('running','pausing','preparing','queued')],['count-passed','已通过',count('passed')],['count-failed','失败 / 待处理',count('failed','blocked','error')],['count-integration','待汇合验收',count('ready_for_integration')]]}/>
-    <section aria-labelledby="runs-heading"><h2 id="runs-heading">各项目运行状态</h2><div className="table-wrap"><table><Head columns={['项目','运行状态','当前阶段','目标版本','插件基线','运行编号','步骤概览','设备 / 后端','操作']}/><tbody id="runs">{runs.length?runs.map(run=><RunRow key={keyFor(run)} run={run} checkpointProps={{selected:checkpoint,onSelect:setCheckpoint,enabled:data?.checkpoint_review_enabled===true,previewEnabled:data?.checkpoint_preview_enabled===true,reload:refresh}} onSelect={r=>{setSelected(keyFor(r));setLog(null);}}/>):<EmptyRow cols={9}>{data?'没有已配置的项目':'连接中'}</EmptyRow>}</tbody></table></div></section>
+    <section aria-labelledby="runs-heading"><h2 id="runs-heading">各项目运行状态</h2><div className="table-wrap"><table><Head columns={['项目','运行状态','当前阶段','目标版本','插件基线','运行编号','步骤概览','设备 / 后端','操作']}/><tbody id="runs">{runs.length?runs.map(run=><RunRow key={keyFor(run)} run={run} checkpointProps={{selected:checkpoint?.run===keyFor(run)?checkpoint:null,onSelect:setCheckpoint,enabled:data?.checkpoint_review_enabled===true,previewEnabled:data?.checkpoint_preview_enabled===true,reload:refresh}} onSelect={r=>{setSelected(keyFor(r));setLog(null);}}/>):<EmptyRow cols={9}>{data?'没有已配置的项目':'连接中'}</EmptyRow>}</tbody></table></div></section>
     <RunDetail selected={runs.find(r=>keyFor(r)===selected)} log={log} onLog={loadLog}/>
-    <footer id="updated">{updated&&runs.length?`最近刷新：${updated} · 页面每 2 秒刷新状态。`:'页面每 2 秒刷新状态。运行级控制（启动 / 暂停 / 重试 / 取消）仍位于“升级工作流”页面。'}</footer></main></div>;
+    <footer id="updated">{runs.length?<><RefreshTime store={updated} prefix="最近刷新："/> · 页面每 2 秒刷新状态。</>:'页面每 2 秒刷新状态。运行级控制（启动 / 暂停 / 重试 / 取消）仍位于“升级工作流”页面。'}</footer></main></div>;
 }
 createRoot(document.getElementById('root')).render(<Runs/>);

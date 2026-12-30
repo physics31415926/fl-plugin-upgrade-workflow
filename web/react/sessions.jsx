@@ -1,3 +1,4 @@
+import { DashboardTopbar } from './dashboard-topbar';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Conversation, SessionIndex } from './sessions-chat';
@@ -95,35 +96,10 @@ export function SessionsPage() {
     [verifiedModel, setVerifiedModel] = useState(null);
   useEffect(() => {
     if (id) document.title = 'FlagScale 会话 · FL 工作流';
-    window.initTopbarActions?.({ onSettingsOpen: () => setSettings(true) });
   }, [id]);
   return (
     <main className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <span className="mark" aria-hidden="true">
-            FL
-          </span>
-          <span>Plugin-Workflow</span>
-        </div>
-        <div className="topright">
-          <button type="button" className="tb-btn" id="fs-settings-open" onClick={() => setSettings(true)}>
-            FlagScale 设置
-          </button>
-          <button type="button" className="tb-btn" id="check-update">
-            检查更新
-          </button>
-        </div>
-      </header>
-      <div id="update-info" className="notice" role="status" hidden></div>
-      <nav className="sitenav" aria-label="全站导航">
-        <a href="/">设备</a>
-        <a href="/sessions" className="current" aria-current="page">
-          工作流
-        </a>
-        <a href="/vllm">vLLM-Plugin-FL</a>
-        <a href="/sglang">SGLang-Plugin-FL</a>
-      </nav>
+      <DashboardTopbar page="workflow" onSettings={() => setSettings(true)} />
       {id ? (
         <Conversation
           key={id}

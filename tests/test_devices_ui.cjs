@@ -575,3 +575,28 @@ test('page entry never resumes paused, disabled, token-only or remote credential
   await ui.api.selectProject('vllm');assert.equal(ui.calls.some(call=>call.options.method==='POST'),false);
  }
 });
+
+test('age-only polls update the clocks without rendering the fleet, expiry updates availability', async t => {
+  const data = snapshot(), ui = harness(() => structuredClone(data));
+  t.after(() => ui.context.close());
+  ui.api.state.readable = true;
+  ui.api.state.allowed = true;
+  ui.api.state.selected = 'a';
+  let renders = 0;
+  const summarize = ui.api.summarize;
+  ui.api.summarize = () => { renders++; return summarize(); };
+  await ui.api.readSnapshot();
+  assert.equal(renders, 1);
+  await ui.api.readSnapshot();
+  data.hosts[0].age_seconds = 13;
+  await ui.api.readSnapshot();
+  await settle();
+  assert.equal(renders, 1);
+  assert.match(ui.node('hosts').textContent, /读数 13 秒前/);
+  assert.match(ui.node('detail-summary').textContent, /读数 13 秒前/);
+  data.hosts[0].age_seconds = 601;
+  await ui.api.readSnapshot();
+  assert.equal(renders, 2);
+  assert.match(ui.node('hosts').textContent, /读数已过期/);
+  assert.equal(ui.node('stat-free').textContent, '—');
+});

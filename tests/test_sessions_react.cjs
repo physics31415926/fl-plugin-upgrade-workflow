@@ -56,7 +56,8 @@ function page(t, url, api, { polls } = {}) {
     };
     calls.push(call);
     const data = await api(call);
-    return { ok: true, status: 200, json: async () => data };
+    // A later server-side mutation must not modify an already delivered snapshot.
+    return { ok: true, status: 200, json: async () => structuredClone(data) };
   };
   w.eval(bundle);
   return {
@@ -711,4 +712,65 @@ test('FlagScale creation sends edited prompt and local-only profile, without Har
       workflow: null,
     },
   );
+});
+
+test('typing and live heartbeats reuse history, including when older messages arrive', async t => {
+  const polls = new Map();
+  const at = '2025-01-01T12:00:00Z';
+  const row = {
+    id, status: 'running', can_steer: true,
+    messages: [{ role: 'user', text: 'original', at }, { role: 'user', text: 'second', at }],
+    live: { phase: 'thinking', age_sec: 0, elapsed_sec: 1 },
+  };
+  const p = page(t, '?session=' + id, () => row, { polls });
+  const original = await wait(() => p.$('#fs-history .user'));
+  const format = p.w.Date.prototype.toLocaleTimeString;
+  let formats = 0;
+  p.w.Date.prototype.toLocaleTimeString = function (...args) {
+    if (+this === Date.parse(at)) formats++;
+    return format.apply(this, args);
+  };
+  p.input(p.$('#fs-text'), 'draft');
+  await wait(() => !p.$('#fs-send').disabled);
+  row.live.elapsed_sec++;
+  await polls.get(1000)();
+  await wait(() => p.$('#fs-live').textContent.includes('已运行 2 秒'));
+  assert.equal(formats, 0, 'no historical message was rendered again');
+  row.messages.unshift({ role: 'assistant', text: 'older', at: '2025-01-01T11:00:00Z' });
+  await polls.get(1000)();
+  await wait(() => p.$('#fs-history p').textContent === 'older');
+  assert.equal(p.$('#fs-history .user'), original);
+  assert.equal(original.querySelector('p').textContent, 'original');
+  assert.equal(p.$('#fs-text').value, 'draft');
+});
+
+test('editing a scope and polling a different run preserve the open review and per-run draft', async t => {
+  const polls = new Map(), at = '2025-02-01T12:00:00Z';
+  const runs = ['one', 'two'].map(run_id => ({
+    executor: 'harness', project_id: 'p', run_id, status: 'waiting_approval', steps: ['step'],
+    checkpoints: [{ step: 1, label: 'step', status: 'reported', attempt: 1, at }],
+  }));
+  const p = page(t, '?project=p', c => c.url.pathname === '/api/capabilities' ? {} : { runs }, { polls });
+  (await wait(() => p.$('.chip'))).click();
+  await wait(() => p.$('.checkpoint-step'));
+  const format = p.w.Date.prototype.toLocaleString;
+  let formats = 0;
+  p.w.Date.prototype.toLocaleString = function (...args) {
+    if (+this === Date.parse(at)) formats++;
+    return format.apply(this, args);
+  };
+  const buttons = p.doc.querySelectorAll('.run-more');
+  buttons[0].click();
+  p.input(await wait(() => p.$('#scope-draft')), 'first scope');
+  buttons[1].click();
+  await wait(() => buttons[1].getAttribute('aria-expanded') === 'true');
+  assert.equal(p.$('#scope-draft').value, '');
+  buttons[0].click();
+  await wait(() => p.$('#scope-draft')?.value === 'first scope');
+  await polls.get(3000)();
+  runs[1].label = 'changed';
+  await polls.get(3000)();
+  await wait(() => p.doc.body.textContent.includes('changed'));
+  assert.equal(formats, 0);
+  assert.equal(p.$('#scope-draft').value, 'first scope');
 });

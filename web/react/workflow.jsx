@@ -1,6 +1,8 @@
+import { Topbar } from './topbar';
 import React, {useEffect, useRef, useState} from 'react';
+import {RefreshTime} from './polling';
 import {createRoot} from 'react-dom/client';
-import {EmptyRow, Header, Pill, Summary, evidenceCounts, projectUrl, readLog, safe, stateName, usePoll} from './workflow-common.jsx';
+import {EmptyRow, Pill, Summary, evidenceCounts, projectUrl, readLog, safe, stateName, usePoll} from './workflow-common.jsx';
 import {flowStates} from './workflow-flow.js';
 
 function Lanes({data,onLog}) {
@@ -33,13 +35,13 @@ function Workflow() {
   }
   const status=data?.status || data?.state || 'idle',active=['running','pausing','paused'].includes(status),lanes=Object.values(data?.platforms || {});
   const controls=[['start','启动',active],['pause','暂停后续阶段',status!=='running'],['resume','继续',status!=='paused'],['retry','重试失败项',status!=='failed'||!lanes.some(x=>x.kind==='cuda'&&x.status==='passed')||!lanes.some(x=>x.kind!=='cuda'&&x.status==='failed')],['cancel','取消',!active]];
-  return <div className="shell"><Header/><main><header><div><h1>vllm-plugin-FL 升级工作流</h1><p className="subtle">版本固定 · CUDA 基线 · 多 backend 并行 · 严格验收</p></div>
+  return <div className="shell"><Topbar page="workflow" /><main><header><div><h1>vllm-plugin-FL 升级工作流</h1><p className="subtle">版本固定 · CUDA 基线 · 多 backend 并行 · 严格验收</p></div>
     <div className="controls" aria-label="运行控制">{controls.map(([id,label,disabled])=><button key={id} id={id} className={id==='start'?'primary':undefined} type="button" disabled={busy || (!!data && disabled)} onClick={()=>act(id)}>{label}</button>)}</div></header>
     <div id="notice" className="notice" role="alert" hidden={!notice}>{notice}</div>
     <Summary items={[["status","运行状态",data?stateName(status):'连接中'],['target','目标 vLLM',data?.target_vllm_ref || data?.target || data?.config?.target_vllm_ref,true],['base','插件基线',data?.base_sha || data?.plugin_base_sha || data?.config?.base_sha,true],['run-id','运行编号',data?.run_id || data?.id,true]]}/>
     <section aria-labelledby="flow-heading"><h2 id="flow-heading">执行阶段</h2><div id="flow" className="flow">{data&&flowStates(data).map(([label,st])=><div className={'step '+st} key={label}><span className="name">{label}</span><span className="state">{stateName(st)}</span></div>)}</div></section>
     <section aria-labelledby="lanes-heading"><h2 id="lanes-heading">Backend 适配与验收</h2><div className="table-wrap"><table><thead><tr>{['平台','适配','验收','实际测试','问题','日志'].map(s=><th key={s}>{s}</th>)}</tr></thead><tbody id="lanes"><Lanes data={data} onLog={loadLog}/></tbody></table></div></section>
     <section aria-labelledby="details-heading"><h2 id="details-heading">当前详情</h2><p id="details" className="subtle">{log && log.snapshot===data?log.details:data?safe(data.error || data.message || data.detail || '当前没有需要处理的问题。'):'启动后显示命令结果与阻塞原因。'}</p><pre id="log" className="log" ref={logRef} hidden={!log}>{log?.text}</pre></section>
-    <footer id="updated">{updated?`最近刷新：${updated} · 页面每 2 秒刷新状态；暂停只阻止下一阶段开始。`:'页面每 2 秒刷新状态；“暂停”只阻止下一阶段开始，已运行的命令会继续执行。'}</footer></main></div>;
+    <footer id="updated">{data?<><RefreshTime store={updated} prefix="最近刷新："/> · 页面每 2 秒刷新状态；暂停只阻止下一阶段开始。</>:'页面每 2 秒刷新状态；“暂停”只阻止下一阶段开始，已运行的命令会继续执行。'}</footer></main></div>;
 }
 createRoot(document.getElementById('root')).render(<Workflow/>);

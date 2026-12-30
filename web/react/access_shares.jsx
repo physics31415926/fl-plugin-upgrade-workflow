@@ -1,3 +1,4 @@
+import { Topbar } from './topbar';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -115,8 +116,7 @@ function ShareManager() {
   }
   const disabled = busy || !config.available;
   return <div className="shell">
-    <header className="topbar"><div className="brand"><span className="mark" aria-hidden="true">FL</span>Plugin-Workflow</div></header>
-    <nav className="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
+    <Topbar />
     <main><h1>分享工作台权限</h1>
       <p className="intro">普通局域网链接仍然无需密码、仅可查看。通过专用链接进入的人可以管理任务、选择设备和修改 Agent 配置，并使用本机已配置的 SSH 与模型接口。</p>
       <div id="notice" className={'notice' + (notice.error ? ' error' : '')} role="status" aria-live="polite">{notice.text}</div>

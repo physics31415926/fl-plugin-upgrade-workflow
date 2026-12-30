@@ -118,7 +118,7 @@ export function AcceptanceDialog({ result, label, onClose, opener }) {
               </thead>
               <tbody>
                 {rows.map((row, i) => (
-                  <tr key={i}>
+                  <tr key={row.id ?? i}>
                     <td>
                       {row.label || "验收项"}
                       {row.configuration && <div>{row.configuration}</div>}
@@ -216,7 +216,7 @@ function Matrix({ data, backend, project }) {
           / {rows.length} 场景通过
         </small>
       </div>
-      {rows.map(({ descriptor: d, result: r }, i) => {
+      {rows.map(({ descriptor: d, result: r }) => {
         const raw = r ? M.normalized(r.status) : "missing",
           status = stale && M.isPassed(raw) ? "stale" : raw,
           count = Number.isInteger(d.requests)
@@ -225,7 +225,7 @@ function Matrix({ data, backend, project }) {
           href =
             r?.evidence_url && M.safeUrl(M.appUrl(r.evidence_url, project));
         return (
-          <div className="case-row" key={i}>
+          <div className="case-row" key={d.scenario}>
             <div className="case-title">
               {d.label || M.scenarioLabels[d.scenario] || d.scenario}
               <span className="case-path mono">
@@ -320,7 +320,7 @@ function Acceptance({
         {(backend.acceptance_records || []).map((r, i) => {
           const url = M.acceptanceUrl(r, readOnly, project);
           return (
-            <div className="record-entry" key={i}>
+            <div className="record-entry" key={r.id ?? i}>
               <strong>{r.title || "本地验收记录"}</strong>
               <Badge status={r.status}>{M.acceptanceText(r.status)}</Badge>
               <p>{r.summary}</p>
@@ -356,14 +356,14 @@ function Acceptance({
     </section>
   );
 }
-export function BackendCard({
+export const BackendCard = React.memo(function BackendCard({
   backend,
   data,
   index,
   readOnly,
   project,
-  sessions,
-  policies,
+  sessions = [],
+  policies = {},
   onOpen,
 }) {
   const [open, setOpen] = useState(false),
@@ -525,4 +525,4 @@ export function BackendCard({
       </div>
     </article>
   );
-}
+});

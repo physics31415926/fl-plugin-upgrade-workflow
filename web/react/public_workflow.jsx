@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {SiteNav} from './site-nav';
+import {Topbar} from './topbar';
 import {appUrl} from './project-model.mjs';
 
 const kinds = {version_upgrade: '版本升级', backend_adapt: '后端适配'};
@@ -52,7 +52,7 @@ function Workflow() {
     setResult(null); setProject(id);
   };
   const current = result?.project === project ? result : null;
-  return <><SiteNav page="workflow" project={project} publicWorkflow/><main>
+  return <><Topbar page="workflow" project={project} publicWorkflow/><main>
     <h1>工作流运行记录</h1>
     <p>此页只读，展示所选项目已公开的工作流运行摘要，不是完整的 DSH 会话历史。日志、对话和任务控制仅在管理端提供。</p>
     {projects?.length > 0 && <label>项目<select value={project} onChange={e => select(e.target.value)}>{projects.map(p => <option key={p.id} value={p.id}>{p.label || p.id}</option>)}</select></label>}

@@ -7,7 +7,6 @@ function Devices(){
   const [,redraw]=useReducer(n=>n+1,0),passwordInput=useRef(null);
   const [f]=useState(()=>createFleet(redraw,passwordInput));
   useEffect(()=>{
-    globalThis.initTopbarActions?.();
     const foreground=()=>{if(!document.hidden)f.tick(true)};
     f.initialize();const timer=setInterval(()=>f.tick(),3000);
     document.addEventListener('visibilitychange',foreground);

@@ -1,3 +1,4 @@
+import { Topbar } from './topbar';
 import React, {useEffect, useState} from 'react';
 import {mountTaskController} from './task-controller.js';
 
@@ -108,8 +109,7 @@ export function Tasks() {
   useEffect(()=>mountTaskController(setTaskList),[]);
   return (<>
 <div className="shell">
-  <header className="topbar"><div className="brand"><span className="mark" aria-hidden="true">FL</span><span>Plugin-Workflow</span></div></header>
-  <nav className="sitenav" aria-label="全站导航"><a href="/">设备</a><a href="/sessions">工作流</a><a href="/vllm">vLLM-Plugin-FL</a><a href="/sglang">SGLang-Plugin-FL</a></nav>
+  <Topbar page="workflow" />
   <main>
     <h1>会话详情</h1>
     <div id="global-notice" className="notice" role="status" aria-live="polite"></div>

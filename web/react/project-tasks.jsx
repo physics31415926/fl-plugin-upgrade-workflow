@@ -178,7 +178,7 @@ function Request({ session, pending, monitor, post, notice }) {
                     typeof opt === "string" ? opt : opt.label || String(i),
                   choices = answers[q.id]?.choices || [];
                 return (
-                  <label key={i}>
+                  <label key={opt.id ?? label}>
                     <input
                       type={multi ? "checkbox" : "radio"}
                       name={

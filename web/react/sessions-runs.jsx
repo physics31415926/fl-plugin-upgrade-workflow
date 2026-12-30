@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { memo, useMemo, useRef, useState } from 'react';
+import { RefreshTime } from './polling';
 import { Notice, conversationUrl, post, request, scoped, sessionPath } from './sessions-common';
 import { Pill, PHASE_LABEL, checkpointLabel, checkpointNames, checkpoints, inferPhase, sName, staleCheckpoint, stepCaption, stepChips, wfType } from './sessions-status';
 
@@ -101,10 +102,16 @@ function PastCheckpoint({ c, autoAttempts, previewRun }) {
     {open && <pre>{c.evidence || '未提供'}</pre>}
   </li>;
 }
-function CheckpointStep({ run, entries, enabled, previewEnabled, reload, onReviewed }) {
+const CheckpointStep = memo(function CheckpointStep({ run, entries, enabled, previewEnabled, reload, onReviewed }) {
   const c = entries.at(-1);
-  const autoAttempts = new Set(entries.filter(entry => entry.source === 'auto').map(entry => entry.attempt));
-  const reviewed = new Set(entries.filter(entry => entry.source !== 'agent').map(entry => entry.attempt));
+  const { autoAttempts, reviewed } = useMemo(() => {
+    const autoAttempts = new Set(), reviewed = new Set();
+    for (const entry of entries) {
+      if (entry.source === 'auto') autoAttempts.add(entry.attempt);
+      if (entry.source !== 'agent') reviewed.add(entry.attempt);
+    }
+    return { autoAttempts, reviewed };
+  }, [entries]);
   const previewRun = entry => previewEnabled && !reviewed.has(entry.attempt) ? run : null;
   const stale = staleCheckpoint(run, c.step);
   const priorGate = run.checkpoint_gate?.blocked === true && run.checkpoint_gate.step < c.step;
@@ -121,41 +128,54 @@ function CheckpointStep({ run, entries, enabled, previewEnabled, reload, onRevie
     {c.source === 'operator' && !stale && c.status === 'verified' && <p>本次人工审核已通过，允许继续。审核不会自动恢复会话；如会话空闲，请打开原会话继续。</p>}
     {enabled && c.source === 'operator' && !stale && !priorGate && c.status === 'verified' && run.executor === 'harness' && run.session && run.status === 'idle' && c.step < (run.steps?.length || 0) && run.checkpoint_gate?.step === c.step + 1 && <CheckpointReview run={run} entry={c} reload={reload} onReviewed={onReviewed}/>}
   </div>;
-}
-export function CheckpointButtons({ run, enabled, previewEnabled, reload, selected, onSelect }) {
-  const id = React.useId(), groups = new Map();
-  const [receipt, setReceipt] = useState(null);
+});
+
+function checkpointSteps(run) {
+  const groups = new Map();
   for (const c of checkpoints(run)) {
     if (!groups.has(c.step)) groups.set(c.step, []);
     groups.get(c.step).push(c);
   }
-  const steps = stepChips(run).map((chip, i) => {
-    const entries = groups.get(i + 1) || [], c = entries.at(-1);
-    // Bind disclosure to the exact report so polling never exposes a new attempt or verdict.
-    return { ...chip, method: checkpointMethod(chip.label), entries, step: i + 1, key: JSON.stringify([keyFor(run), i + 1, chip.label, c?.attempt, c?.source, c?.status, staleCheckpoint(run, i + 1)]) };
-  });
-  const current = steps.find(chip => chip.key === selected);
+  return stepChips(run, groups).map((chip, i) => ({
+    ...chip, method: checkpointMethod(chip.label), step: i + 1, entries: groups.get(i + 1) || [],
+  }));
+}
+
+// Only the selected report needs a signature. A new attempt, verdict or
+// invalidation must close the drawer and discard any pending review input.
+function reportKey(run, chip) {
+  const c = chip.entries.at(-1);
+  return JSON.stringify([chip.step, chip.label, c?.attempt, c?.source, c?.status, staleCheckpoint(run, chip.step)]);
+}
+
+export const CheckpointButtons = memo(function CheckpointButtons({ run, enabled, previewEnabled, reload, selected, onSelect }) {
+  const id = React.useId(), runKey = keyFor(run);
+  const [receipt, setReceipt] = useState(null);
+  const onReviewed = React.useCallback(text => setReceipt({ run: runKey, text }), [runKey]);
+  const steps = useMemo(() => checkpointSteps(run), [run]);
+  const candidate = selected?.run === runKey && steps[selected.step - 1];
+  const current = candidate && reportKey(run, candidate) === selected.key ? candidate : null;
   return <>
     <div className="checkpoint-buttons chips" role="group" aria-label="步骤检查点">
       {steps.map(chip => <button key={chip.step} type="button" className={'chip ' + chip.cls}
         id={`${id}-${chip.step}`} aria-expanded={chip === current} aria-controls={chip === current ? `${id}-panel` : undefined}
         aria-label={[`第 ${chip.step} 步`, chip.label, chip.method, chip.caption].filter(Boolean).join(' · ')}
-        onClick={() => onSelect(chip === current ? null : chip.key)}>
+        onClick={() => onSelect(chip === current ? null : { run: runKey, step: chip.step, key: reportKey(run, chip) })}>
         {chip.step < steps.length && <span className="step-link" aria-hidden="true"/>}
         <span className="chip-dot" aria-hidden="true">{{ done: '✓', fail: '✕', review: '?' }[chip.cls] || chip.step}</span>
         <span className="chip-lbl">{[chip.label, chip.method, chip.caption].filter(Boolean).join(' · ')}</span>
       </button>)}
     </div>
-    {current && <section key={current.key} className="drawer checkpoint-history" id={`${id}-panel`} aria-labelledby={`${id}-${current.step}`}>
-      {current.entries.length ? <CheckpointStep run={run} entries={current.entries} enabled={enabled} previewEnabled={previewEnabled} reload={reload} onReviewed={text => setReceipt({run:keyFor(run),text})}/> :
+    {current && <section key={selected.key} className="drawer checkpoint-history" id={`${id}-panel`} aria-labelledby={`${id}-${current.step}`}>
+      {current.entries.length ? <CheckpointStep run={run} entries={current.entries} enabled={enabled} previewEnabled={previewEnabled} reload={reload} onReviewed={onReviewed}/> :
         <><strong>第 {current.step} 步 · {current.label}</strong><p>本步骤暂无检查点记录。</p></>}
       {current.label === '环境准备' && <p>自动核验需提供环境探针：<code>env &lt;probe_id&gt; &lt;40位提交SHA&gt;</code>。回归测试不能替代环境探针。</p>}
       {current.method === 'AI 辅助审核' && <p>请提供 <code>review &lt;40位基线SHA&gt; &lt;40位候选SHA&gt;</code>。{current.label === '复现定位' && '复现定位还需独立实测证据。'}AI 审核通过后无需人工再次确认。</p>}
       {current.label === '新版本支持模型测试' && <p>请先由人工授权模型和测试范围；授权不代表测试通过。</p>}
     </section>}
-    {receipt?.run === keyFor(run) && <p role="status">{receipt.text}</p>}
+    {receipt?.run === runKey && <p role="status">{receipt.text}</p>}
   </>;
-}
+});
 function AgentDetail({ run, online, reload, scope, setScope }) {
   const gate = run.checkpoint_gate?.blocked === true ? run.checkpoint_gate : null;
   const modelStep = (run.steps || []).indexOf('新版本支持模型测试') + 1;
@@ -361,17 +381,41 @@ function LegacyDetail({ run, project }) {
     </>
   );
 }
+const RunItem = memo(function RunItem({ run, project, reload, online, enabled, previewEnabled, open, onToggle, selectedStep, onStep }) {
+  // Keep the draft when the drawer closes, scoped to this run's React key.
+  const [scope, setScope] = useState('');
+  const progress = stepCaption(run);
+  return (
+    <article className="run-item">
+      <header className="run-top">
+        <strong>{run.label || run.project_id} · {wfType(run)}</strong>
+        <Pill status={run.status} />
+        {progress && <span className="run-progress">{progress}</span>}
+        <button type="button" className="btn small run-more" aria-expanded={open}
+          onClick={() => onToggle(open ? null : keyFor(run))}>{open ? '收起运行信息' : '运行信息'}</button>
+      </header>
+      <CheckpointButtons run={run} enabled={run.executor === 'harness' && enabled}
+        previewEnabled={run.executor === 'harness' && previewEnabled}
+        reload={reload} selected={selectedStep} onSelect={onStep} />
+      {open && (
+        <div className="drawer">
+          {run.executor ? (
+            <AgentDetail run={run} online={online} reload={reload} scope={scope} setScope={setScope} />
+          ) : (
+            <LegacyDetail run={run} project={project} />
+          )}
+        </div>
+      )}
+    </article>
+  );
+});
+
 export function WorkflowRuns({ resource, project }) {
   const { data, error, reload } = resource,
     [selected, setSelected] = useState(null),
-    [selectedStep, setSelectedStep] = useState(null),
-    [drafts, setDrafts] = useState({});
+    [selectedStep, setSelectedStep] = useState(null);
   const runs = data?.runs || [],
     count = (...values) => runs.filter((r) => values.includes(r.status)).length;
-  const [stamp, setStamp] = useState('');
-  React.useEffect(() => {
-    if (data) setStamp(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
-  }, [data]);
   return (
     <>
       <Notice error>{error && 'Workflow 数据获取失败：' + error}</Notice>
@@ -394,45 +438,17 @@ export function WorkflowRuns({ resource, project }) {
               </div>
             ))}
           </div>
-          <span className="refresh-ts">{stamp && '已更新 ' + stamp}</span>
+          <span className="refresh-ts"><RefreshTime store={resource.updated} prefix="已更新 "/></span>
         </div>
       </div>
       <div className="run-list">
         {runs.map((run) => {
-          const key = keyFor(run),
-            open = key === selected,
-            progress = stepCaption(run);
-          return (
-            <article className="run-item" key={key}>
-                <header className="run-top">
-                  <strong>
-                    {run.label || run.project_id} · {wfType(run)}
-                  </strong>
-                  <Pill status={run.status} />
-                  {progress && <span className="run-progress">{progress}</span>}
-                  <button type="button" className="btn small run-more" aria-expanded={open}
-                    onClick={() => setSelected(open ? null : key)}>{open ? '收起运行信息' : '运行信息'}</button>
-                </header>
-              <CheckpointButtons run={run} enabled={run.executor === 'harness' && data.checkpoint_review_enabled === true}
-                previewEnabled={run.executor === 'harness' && data.checkpoint_preview_enabled === true}
-                reload={reload} selected={selectedStep} onSelect={setSelectedStep}/>
-              {open && (
-                <div className="drawer">
-                  {run.executor ? (
-                    <AgentDetail
-                      run={run}
-                      online={data.harness_online === true}
-                      reload={reload}
-                      scope={drafts[key] || ''}
-                      setScope={(scope) => setDrafts((d) => ({ ...d, [key]: scope }))}
-                    />
-                  ) : (
-                    <LegacyDetail run={run} project={project} />
-                  )}
-                </div>
-              )}
-            </article>
-          );
+          const key = keyFor(run);
+          return <RunItem key={key} run={run} project={project} reload={reload}
+            online={data.harness_online === true} enabled={data.checkpoint_review_enabled === true}
+            previewEnabled={data.checkpoint_preview_enabled === true}
+            open={key === selected} onToggle={setSelected}
+            selectedStep={selectedStep?.run === key ? selectedStep : null} onStep={setSelectedStep} />;
         })}
         {!runs.length && <div className="empty">{data ? '暂无 Workflow 运行数据' : '正在加载…'}</div>}
       </div>
