@@ -10,7 +10,6 @@ from datetime import datetime, timedelta, timezone
 from http.client import HTTPConnection
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from fl_dashboard.projects.project_registry import ProjectContext, ProjectRegistry
 from fl_dashboard.services.flflow import atomic_json, make_server
@@ -31,19 +30,17 @@ class CheckpointAutoWorkflowHTTP(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "baseline")
         self.sha = self.git("rev-parse", "HEAD")
-        self.skill_file = self.repo.parent / "configured-skill.md"
-        self.skill_file.write_text("fixture", encoding="utf-8")
         self.config = {"resource_state_dir": str(root / "state"), "sessions_dir": str(root / "sessions")}
-        (self.skill_file.parent / "flagscale_agent" / "skills" / "infer-vllm-plugin-upgrade").mkdir(parents=True)
-        (self.skill_file.parent / "flagscale_agent" / "skills" / "infer-vllm-plugin-upgrade" / "SKILL.md").write_text("fixture", encoding="utf-8")
-        with patch.dict("os.environ", {"FL_FLAGSCALE_AGENT_PATH": str(self.skill_file.parent)}):
-            self.skill_parent = str(self.skill_file.parent)
+        skill = root / "flagscale_agent" / "skills" / "infer-vllm-plugin-upgrade" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("fixture", encoding="utf-8")
         self.monitor = SimpleNamespace(
             repo=self.repo, config=self.config,
             _validate_branch=lambda _branch: None,
             _head=lambda branch: ("refs/heads/" + branch, self.sha),
         )
-        self.project = ProjectContext("vllm", "vLLM", monitor=self.monitor)
+        settings = SimpleNamespace(snapshot=lambda: {"agent_path": str(root)})
+        self.project = ProjectContext("vllm", "vLLM", monitor=self.monitor, flagscale_settings=settings)
         self.server = make_server(None, "127.0.0.1", 0,
                                   registry=ProjectRegistry([self.project], multi_project=False))
         self.addCleanup(self.close_server)
