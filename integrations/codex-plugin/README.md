@@ -68,8 +68,9 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 如果只能在聊天中使用文字工具，先运行 `codex features list` 检查客户端是否提供
 `enable_mcp_apps`。如果该项存在且关闭，可运行 `codex features enable enable_mcp_apps`
 启用这一实验功能，然后完全退出并重新打开 Codex。可用 `codex features disable enable_mcp_apps` 恢复。
-侧栏的显示和固定由客户端控制。也可以用[桌面端直达链接](codex://plugins/fl-upgrade-workflow@fl-workflow-local/app/fl_upgrade_open)
-打开全局页面，或在会话中请求「打开 FL 适配工作台」。
+也可以在会话中请求「打开 FL 适配工作台」，或复制以下地址到支持 Codex 协议的浏览器地址栏直接打开。
+
+`codex://plugins/fl-upgrade-workflow@fl-workflow-local/app/fl_upgrade_open`
 
 页面共用网页端的 React 顶栏。「设备」查看机器状态，「工作流」查看所选分支的适配任务，
 「vLLM-Plugin-FL」和「SGLang-Plugin-FL」切换到相应的适配进展。
