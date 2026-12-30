@@ -29,6 +29,8 @@ codex plugin marketplace add /绝对路径/解压目录
 codex plugin add fl-upgrade-workflow@fl-workflow-local
 ```
 
+**首次安装后，在 Codex 桌面端手动显示侧边栏入口。** 点击左侧栏的 **更多 → 自定义侧边栏**，勾选 **FL 适配工作台**，再点击 **完成**。以后点击左侧栏的 **FL 适配工作台** 就能直接打开看板。
+
 依赖：Node.js 22+、Python 3.11+、Git。详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
 
 ### 从源码构建

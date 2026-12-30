@@ -22,3 +22,8 @@ await build({
   banner: { js: `/*! React, React DOM and Scheduler\n${license.trim().replaceAll('\r\n', '\n')}\n*/` },
   charset: 'utf8',
 });
+
+if (process.argv.length === 2) {
+  const { syncCodexTopbar } = await import('./sync-codex-topbar.mjs');
+  await syncCodexTopbar();
+}

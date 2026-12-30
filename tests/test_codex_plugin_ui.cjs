@@ -70,8 +70,8 @@ function page() {
     const node = new Node(match[1]); node.id = id
     const tab = /\bdata-tab="([^"]+)"/.exec(match[2])?.[1]
     if (tab) node.dataset.tab = tab
-    node.hidden = /(?:^|\s)hidden(?:\s|$)/.test(match[2])
-    node.disabled = /(?:^|\s)disabled(?:\s|$)/.test(match[2])
+    node.hidden = /(?:^|\s)hidden(?:=""|\s|$)/.test(match[2])
+    node.disabled = /(?:^|\s)disabled(?:=""|\s|$)/.test(match[2])
   }
   const host = { postMessage(message) { messages.push(plain(message)) } }
   const window = {
@@ -294,4 +294,34 @@ test('device collection honours a throttled acknowledgement without claiming it 
   assert.equal(ui.node('collect').disabled, false)
   assert.match(ui.node('action-notice').textContent, /频繁/)
   assert.doesNotMatch(ui.node('action-notice').textContent, /正在采集/)
+})
+
+test('the offline MCP app packages the current React topbar', async () => {
+  const { codexTopbar } = await import('../web/sync-codex-topbar.mjs')
+  assert(html.replaceAll('\r\n', '\n').includes(await codexTopbar()), 'regenerate the shared header with npm run build in web/')
+  assert.equal(html.match(/class="topbar"/g)?.length, 1)
+  assert.deepEqual([...html.matchAll(/data-tab="([^"]+)"/g)].map(match => match[1]), ['devices', 'tasks', 'vllm', 'sglang'])
+  assert.doesNotMatch(html, /dashboard\.invalid/)
+})
+
+test('navigation highlights the selected scope and opens its full management view', async t => {
+  const ui = page()
+  t.after(() => ui.dispose())
+  await bootstrap(ui)
+  assert.equal(ui.node('tab-vllm').getAttribute('aria-current'), 'page')
+  await ui.click('tab-sglang')
+  await answerStatus(ui)
+  await answerRead(ui, '/api/branches', { branch: 'sglang-dev', branches: ['sglang-dev'] })
+  const switched = await answerRead(ui, '/api/branch-status', branchData('sglang-dev'))
+  assert.equal(switched.params.arguments.project, 'sglang')
+  assert.equal(ui.node('tab-sglang').className, 'current')
+  assert.equal(ui.node('tab-vllm').className, '')
+  await ui.click('open-management')
+  assert.equal(ui.take('ui/open-link').params.url, state.dashboardUrl + 'sglang?project=sglang&branch=sglang-dev')
+  await ui.click('tab-tasks')
+  await answerStatus(ui)
+  await answerRead(ui, '/api/adaptation-tasks', { tasks: [] })
+  await ui.click('open-management')
+  assert.equal(ui.take('ui/open-link').params.url, state.dashboardUrl + 'sessions?project=sglang')
+  assert.equal(ui.node('tab-tasks').className, 'current')
 })

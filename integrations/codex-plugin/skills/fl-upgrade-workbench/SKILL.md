@@ -7,7 +7,8 @@ description: Open the interactive FL workbench inside Codex or read vLLM-Plugin-
 
 When the user asks to open the workbench, see its page, or interact visually,
 call `fl_upgrade_open` with an empty object. It renders the packaged MCP App
-inside Codex with project/branch selectors and progress, device and task tabs.
+inside Codex with the shared dashboard header, project and branch selectors,
+device status, workflow tasks, and per-project adaptation progress.
 Do not substitute a plain URL for the requested plugin page. Hosts supporting
 entrypoints can also open it from the plugin's global or conversation entry.
 

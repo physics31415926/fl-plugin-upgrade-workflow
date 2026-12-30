@@ -14,7 +14,7 @@
     "category": "Productivity",
     "capabilities": ["Interactive", "Read", "Write"],
     "defaultPrompt": ["查看 FL 插件的适配进展", "打开本机 FL 适配工作台"],
-    "brandColor": "#13314F",
+    "brandColor": "#315BDB",
     "composerIcon": "./assets/icon.svg",
     "logo": "./assets/icon.svg"
   }

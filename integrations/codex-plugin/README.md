@@ -27,6 +27,16 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 公开包不含本机 checkout 配置。安装前按下文设置 `FL_WORKFLOW_REPO` 等环境变量并由
 Codex 进程继承；已有同端口看板时也可直接读取。
 
+## 首次安装后显示侧边栏入口
+
+本地插件安装后，Codex 桌面端默认不会自动把工作台固定到侧边栏。无论使用发布包还是本地构建，都可以按以下步骤添加入口。
+
+1. 点击左侧栏的 **更多**，选择 **自定义侧边栏**。
+2. 勾选 **FL 适配工作台**，点击 **完成**。
+3. 点击左侧栏的 **FL 适配工作台**，直接打开全屏看板。
+
+如果列表中没有工作台，按 Codex 提示重新加载插件，或完全退出并重新打开 Codex，再检查列表。仍未出现时，请参阅 [Codex 内页面](#codex-内页面) 中的 MCP Apps 设置。
+
 ## 本地构建和安装
 
 在本仓库根目录执行，将示例替换为本机的绝对路径。输出目录必须是新目录或空目录：
@@ -53,12 +63,20 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 
 ## Codex 内页面
 
-使用插件的「FL 适配工作台」入口，或在会话中请求「打开 FL 适配工作台」。
-`fl_upgrade_open` 是独立的空参数页面工具，既可作为全局应用打开，也可在会话内容页签中打开。
-支持的桌面客户端可使用入口深链接：
-`codex://plugins/fl-upgrade-workflow@fl-workflow-local/app/fl_upgrade_open`。
+在支持 MCP Apps 的 Codex 桌面端，从左侧栏打开「FL 适配工作台」即可进入全屏页面。
+插件同时注册了会话页签。两个入口都调用无参数的 `fl_upgrade_open`。
+如果只能在聊天中使用文字工具，先运行 `codex features list` 检查客户端是否提供
+`enable_mcp_apps`。如果该项存在且关闭，可运行 `codex features enable enable_mcp_apps`
+启用这一实验功能，然后完全退出并重新打开 Codex。可用 `codex features disable enable_mcp_apps` 恢复。
+侧栏的显示和固定由客户端控制。也可以用[桌面端直达链接](codex://plugins/fl-upgrade-workflow@fl-workflow-local/app/fl_upgrade_open)
+打开全局页面，或在会话中请求「打开 FL 适配工作台」。
 
-页面包含适配进展、设备和任务三个页签。项目与分支切换会读取对应缓存；
+页面共用网页端的 React 顶栏。「设备」查看机器状态，「工作流」查看所选分支的适配任务，
+「vLLM-Plugin-FL」和「SGLang-Plugin-FL」切换到相应的适配进展。
+「完整管理页」打开对应的网页。修改公共顶栏后在仓库根目录运行 `npm run build --prefix web`，
+同步生成离线插件页面中的导航和样式。
+
+项目与分支切换会读取对应缓存。
 「刷新」重新读取，「重新采集」提交后台采集并轮询结果。采集中、限流、数据过期和采集错误
 会分别显示，未知或过期结果不会被当作已通过。页面通过宿主工具读取脱敏数据，不直接请求本机 HTTP 接口。
 

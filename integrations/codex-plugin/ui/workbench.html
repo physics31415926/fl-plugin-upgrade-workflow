@@ -5,27 +5,145 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FL 适配工作台</title>
 <style>
-:root{color-scheme:light dark;--bg:#f5f7fa;--surface:#fff;--soft:#edf2f7;--text:#172b43;--muted:#64748b;--line:#dfe7ef;--brand:#276fa5;--brand-soft:#e8f2fb;--green:#147457;--green-bg:#e5f5ed;--amber:#98610b;--amber-bg:#fff3d8;--red:#b54143;--red-bg:#fceced;--shadow:0 8px 24px #172b4308;font-family:var(--font-sans,Inter,"Segoe UI","Microsoft YaHei",sans-serif);font-size:14px;line-height:1.55}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101821;--surface:#17222e;--soft:#1e2c3b;--text:#e1eaf3;--muted:#99aabd;--line:#2d3e50;--brand:#83c6f3;--brand-soft:#203d53;--green:#80d9b1;--green-bg:#1b3d34;--amber:#ebc27a;--amber-bg:#44371e;--red:#f4a2a4;--red-bg:#48292e;--shadow:none}}
-:root[data-theme="dark"]{--bg:#101821;--surface:#17222e;--soft:#1e2c3b;--text:#e1eaf3;--muted:#99aabd;--line:#2d3e50;--brand:#83c6f3;--brand-soft:#203d53;--green:#80d9b1;--green-bg:#1b3d34;--amber:#ebc27a;--amber-bg:#44371e;--red:#f4a2a4;--red-bg:#48292e;--shadow:none}
-*{box-sizing:border-box}body{margin:0;min-width:280px;background:var(--color-background-primary,var(--bg));color:var(--color-text-primary,var(--text))}button,select{font:inherit}button,select,a{touch-action:manipulation}button{cursor:pointer}button:disabled{cursor:default;opacity:.5}button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--brand);outline-offset:3px}button{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:9px;padding:7px 12px;white-space:nowrap}button:hover:not(:disabled){background:var(--soft)}button.primary{background:var(--brand);color:var(--surface);border-color:var(--brand);font-weight:600}a{color:var(--brand);text-decoration:none}a:hover{text-decoration:underline}.app{max-width:1400px;margin:auto;padding:22px;min-height:480px}.header,.row,.actions,.filters,.tabs,.section-head{display:flex;align-items:center;gap:10px}.header{align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin-bottom:20px}.identity{display:flex;gap:12px;align-items:center}.logo{width:43px;height:43px;flex:none;background:#13314f;border-radius:12px;display:grid;place-items:center}.logo svg{width:29px;height:29px}h1{font-size:21px;line-height:1.3;margin:0 0 3px;font-weight:700;letter-spacing:-.5px}.subtitle,.muted{color:var(--muted);font-size:12px}.subtitle{margin:0}.actions{flex-wrap:wrap;justify-content:flex-end}.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;font-size:12px;font-weight:500;background:var(--soft);color:var(--muted);max-width:100%;white-space:normal}.badge.good{color:var(--green);background:var(--green-bg)}.badge.warn{color:var(--amber);background:var(--amber-bg)}.badge.bad{color:var(--red);background:var(--red-bg)}.badge.active{color:var(--brand);background:var(--brand-soft)}.dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}.filters{flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}.field{display:flex;align-items:center;gap:8px;min-width:0}.field label{font-size:12px;color:var(--muted);white-space:nowrap}select{border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--text);padding:6px 30px 6px 9px;max-width:300px;min-width:150px}.context{margin-left:auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.tabs{border-bottom:1px solid var(--line);gap:22px;margin-bottom:18px}.tab{border:0;border-bottom:2px solid transparent;border-radius:0;padding:11px 0;background:transparent;color:var(--muted);font-weight:600}.tab[aria-selected="true"]{color:var(--brand);border-color:var(--brand)}.tab:hover:not(:disabled){background:transparent;color:var(--brand)}.section-head{justify-content:space-between;align-items:flex-start;flex-wrap:wrap;margin-bottom:15px}.section-title{font-size:16px;font-weight:650;margin:0}.section-head p{margin:3px 0 0}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}.metric{padding:15px 17px;border:1px solid var(--line);background:var(--surface);border-radius:11px;box-shadow:var(--shadow)}.metric-label{font-size:12px;color:var(--muted)}.metric-value{font-size:27px;font-weight:650;line-height:1.4;letter-spacing:-.7px}.metric-note{font-size:11px;color:var(--muted)}.panel{border:1px solid var(--line);background:var(--surface);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;min-width:650px;text-align:left}th{font-weight:500;color:var(--muted);background:var(--soft);font-size:12px}th,td{padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:top}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:color-mix(in srgb,var(--soft) 45%,transparent)}.backend-label{font-weight:650}.small{font-size:11px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere;max-width:340px}.tag-row{display:flex;gap:5px;flex-wrap:wrap}.notice{border:1px solid var(--line);border-left:3px solid var(--brand);background:var(--brand-soft);padding:12px 14px;border-radius:8px;font-size:13px;margin-bottom:14px;overflow-wrap:anywhere}.notice.warn{border-left-color:var(--amber);background:var(--amber-bg);color:var(--amber)}.notice.error{border-left-color:var(--red);background:var(--red-bg);color:var(--red)}.notice strong{display:block;margin-bottom:3px}.notice p{margin:0}.empty{text-align:center;padding:44px 22px;color:var(--muted)}.empty h2{color:var(--text);font-size:16px;margin:8px 0}.empty p{max-width:520px;margin:7px auto;font-size:13px}.empty .actions{justify-content:center;margin-top:17px}.empty-icon{display:inline-grid;place-items:center;width:45px;height:45px;border-radius:13px;background:var(--soft);font-size:22px}.service{margin-bottom:18px}.progress-track{height:5px;background:var(--soft);border-radius:5px;overflow:hidden;margin:7px 0 4px;max-width:180px}.progress-fill{height:100%;background:var(--brand);border-radius:5px}.task-list{display:grid;gap:12px}.task{padding:16px;border:1px solid var(--line);background:var(--surface);border-radius:11px}.task-title{margin:0;font-size:14px;font-weight:650;overflow-wrap:anywhere}.task-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.task-meta{display:flex;gap:12px;flex-wrap:wrap;margin:6px 0 10px;font-size:12px;color:var(--muted)}.task-summary{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0;font-size:13px}.task details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.task summary{cursor:pointer;font-size:12px;color:var(--brand)}.plan{padding-left:20px;font-size:13px}.plan li{margin:7px 0}.plan .badge{margin-left:7px}.footer{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:18px;color:var(--muted);font-size:11px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.loading-line{display:flex;align-items:center;gap:7px;color:var(--brand);font-size:12px}.spinner{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}[hidden]{display:none!important}
-@media(max-width:750px){.app{padding:16px}.header{gap:14px}.actions{justify-content:flex-start}.context{margin-left:0;width:100%}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.field{flex:1}select{max-width:100%;width:100%}.filters{gap:12px}.task-head{flex-wrap:wrap}}
-@media(max-width:400px){.app{padding:12px}h1{font-size:18px}.subtitle{font-size:11px}.logo{width:36px;height:36px}.actions{gap:6px}button{padding:7px 9px;font-size:12px}.filters{padding:10px}.field{flex-basis:100%}.field select{flex:1;min-width:0}.tabs{justify-content:space-between;gap:8px}.tab{font-size:13px}.metrics{gap:8px}.metric{padding:12px}.metric-value{font-size:24px}.section-head{gap:10px}.footer{font-size:10px}}
+:root{color-scheme:light dark;--bg:#f4f7fb;--surface:#fff;--soft:#edf2f7;--text:#18243a;--muted:#64748b;--line:#e1e8f0;--brand:#315bdb;--brand-soft:#e8eeff;--green:#147457;--green-bg:#e5f5ed;--amber:#98610b;--amber-bg:#fff3d8;--red:#b54143;--red-bg:#fceced;--shadow:0 8px 24px #18243a08;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.55}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101827;--surface:#1b2637;--soft:#1e2c3b;--text:#edf2f9;--muted:#a0aec2;--line:#334257;--brand:#9bb8ff;--brand-soft:#1d395f;--green:#80d9b1;--green-bg:#1b3d34;--amber:#ebc27a;--amber-bg:#44371e;--red:#f4a2a4;--red-bg:#48292e;--shadow:none}}
+:root[data-theme="dark"]{--bg:#101827;--surface:#1b2637;--soft:#1e2c3b;--text:#edf2f9;--muted:#a0aec2;--line:#334257;--brand:#9bb8ff;--brand-soft:#1d395f;--green:#80d9b1;--green-bg:#1b3d34;--amber:#ebc27a;--amber-bg:#44371e;--red:#f4a2a4;--red-bg:#48292e;--shadow:none}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}#app{min-height:480px;padding-bottom:20px}:root[data-theme] .site-header{color-scheme:inherit}button,select{font:inherit}button,select,a{touch-action:manipulation}button{cursor:pointer}button:disabled{cursor:default;opacity:.5}button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--brand);outline-offset:3px}button{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:9px;padding:7px 12px;white-space:nowrap}button:hover:not(:disabled){background:var(--soft)}button.primary{background:var(--brand);color:var(--surface);border-color:var(--brand);font-weight:600}a{color:var(--brand);text-decoration:none}a:hover{text-decoration:underline}.row,.actions,.filters,.section-head{display:flex;align-items:center;gap:10px}.muted{color:var(--muted);font-size:12px}.actions{flex-wrap:wrap;justify-content:flex-end}.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;font-size:12px;font-weight:500;background:var(--soft);color:var(--muted);max-width:100%;white-space:normal}.badge.good{color:var(--green);background:var(--green-bg)}.badge.warn{color:var(--amber);background:var(--amber-bg)}.badge.bad{color:var(--red);background:var(--red-bg)}.badge.active{color:var(--brand);background:var(--brand-soft)}.dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}.filters{flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}.field{display:flex;align-items:center;gap:8px;min-width:0}.field label{font-size:12px;color:var(--muted);white-space:nowrap}select{border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--text);padding:6px 30px 6px 9px;max-width:300px;min-width:150px}.context{margin-left:auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.section-head{justify-content:space-between;align-items:flex-start;flex-wrap:wrap;margin-bottom:15px}.section-title{font-size:16px;font-weight:650;margin:0}.section-head p{margin:3px 0 0}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}.metric{padding:15px 17px;border:1px solid var(--line);background:var(--surface);border-radius:11px;box-shadow:var(--shadow)}.metric-label{font-size:12px;color:var(--muted)}.metric-value{font-size:27px;font-weight:650;line-height:1.4;letter-spacing:-.7px}.metric-note{font-size:11px;color:var(--muted)}.panel{border:1px solid var(--line);background:var(--surface);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;min-width:650px;text-align:left}th{font-weight:500;color:var(--muted);background:var(--soft);font-size:12px}th,td{padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:top}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:color-mix(in srgb,var(--soft) 45%,transparent)}.backend-label{font-weight:650}.small{font-size:11px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere;max-width:340px}.tag-row{display:flex;gap:5px;flex-wrap:wrap}.notice{border:1px solid var(--line);border-left:3px solid var(--brand);background:var(--brand-soft);padding:12px 14px;border-radius:8px;font-size:13px;margin-bottom:14px;overflow-wrap:anywhere}.notice.warn{border-left-color:var(--amber);background:var(--amber-bg);color:var(--amber)}.notice.error{border-left-color:var(--red);background:var(--red-bg);color:var(--red)}.notice strong{display:block;margin-bottom:3px}.notice p{margin:0}.empty{text-align:center;padding:44px 22px;color:var(--muted)}.empty h2{color:var(--text);font-size:16px;margin:8px 0}.empty p{max-width:520px;margin:7px auto;font-size:13px}.empty .actions{justify-content:center;margin-top:17px}.empty-icon{display:inline-grid;place-items:center;width:45px;height:45px;border-radius:13px;background:var(--soft);font-size:22px}.service{margin-bottom:18px}.progress-track{height:5px;background:var(--soft);border-radius:5px;overflow:hidden;margin:7px 0 4px;max-width:180px}.progress-fill{height:100%;background:var(--brand);border-radius:5px}.task-list{display:grid;gap:12px}.task{padding:16px;border:1px solid var(--line);background:var(--surface);border-radius:11px}.task-title{margin:0;font-size:14px;font-weight:650;overflow-wrap:anywhere}.task-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.task-meta{display:flex;gap:12px;flex-wrap:wrap;margin:6px 0 10px;font-size:12px;color:var(--muted)}.task-summary{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0;font-size:13px}.task details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.task summary{cursor:pointer;font-size:12px;color:var(--brand)}.plan{padding-left:20px;font-size:13px}.plan li{margin:7px 0}.plan .badge{margin-left:7px}.footer{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:18px;color:var(--muted);font-size:11px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.loading-line{display:flex;align-items:center;gap:7px;color:var(--brand);font-size:12px}.spinner{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}[hidden]{display:none!important}
+@media(max-width:750px){.actions{justify-content:flex-start}.context{margin-left:0;width:100%}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.field{flex:1}select{max-width:100%;width:100%}.filters{gap:12px}.task-head{flex-wrap:wrap}}
+@media(max-width:400px){.actions{gap:6px}button{padding:7px 9px;font-size:12px}.filters{padding:10px}.field{flex-basis:100%}.field select{flex:1;min-width:0}.metrics{gap:8px}.metric{padding:12px}.metric-value{font-size:24px}.section-head{gap:10px}.footer{font-size:10px}}
 @media(prefers-reduced-motion:reduce){.spinner{animation:none}}
 </style>
 </head>
 <body>
-<main class="app" id="app">
-  <header class="header">
-    <div class="identity"><div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M16 3v11m-5-6 5-5 5 5" stroke="#6fd3a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 19h6v10H5zm8-4h6v14h-6zm8 7h6v7h-6z" fill="#76b9eb"/></svg></div><div><h1>FL 适配工作台</h1><p class="subtitle">vLLM-Plugin-FL / SGLang-Plugin-FL</p></div></div>
-    <div class="actions"><span class="badge" id="service-status"><span class="dot"></span><span id="service-label">正在连接</span></span><button type="button" id="service-action" hidden>启动看板</button><button type="button" id="reload" disabled>刷新</button><button type="button" id="open-management" disabled>完整管理页 ↗</button></div>
-  </header>
+<main class="shell" id="app">
+<!-- Generated by web/sync-codex-topbar.mjs -->
+<div class="site-header"><style>
+  .shell {
+    box-sizing: border-box;
+    max-width: 1480px;
+    margin-inline: auto;
+    padding-inline: 28px;
+  }
+  .site-header {
+    position: relative;
+    isolation: isolate;
+    color-scheme: light dark;
+    margin-bottom: 20px;
+  }
+  /* Cover page-specific gradients out to both viewport edges without
+     introducing horizontal scroll or clipping keyboard focus rings. */
+  .site-header::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    background: light-dark(#f4f7fb, #101827);
+    box-shadow: 0 0 0 100vmax light-dark(#f4f7fb, #101827);
+    clip-path: inset(0 -100vmax);
+  }
+  .topbar, .sitenav, #update-info {
+    --bar-ink: light-dark(#18243a, #edf2f9);
+    --bar-muted: light-dark(#64748b, #a0aec2);
+    --bar-line: light-dark(#e1e8f0, #334257);
+    --bar-panel: light-dark(#fff, #1b2637);
+    --bar-accent: light-dark(#315bdb, #9bb8ff);
+    --bar-hover: light-dark(#e8eeff, #1d395f);
+    font: 400 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--bar-ink);
+    letter-spacing: normal;
+  }
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+    min-height: 72px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--bar-line);
+  }
+  .topbar .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+  }
+  .topbar .mark {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(145deg, #204cbd, #6c8ef3);
+    box-shadow: 0 5px 13px #305bd339;
+    color: white;
+  }
+  .topbar .topright { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .topbar .tb-btn, #update-info button {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 36px;
+    padding: 6px 13px;
+    margin: 0;
+    border: 1px solid var(--bar-line);
+    border-radius: 8px;
+    background: var(--bar-panel);
+    color: var(--bar-ink);
+    font: inherit;
+    font-weight: 650;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .topbar .tb-btn:hover:not(:disabled), #update-info button:hover:not(:disabled) { background: var(--bar-hover); }
+  .topbar .tb-btn:disabled, #update-info button:disabled { opacity: .5; cursor: not-allowed; }
+  .topbar button:focus-visible, .sitenav a:focus-visible, #update-info :focus-visible {
+    outline: 3px solid #95b5ff;
+    outline-offset: 2px;
+  }
+  #update-info {
+    margin: 12px 0;
+    padding: 10px 14px;
+    border: 1px solid var(--bar-line);
+    border-radius: 10px;
+    background: var(--bar-panel);
+    overflow-wrap: anywhere;
+  }
+  #update-info.error { color: light-dark(#9c3542, #ffbcc3); border-color: light-dark(#f1c9cd, #704148); }
+  #update-info a { color: var(--bar-accent); }
+  #update-info button { min-height: 28px; padding: 3px 10px; margin-left: 6px; }
+  .sitenav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 0; padding-block: 6px; }
+  .sitenav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 34px;
+    padding: 6px 11px;
+    border-radius: 7px;
+    color: var(--bar-muted);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .sitenav a:hover { color: var(--bar-ink); background: var(--bar-hover); text-decoration: none; }
+  .sitenav a.current { color: var(--bar-accent); background: var(--bar-hover); font-weight: 650; }
+  @media (max-width: 1060px) {
+    .shell { padding-inline: 20px; }
+  }
+  @media (max-width: 640px) {
+    .shell { padding-inline: 14px; }
+    .topbar { gap: 6px; }
+    .sitenav a { padding: 5px 8px; font-size: 12px; }
+    .sitenav.public a { padding-inline: 5px; }
+  }
+</style><header class="topbar"><div class="brand"><span class="mark" aria-hidden="true">FL</span><span>Plugin-Workflow</span></div><div class="topright"><span class="badge" id="service-status"><span class="dot"></span><span id="service-label">正在连接</span></span><button class="tb-btn" type="button" id="service-action" hidden="">启动看板</button><button class="tb-btn" type="button" id="reload" disabled="">刷新</button><button class="tb-btn" type="button" id="open-management" disabled="">完整管理页 ↗</button></div></header><nav class="sitenav" aria-label="全站导航" id="tabs" hidden=""><a href="#devices" id="tab-devices" data-tab="devices" aria-controls="content">设备</a><a href="#tasks" id="tab-tasks" data-tab="tasks" aria-controls="content">工作流</a><a href="#vllm" id="tab-vllm" data-tab="vllm" aria-controls="content">vLLM-Plugin-FL</a><a href="#sglang" id="tab-sglang" data-tab="sglang" aria-controls="content">SGLang-Plugin-FL</a></nav></div>
+<!-- End shared topbar -->
   <div id="connection-notice" role="status" aria-live="polite" class="notice">正在连接 Codex 宿主…</div>
   <div id="action-notice" role="status" aria-live="polite" hidden></div>
   <div id="service-notice" class="service"></div>
   <div class="filters" id="filters" hidden><div class="field"><label for="project">项目</label><select id="project" aria-label="项目"></select></div><div class="field" id="branch-field"><label for="branch">分支</label><select id="branch" aria-label="分支"></select></div><div class="context" id="branch-context"></div></div>
-  <nav class="tabs" role="tablist" aria-label="看板视图" id="tabs" hidden><button class="tab" id="tab-progress" role="tab" type="button" aria-selected="true" aria-controls="content" data-tab="progress">适配进展</button><button class="tab" id="tab-devices" role="tab" type="button" aria-selected="false" aria-controls="content" data-tab="devices" tabindex="-1">设备</button><button class="tab" id="tab-tasks" role="tab" type="button" aria-selected="false" aria-controls="content" data-tab="tasks" tabindex="-1">任务</button></nav>
-  <section id="content" role="tabpanel" aria-labelledby="tab-progress" aria-busy="true"><div class="empty"><div class="loading-line"><span class="spinner"></span>正在准备工作台</div></div></section>
+  <section id="content" aria-label="工作台内容" aria-busy="true"><div class="empty"><div class="loading-line"><span class="spinner"></span>正在准备工作台</div></div></section>
   <footer class="footer"><span id="read-time">尚未读取数据</span><span>Codex · MCP App · __FL_PLUGIN_VERSION__</span></footer>
 </main>
 <script>
@@ -107,16 +225,50 @@
   function renderTasks(root) {const data=object(model.data);root.append(sectionHeader('适配任务','当前项目 · '+(model.branch||'全部分支')+' · 查看任务进展与最近消息',null));if(!model.data){root.append(empty(model.loading?'正在读取任务':'暂无任务数据','任务接口首次读取可能需要较长时间。'));return;}const all=array(data.tasks);const rows=all.filter(task=>!model.branch||task.branch===model.branch);if(!rows.length){root.append(empty(model.error?'未取得任务记录':'当前分支暂无任务',all.length?'其他分支有 '+all.length+' 条任务记录。':'新建和启动任务可在完整管理页完成。'));return;}const metrics=element('div','metrics');metrics.append(metric('任务',String(rows.length)),metric('执行中',String(rows.filter(row=>row.turn_active||['running','in_progress'].includes(row.status)).length)),metric('等待审批',String(rows.reduce((sum,row)=>sum+(finite(row.pending_count)||0),0))),metric('已完成',String(rows.filter(row=>['completed','passed','success'].includes(row.status)).length)));root.append(metrics);const list=element('div','task-list');for(const task of rows){const card=element('article','task');const head=element('div','task-head');head.append(element('h3','task-title',task.title||task.backend||'适配任务'));const tags=element('div','tag-row');tags.append(badge(task.stale?'stale':task.status));if(task.pending_count)tags.append(element('span','badge warn','待审批 '+task.pending_count));if(task.desktop_owned)tags.append(element('span','badge','由 Codex 管理'));head.append(tags);const meta=element('div','task-meta');for(const value of [task.backend,task.branch,task.provider,task.source_label])if(value)meta.append(element('span','',value));meta.append(element('span','',formatTime(task.updated_at)));card.append(head,meta);if(task.stage)card.append(element('div','small','当前阶段：'+task.stage));if(task.error)card.append(notice('任务异常',task.error,'error'));if(task.progress_summary)card.append(element('p','task-summary',task.progress_summary));if(task.policy_reason)card.append(element('p','small',task.policy_reason));if(task.pending_count)card.append(element('p','small','审批操作请在任务所属工作台处理。'));if(array(task.plan).length){const details=element('details');details.append(element('summary','','执行计划（'+task.plan.length+'）'));const plan=element('ol','plan');for(const step of task.plan){const item=element('li','',step.step||step.title||'未命名步骤');item.append(badge(step.status));plan.append(item);}details.append(plan);card.append(details);}if(task.last_agent_message){const details=element('details');details.append(element('summary','','最近 Agent 消息'));details.append(element('p','task-summary',task.last_agent_message));card.append(details);}list.append(card);}root.append(list); }
   function renderFilters() {const project=$('project');project.replaceChildren();for(const row of model.projects){const option=element('option','',row.label||row.id);option.value=row.id;option.selected=row.id===model.project;project.append(option);}project.disabled=!model.projects.length;const branch=$('branch');branch.replaceChildren();const names=[...new Set([model.branch,...model.branches].filter(Boolean))];if(!names.length){const option=element('option','','默认分支');option.value='';branch.append(option);}for(const name of names){const option=element('option','',name);option.value=name;option.selected=name===model.branch;branch.append(option);}branch.disabled=!names.length;$('branch-field').hidden=model.tab==='devices';const context=$('branch-context');context.replaceChildren();const data=object(model.data);if(model.tab==='progress'&&data.head){const head=element('span','muted');appendLink(head,String(data.head).slice(0,10),data.head_url);context.append(head);}if(model.tab==='progress'&&data.upstream_version)context.append(element('span','muted',(data.engine||'引擎')+' '+data.upstream_version));if(model.tab!=='tasks'&&model.data){const state=collectionState(data,model.tab==='devices');context.append(element('span','muted','采集于 '+formatTime(state.time)));} }
   function render() {
-    const state=model.state;const running=Boolean(state&&state.running);$('reload').disabled=!model.connected||model.loading||model.serviceBusy;$('reload').textContent=model.loading?'读取中…':'刷新';$('open-management').disabled=!running||!safeUrl(state&&state.dashboardUrl,true);const label=!model.connected?'未连接':!state?'读取状态中':running?(state.adopted?'运行中 · 共享服务':'运行中'):state.configured?'已停止':'待配置';$('service-label').textContent=label;$('service-status').className='badge '+(running?'good':'');const service=$('service-action');service.hidden=!state||(!state.configured&&!running)||Boolean(running&&!state.managed);service.textContent=model.serviceBusy?'处理中…':running?'停止看板':'启动看板';service.disabled=model.serviceBusy||!model.connected;
-    $('filters').hidden=!running||!model.projects.length;$('tabs').hidden=!running||!model.projects.length;$('content').setAttribute('aria-busy',String(model.loading));$('content').setAttribute('aria-labelledby','tab-'+model.tab);for(const tab of document.querySelectorAll('[data-tab]')){const active=tab.dataset.tab===model.tab;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;}
-    $('service-notice').replaceChildren();const root=$('content');root.replaceChildren();if(!model.connected){root.append(empty('等待连接到 Codex','请从插件入口打开工作台，以加载项目、设备和任务。'));notifySize();return;}if(!state){root.append(empty('正在读取服务状态','工作台连接成功后会显示已有看板配置。'));notifySize();return;}if(!running){const reasons={'repoPath-missing':'尚未指定本机看板 checkout。请设置 FL_WORKFLOW_REPO 或重新生成本地安装配置。','repo-missing':'配置的 checkout 不存在，请检查本机插件设置。','not-a-checkout':'指定目录不是有效的 FL 工作台 checkout。','projects-missing':'尚无项目配置，请在看板 checkout 中运行 python -B scripts/configure.py。'};root.append(empty(state.configured?'看板服务尚未启动':'完成本机配置后即可使用',state.configured?'点击右上方“启动看板”，随后这里会显示适配进展。':reasons[state.configReason]||'请检查本机插件设置和项目配置。'));if(model.error)root.prepend(notice('读取失败',model.error,'error'));notifySize();return;}if(state.adopted)$('service-notice').append(element('div','muted','正在复用已有看板服务；此页面不会停止由 Harness 或其他实例启动的进程。'));if(!model.projects.length){root.append(empty(model.loading?'正在读取项目':'尚无项目配置','在完整管理页配置 vLLM / SGLang 项目后刷新。'));if(model.error)root.prepend(notice('读取失败',model.error,'error'));notifySize();return;}renderFilters();if(model.error)root.append(notice(model.data?'本次读取存在异常':'读取失败',model.error,'error'));if(model.tab==='devices')renderDevices(root);else if(model.tab==='tasks')renderTasks(root);else renderProgress(root);if(model.loading&&model.data){const loading=element('div','loading-line');loading.append(element('span','spinner'),document.createTextNode('正在更新快照…'));root.append(loading);}$('read-time').textContent=model.lastRead?'页面读取于 '+formatTime(model.lastRead)+' · 后台采集时间见上方':'尚未读取数据';notifySize();
+    const state=model.state;const running=Boolean(state&&state.running);$('reload').disabled=!model.connected||model.loading||model.serviceBusy;$('reload').textContent=model.loading?'读取中…':'刷新';$('open-management').disabled=!running||!safeUrl(state&&state.dashboardUrl,true);const label=!model.connected?'未连接':!state?'读取状态中':running?(state.adopted?'运行中 · 共享服务':'运行中'):state.configured?'已停止':'待配置';$('service-label').textContent=label;$('service-status').title=running&&state.adopted?'正在复用已有看板服务，插件不会停止该服务。':'';$('service-status').className='badge '+(running?'good':'');const service=$('service-action');service.hidden=!state||(!state.configured&&!running)||Boolean(running&&!state.managed);service.textContent=model.serviceBusy?'处理中…':running?'停止看板':'启动看板';service.disabled=model.serviceBusy||!model.connected;
+    $('filters').hidden=!running||!model.projects.length;$('tabs').hidden=!running||!model.projects.length;$('content').setAttribute('aria-busy',String(model.loading));renderNavigation();
+    $('service-notice').replaceChildren();const root=$('content');root.replaceChildren();if(!model.connected){root.append(empty('等待连接到 Codex','请从插件入口打开工作台，以加载项目、设备和任务。'));notifySize();return;}if(!state){root.append(empty('正在读取服务状态','工作台连接成功后会显示已有看板配置。'));notifySize();return;}if(!running){const reasons={'repoPath-missing':'尚未指定本机看板 checkout。请设置 FL_WORKFLOW_REPO 或重新生成本地安装配置。','repo-missing':'配置的 checkout 不存在，请检查本机插件设置。','not-a-checkout':'指定目录不是有效的 FL 工作台 checkout。','projects-missing':'尚无项目配置，请在看板 checkout 中运行 python -B scripts/configure.py。'};root.append(empty(state.configured?'看板服务尚未启动':'完成本机配置后即可使用',state.configured?'点击右上方“启动看板”，随后这里会显示适配进展。':reasons[state.configReason]||'请检查本机插件设置和项目配置。'));if(model.error)root.prepend(notice('读取失败',model.error,'error'));notifySize();return;}if(!model.projects.length){root.append(empty(model.loading?'正在读取项目':'尚无项目配置','在完整管理页配置 vLLM / SGLang 项目后刷新。'));if(model.error)root.prepend(notice('读取失败',model.error,'error'));notifySize();return;}renderFilters();if(model.error)root.append(notice(model.data?'本次读取存在异常':'读取失败',model.error,'error'));if(model.tab==='devices')renderDevices(root);else if(model.tab==='tasks')renderTasks(root);else renderProgress(root);if(model.loading&&model.data){const loading=element('div','loading-line');loading.append(element('span','spinner'),document.createTextNode('正在更新快照…'));root.append(loading);}$('read-time').textContent=model.lastRead?'页面读取于 '+formatTime(model.lastRead)+' · 后台采集时间见上方':'尚未读取数据';notifySize();
   }
   function receiveBootstrap(result) {let value;try{value=unwrap(result);}catch{return;}if(!value||!value.state)return;bootstrapSeen=true;model.state=value.state;setProjects(value.projects);render();if(model.connected&&!model.loading)load(false);}
   function onMessage(event) {if(event.source!==window.parent||model.disposed)return;const message=event.data;if(!message||typeof message!=='object'||message.jsonrpc!=='2.0')return;if(message.id!==undefined&&(Object.prototype.hasOwnProperty.call(message,'result')||message.error)){const waiter=pending.get(message.id);if(!waiter)return;clearTimeout(waiter.timer);pending.delete(message.id);if(message.error)waiter.reject(new Error(message.error.message||'宿主请求失败'));else waiter.resolve(message.result);return;}if(message.method==='ui/notifications/tool-result')receiveBootstrap(message.params);else if(message.method==='ui/notifications/host-context-changed')applyContext(message.params);else if(message.method==='ui/resource-teardown'){if(message.id!==undefined)window.parent.postMessage({jsonrpc:'2.0',id:message.id,result:{}},'*');dispose();} }
   function dispose(){model.disposed=true;clearTimeout(pollTimer);if(sizeFrame!==null)cancelAnimationFrame(sizeFrame);if(sizeObserver)sizeObserver.disconnect();for(const waiter of pending.values()){clearTimeout(waiter.timer);waiter.reject(new Error('页面已关闭'));}pending.clear();window.removeEventListener('message',onMessage);}
   window.addEventListener('message',onMessage);
-  $('reload').addEventListener('click',()=>{announce('');load(true,true);});$('service-action').addEventListener('click',serviceAction);$('open-management').addEventListener('click',()=>{const url=safeUrl(model.state&&model.state.dashboardUrl,true);if(url)openLink(url);else announce('没有可用的管理页地址。','error');});$('project').addEventListener('change',event=>switchScope({project:event.target.value,branch:'',branches:[]}));$('branch').addEventListener('change',event=>switchScope({branch:event.target.value}));
-  for(const tab of document.querySelectorAll('[data-tab]'))tab.addEventListener('click',()=>{if(model.tab!==tab.dataset.tab)switchScope({tab:tab.dataset.tab});});$('tabs').addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const tabs=[...document.querySelectorAll('[data-tab]')];const index=tabs.findIndex(tab=>tab.dataset.tab===model.tab);const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[next].click();tabs[next].focus();});
+  $('reload').addEventListener('click',()=>{announce('');load(true,true);});$('service-action').addEventListener('click',serviceAction);$('open-management').addEventListener('click',()=>{const url=safeUrl(model.state&&model.state.dashboardUrl,true);if(!url){announce('没有可用的管理页地址。','error');return;}
+    const target=new URL(url);
+    if(model.tab==='tasks')target.pathname='/sessions';
+    if(model.tab==='progress' && ['vllm','sglang'].includes(model.project))target.pathname='/'+model.project;
+    if(model.project)target.searchParams.set('project',model.project);
+    if(model.branch && model.tab==='progress')target.searchParams.set('branch',model.branch);
+    openLink(target.href);
+  });$('project').addEventListener('change',event=>switchScope({project:event.target.value,branch:'',branches:[]}));$('branch').addEventListener('change',event=>switchScope({branch:event.target.value}));
+  function projectFor(key) {
+    return model.projects.find(row=>row.id===key) ||
+      model.projects.find(row=>String(row.engine).toLowerCase()===key);
+  }
+  function renderNavigation() {
+    const selected=model.projects.find(row=>row.id===model.project);
+    const active=model.tab==='progress' ? selected && (['vllm','sglang'].includes(selected.id)?selected.id:String(selected.engine||'').toLowerCase()) : model.tab;
+    for (const link of document.querySelectorAll('[data-tab]')) {
+      const key=link.dataset.tab;
+      link.hidden=key!=='devices' && key!=='tasks' && !projectFor(key);
+      link.className=key===active?'current':'';
+      link.setAttribute('aria-current',key===active?'page':'false');
+    }
+  }
+  for (const link of document.querySelectorAll('[data-tab]')) {
+    link.addEventListener('click',event=>{
+      event.preventDefault();
+      const key=link.dataset.tab;
+      if (key==='devices' || key==='tasks') {
+        if (model.tab!==key) switchScope({tab:key});
+        return;
+      }
+      const project=projectFor(key);
+      if (!project) return;
+      if (model.project!==project.id) switchScope({tab:'progress',project:project.id,branch:'',branches:[]});
+      else if (model.tab!=='progress') switchScope({tab:'progress'});
+    });
+  }
   document.addEventListener('visibilitychange',()=>{clearTimeout(pollTimer);if(!document.hidden&&!model.disposed)load(false);});window.addEventListener('pagehide',dispose,{once:true});
   if(typeof ResizeObserver==='function'){sizeObserver=new ResizeObserver(notifySize);sizeObserver.observe($('app'));}
   async function connect(){if(window.parent===window){$('connection-notice').className='notice warn';$('connection-notice').textContent='此页面需要由 Codex 插件入口打开，才能读取本机看板。';render();return;}try{const result=await rpc('ui/initialize',{appInfo:{name:'fl-upgrade-workflow',version:'__FL_PLUGIN_VERSION__'},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'},15000);if(!result||!result.protocolVersion)throw new Error('宿主返回了无效的初始化信息');applyContext(result.hostContext);notification('ui/notifications/initialized');model.connected=true;$('connection-notice').hidden=true;render();await load(false,!bootstrapSeen);}catch(error){$('connection-notice').className='notice error';$('connection-notice').textContent=error.message||String(error);model.connected=false;render();}}
