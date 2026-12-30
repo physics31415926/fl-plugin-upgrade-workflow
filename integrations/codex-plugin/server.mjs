@@ -7,7 +7,38 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dashboardBridge } from './dashboard.mjs'
 
-const { readPaths, slowReadPaths, callUpstream, summarizeUpstream, redactText } = dashboardBridge
+const { slowReadPaths, callUpstream, summarizeUpstream, redactText } = dashboardBridge
+const WORKFLOWS = '/api/workflow-runs'
+const readPaths = [...dashboardBridge.readPaths, WORKFLOWS]
+const workflowKinds = ['version_upgrade', 'backend_adapt', 'precision_check']
+
+// The upstream endpoint returns all projects and private receipts even for a
+// scoped query. Never pass those objects to the general-purpose summarizer.
+function workflowSummary(body, { project, branch }) {
+  if (!Array.isArray(body?.runs)) throw new Error('invalid workflow response')
+  const plans = body.plans || {}
+  const kinds = workflowKinds.filter(kind => Array.isArray(plans[kind]) && plans[kind].length > 0)
+  const runs = body.runs.filter(row => row?.project_id === project && (!branch || row.branch === branch)
+    && workflowKinds.includes(row.kind) && ['harness', 'flagscale'].includes(row.executor))
+    .map(row => {
+      const step = row.step_progress?.current
+      const gate = row.checkpoint_gate
+      const plan = plans[row.kind]
+      const valid = n => Array.isArray(plan) && Number.isInteger(n) && n >= 1 && n <= plan.length
+      const position = gate?.blocked && valid(gate.step) ? gate.step : step
+      const label = valid(position) ? plan[position - 1] : null
+      return {
+        kind: row.kind, executor: row.executor,
+        backend: typeof row.backend === 'string' ? row.backend.slice(0, 64) : null,
+        status: typeof row.status === 'string' ? row.status.slice(0, 40) : null,
+        started_at: typeof row.started_at === 'string' ? row.started_at.slice(0, 35) : null,
+        step: typeof label === 'string' ? { current: position, total: plan.length, label: label.slice(0, 40) } : null,
+        checkpoint: gate?.blocked && valid(gate.step) && ['reported', 'failed', 'stale', 'missing'].includes(gate.status)
+          ? gate.status : null,
+      }
+    })
+  return { kinds, runs }
+}
 const MAX_MESSAGE_BYTES = 1024 * 1024
 const MAX_RESULT_BYTES = 256 * 1024
 const ROOT = dirname(fileURLToPath(import.meta.url))
@@ -181,6 +212,7 @@ export function createDashboardRuntime(raw = {}) {
 
   async function read(args) {
     if (!readPaths.includes(args.path)) return { ok: false, error: 'path must be one of the allowed read endpoints', allowed: readPaths }
+    if (args.path === WORKFLOWS && !args.project?.trim()) return { ok: false, error: 'workflow runs require a project' }
     if (!(await probe())) return { ok: false, error: 'dashboard is not running', ...await status() }
     const query = new URLSearchParams()
     for (const key of ['project', 'branch']) if (args[key]) query.set(key, args[key])
@@ -198,7 +230,8 @@ export function createDashboardRuntime(raw = {}) {
         default_branch: project.default_branch,
       })) : [],
     }
-    const result = { ok: !body?.error, status: upstream.status, summarized: true, body: sanitize(summarizeUpstream(args.path, body)) }
+    const summary = args.path === WORKFLOWS ? workflowSummary(body, args) : summarizeUpstream(args.path, body)
+    const result = { ok: !body?.error, status: upstream.status, summarized: true, body: sanitize(summary) }
     if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT_BYTES) return { ok: false, error: 'summary is too large; select a project or branch' }
     return result
   }
@@ -260,7 +293,7 @@ export function createDashboardRuntime(raw = {}) {
 
 export const tool = {
   name: 'fl_upgrade_dashboard',
-  description: 'Read the shared FL adaptation dashboard (projects, PR/CI/acceptance, GPU devices and task progress), get its local page URL, or start/stop this instance\'s local dashboard process. No task execution or credential writes. Reads always return redacted summaries.',
+  description: 'Read the shared FL dashboard (projects, PR/CI/acceptance, GPU devices, tasks and workflow runs including precision alignment). For /api/workflow-runs supply project and optionally branch. Get the local page URL, or start/stop this instance\'s dashboard. No task execution or credential writes. Reads always return redacted summaries.',
   inputSchema: {
     type: 'object',
     properties: {

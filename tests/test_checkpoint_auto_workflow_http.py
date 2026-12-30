@@ -82,6 +82,29 @@ class CheckpointAutoWorkflowHTTP(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_precision_preview_and_run_share_the_same_plan(self):
+        root = Path(self.temp.name)
+        skill = root / "flagscale_agent/skills/infer-precision-check/SKILL.md"
+        skill.parent.mkdir()
+        skill.write_text("fixture", encoding="utf-8")
+        url = "/api/workflow-preview?project=vllm&kind=precision_check&branch=main"
+        self.assertEqual(self.get(url)[0], 400)
+        status, preview = self.get(url + "&backend=ascend")
+        self.assertEqual(status, 200, preview)
+        self.assertEqual(preview["skill"], "infer-precision-check")
+        self.assertEqual(preview["steps"], PLANS["precision_check"])
+        status, created = self.post("/api/workflow-control?project=vllm", {
+            "op": "create", "request_id": self.run_id, "kind": "precision_check",
+            "branch": "main", "backend": "ascend", "goal": preview["prompt"], "direct": True,
+        })
+        self.assertEqual(status, 200, created)
+        self.assertTrue(created["command"]["prompt"].startswith(preview["prompt"]))
+        status, overview = self.get("/api/workflow-runs?project=vllm")
+        self.assertEqual(status, 200)
+        row, = overview["runs"]
+        self.assertEqual(row["kind"], "precision_check")
+        self.assertEqual(row["steps"], overview["plans"]["precision_check"])
+
     def start_and_enter_environment(self):
         status, created = self.post("/api/workflow-control?project=vllm", {
             "op": "create", "request_id": self.run_id, "kind": "version_upgrade",

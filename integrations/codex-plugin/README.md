@@ -72,7 +72,7 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 
 `codex://plugins/fl-upgrade-workflow@fl-workflow-local/app/fl_upgrade_open`
 
-页面共用网页端的 React 顶栏。「设备」查看机器状态，「工作流」查看所选分支的适配任务，
+页面共用网页端的 React 顶栏。「设备」查看机器状态，「工作流」查看所选分支的工作流运行和适配任务，
 「vLLM-Plugin-FL」和「SGLang-Plugin-FL」切换到相应的适配进展。
 「完整管理页」打开对应的网页。修改公共顶栏后在仓库根目录运行 `npm run build --prefix web`，
 同步生成离线插件页面中的导航和样式。
@@ -83,6 +83,14 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 
 不支持 MCP Apps 的客户端仍可使用文字工具；完整任务管理和凭据录入保留在原看板页面。
 页面注册方式参考 [OpenAI 官方示例](https://github.com/openai/mcp-extensions/tree/main/plugins/bits-and-bolts)。
+
+## 从 Codex 新建精度对齐工作流
+
+1. 打开「工作流」，选择项目和分支。运行列表展示工作流类型、执行器、后端、运行状态、步骤和核验状态。
+2. 在「工作流类型」中选择「精度对齐」，点击「新建 Workflow」。网页表单会带入项目、分支和类型。分支已不可用时需要重新选择。
+3. 选择目标后端和执行器，注明模型及修订、同框架同版本的原生基线、用例和预设阈值。在网页确认后再启动。打开表单不会分配设备或创建任务。
+
+vLLM 和 SGLang 都使用 FlagScale-Agent 的 `infer-precision-check` 技能。请先更新本机看板代码并重启看板，确认配置的技能目录包含该技能。执行器可以是 DeepSeek Harness 或 FlagScale。Codex 只读取运行摘要并提供表单入口。任务结束后，请在完整管理页核对四项结果和证据时效。
 
 ## 本机配置
 
@@ -118,6 +126,8 @@ MCP server 为 `fl_upgrade_workflow`，工具为 `fl_upgrade_dashboard`：
 | `start` | 按需启动本机看板；已有看板则复用 |
 | `stop` | 仅停止本 MCP 实例启动的看板 |
 | `read` | 用白名单中的 `path` 及可选 `project` / `branch` 读取脱敏摘要 |
+
+读取 `/api/workflow-runs` 时必须指定 `project`，可用 `branch` 筛选。返回的摘要不含提示词、会话标识、原始日志或证据正文。
 
 `fl_upgrade_open({})` 打开页面并返回初始状态；
 `fl_upgrade_refresh({target: "branch" | "devices", project, branch?})` 只触发所选分支或设备的后台采集，

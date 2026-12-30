@@ -841,6 +841,12 @@ test('upgrade defaults to CUDA independently of adaptation and allows an explici
   assert.deepEqual(radios(tree).map(el => el.props.value), ['', 'other'])
   tree = change(tree, 'type', 'backend_adapt')
   assert.equal(select(tree, 'backend').props.value, 'musa')
+  assert.match(text(select(tree, 'type')), /Precision alignment/)
+  tree = change(tree, 'type', 'precision_check')
+  assert.equal(select(tree, 'type').props.value, 'precision_check')
+  assert.match(text(tree), /same-framework vanilla reference/)
+  tree = change(tree, 'backend', '')
+  assert.match(text(tree), /Select the backend to check for precision alignment/)
 })
 
 test('machine cache can be re-read in place without discovery or losing the workflow draft', async mt => {

@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {Topbar} from './topbar';
 import {appUrl} from './project-model.mjs';
 
-const kinds = {version_upgrade: '版本升级', backend_adapt: '后端适配'};
+const kinds = {version_upgrade: '版本升级', backend_adapt: '后端适配', precision_check: '精度对齐'};
 const executors = {harness: 'DeepSeek Harness', flagscale: 'FlagScale Agent', codex: 'Codex'};
 const statuses = {
   idle:'空闲', pending:'待处理', queued:'排队中', starting:'启动中', accepted:'已接收', running:'运行中',

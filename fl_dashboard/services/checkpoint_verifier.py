@@ -374,6 +374,11 @@ def evaluate_checkpoint(project, row, report, *, allow_ai=False):
             return baseline(project, row, report)
         if label == '环境准备':
             return environment(project, row, report)
+        if row['kind'] == 'precision_check':
+            if step == len(plan):
+                raise Missing('请人工复核基线与输入身份、预设阈值、四项独立结论及证据时效。普通回归不能替代精度对齐。')
+            return dict(result('reported', '已记录本步证据，可继续下一步。精度结论在最终报告中统一复核。'),
+                        record_only=True)
         if label in ('回归验收', '定向验收'):
             bound(project, row, report)
             return runner(project, row, report)

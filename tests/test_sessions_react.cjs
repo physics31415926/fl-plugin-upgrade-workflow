@@ -627,6 +627,59 @@ test('restoring a filtered archived session only posts restore, never a message 
   assert.equal(p.calls.filter((c) => c.method === 'POST').length, 1);
 });
 
+test('Codex links preselect the workflow and branch without starting a run or silently replacing missing branches', async t => {
+  for (const branch of ['dev/test', 'removed']) {
+    const p = page(t, '?project=p&kind=precision_check&branch=' + encodeURIComponent(branch) + '#tab-new-workflow',
+      ({ url }) => ({
+        '/api/workflow-runs': { runs: [] },
+        '/api/projects': { projects: [{ id: 'p', engine: true }] },
+        '/api/branches': { branch: 'main', branches: ['main','dev/test'] },
+        '/api/task-options': { backends: ['cuda'] },
+      }[url.pathname] || {}));
+    await wait(() => p.$('#nwf-branch')?.disabled === false);
+    assert.equal(p.$('#nwf-wf-type').value, 'precision_check');
+    assert.equal(p.$('#nwf-branch').value, branch === 'removed' ? '' : branch);
+    assert.equal(p.$('#nwf-backend').value, '');
+    assert.equal(p.calls.some(c => c.method === 'POST'), false);
+  }
+});
+
+for (const executor of ['harness', 'flagscale']) {
+  test('precision alignment keeps its own goal and selected backend for ' + executor, async (t) => {
+    const p = page(t, '?project=p#tab-new-workflow', ({ url }) => ({
+      '/api/workflow-runs': { runs: [], plans: { precision_check: ['环境准备', '精度对齐报告'] } },
+      '/api/projects': { projects: [{ id: 'p', engine: true }] },
+      '/api/branches': { branch: 'main', branches: ['main'] },
+      '/api/branch-status': { branch: 'main', upstream_version: 'v1' },
+      '/api/task-options': { backends: ['ascend'], machine_profiles: [] },
+      '/api/workflow-preview': { prompt: url.searchParams.get('kind') + ' preview' },
+    }[url.pathname] || {}));
+    await wait(() => p.$('#nwf-goal')?.value === 'version_upgrade preview');
+    p.input(p.$('#nwf-goal'), 'Edited upgrade prompt');
+    p.select(p.$('#nwf-wf-type'), 'precision_check');
+    assert.equal(p.$('#nwf-wf-type').selectedOptions[0].textContent, '精度对齐');
+    assert.equal(p.$('#nwf-backend').value, '');
+    p.$('#nwf-submit').click();
+    await wait(() => p.doc.body.textContent.includes('精度对齐需要选择一个目标后端'));
+    assert.equal(p.calls.some(c => c.method === 'POST'), false);
+    p.select(p.$('#nwf-backend'), 'ascend');
+    await wait(() => p.$('#nwf-goal').value === 'precision_check preview');
+    assert.match(p.doc.body.textContent, /环境准备 → 精度对齐报告/);
+    p.input(p.$('#nwf-goal'), 'Check reference and candidate');
+    p.select(p.$('#nwf-wf-type'), 'version_upgrade');
+    assert.equal(p.$('#nwf-goal').value, 'Edited upgrade prompt');
+    p.select(p.$('#nwf-wf-type'), 'precision_check');
+    p.select(p.$('#nwf-backend'), 'ascend');
+    p.select(p.$('#nwf-executor'), executor);
+    p.$('#nwf-submit').click();
+    const sent = await wait(() => p.calls.find(c => c.method === 'POST'));
+    const workflow = executor === 'flagscale' ? sent.body.workflow : sent.body;
+    assert.equal(workflow.kind, 'precision_check');
+    assert.equal(workflow.backend, 'ascend');
+    assert.equal(sent.body.goal, 'Check reference and candidate');
+  });
+}
+
 test('default Harness creation prefills the assembled prompt and respects manual edits', async (t) => {
   const p = page(t, '?project=p#tab-new-workflow', (call) => {
     const fixtures = {

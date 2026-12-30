@@ -365,6 +365,10 @@ window.__ModuleLoader__.load({
         launchOpen: 'New workflow',
         launchTitle: 'Configure workflow',
         wfAdapt: 'Single backend adaptation',
+        wfPrecision: 'Precision alignment',
+        wfPrecisionBackend: 'Select the backend to check for precision alignment.',
+        wfPrecisionHint: 'Specify the model, same-framework vanilla reference, cases and tolerances. The final report requires operator review.',
+        wfRecorded: 'Recorded for final review',
         wfChooseBackend: 'Select one backend for this task.',
         wfQueued: 'Request submitted. Check the run for the result.',
         wfModels: 'Check the original session, then specify the approved models and test scope. No implicit device permission.',
@@ -808,6 +812,10 @@ window.__ModuleLoader__.load({
         launchOpen: '新建 Workflow',
         launchTitle: '配置 Workflow 运行',
         wfAdapt: '单后端适配',
+        wfPrecision: '精度对齐',
+        wfPrecisionBackend: '精度对齐需要选择一个目标后端。',
+        wfPrecisionHint: '请注明待测模型、同框架同版本的原生基线、用例和预设阈值。最终报告需人工复核。',
+        wfRecorded: '已记录，待汇总',
         wfChooseBackend: '单后端适配需要选择一个目标后端。',
         wfQueued: '请求已提交，请查看运行状态。',
         wfModels: '请先查看原会话，再填写确认的新增模型与测试范围。不会自动授权使用设备。',
@@ -4391,14 +4399,20 @@ window.__ModuleLoader__.load({
 
     function CheckpointEntry({ c, t, stale, autoAttempts }) {
       return h('li', null,
-        h('strong', null, `${c.step}. ${c.label} / ${t.wfAttempt(c.attempt)} · ${stale ? t.wfStale + ' (' + t.wfCheckpointStates[c.status] + ')' : t.wfCheckpointStates[c.status]}`),
+        h('strong', null, `${c.step}. ${c.label} / ${t.wfAttempt(c.attempt)} · ${stale ? t.wfStale + ' (' + t.wfCheckpointStates[c.status] + ')' : c.record_only ? t.wfRecorded : t.wfCheckpointStates[c.status]}`),
         h('div', null, c.source === 'auto' ? (c.review_method === 'ai' ? t.wfAiReview : t.wfAutoReview) : c.source === 'operator' ? t.wfOperatorReview : t.wfAgentReport, c.at ? ' · ' + new Date(c.at).toLocaleString() : null),
         c.source === 'auto' && c.reason ? h('p', null, `${t.wfReason}: ${c.reason}`) : null,
         c.source === 'agent' && !autoAttempts.has(c.attempt) ? h('p', null, t.wfLegacyReport) : null,
         h('p', null, c.summary || '—'), h('pre', { className: 'flup-pre' }, c.evidence || '—'))
     }
 
+    function workflowName(kind, t) {
+      if (kind === 'precision_check') return t.wfPrecision
+      return kind === 'backend_adapt' ? t.wfAdapt : t.wfUpgrade
+    }
+
     function checkpointMethod(label, t) {
+      if (label === '精度对齐报告') return t.wfOperatorReview
       if (['差异分析', '兼容适配', '复现定位', '后端适配'].includes(label)) return t.wfAiReview
       if (label === '范围确认') return t.wfScopeAuth
       if (label === '新版本支持模型测试') return t.wfScopeAuth + ' + ' + t.wfAutoReview
@@ -4462,8 +4476,8 @@ window.__ModuleLoader__.load({
           h('ol', null, h(CheckpointEntry, { c, t, autoAttempts, stale: run.stale_checkpoint_steps?.includes(step) })),
           rows.length > 1 ? h('details', { key: `${c.attempt}/${c.source}/${c.status}` }, h('summary', null, t.wfPrevious),
             h('ol', null, rows.slice(0,-1).reverse().map(row => h(CheckpointEntry, { key: `${row.attempt}/${row.source}/${row.status}`, c: row, t, autoAttempts })))) : null,
-          c.status === 'reported' ? h('p', { className: 'refresh-ts' }, c.reason?.includes('未为此后端配置实测设备型号') ? t.wfEnvReviewHint : t.wfReviewHint) : null,
-          c.status === 'reported' && !run.archived && !run.stale_checkpoint_steps?.includes(step) && (!run.checkpoint_gate?.blocked || run.checkpoint_gate.step === step) ? h(CheckpointOperatorReview, { key: [run.project,run.id,step,c.attempt,enabled].join('/'), run, step, attempt: c.attempt, enabled, t, onDone: onReview }) : null))
+          c.status === 'reported' && !c.record_only ? h('p', { className: 'refresh-ts' }, c.reason?.includes('未为此后端配置实测设备型号') ? t.wfEnvReviewHint : t.wfReviewHint) : null,
+          c.status === 'reported' && !c.record_only && !run.archived && !run.stale_checkpoint_steps?.includes(step) && (!run.checkpoint_gate?.blocked || run.checkpoint_gate.step === step) ? h(CheckpointOperatorReview, { key: [run.project,run.id,step,c.attempt,enabled].join('/'), run, step, attempt: c.attempt, enabled, t, onDone: onReview }) : null))
     }
 
     function workflowStages(run, t, step = projectedStep(run)) {
@@ -4471,7 +4485,7 @@ window.__ModuleLoader__.load({
       if (run.executor || run.steps?.length) return (run.steps || []).map((label, i) => {
         const c = latest.get(i + 1)
         if (run.stale_checkpoint_steps?.includes(i + 1)) return { label, state: 'review', caption: t.wfStale }
-        if (c) return { label, state: { verified: 'done', failed: 'fail', reported: 'review' }[c.status], caption: t.wfCheckpointStates[c.status] }
+        if (c) return { label, state: { verified: 'done', failed: 'fail', reported: 'review' }[c.status], caption: c.record_only ? t.wfRecorded : t.wfCheckpointStates[c.status] }
         if (step && run.status === 'running') return { label, state: i + 1 === step.current ? 'active' : 'pending' }
         const models = label === '新版本支持模型测试'
         return { label, state: models && run.status === 'waiting_approval' ? 'review'
@@ -4683,7 +4697,7 @@ window.__ModuleLoader__.load({
             const phase = stages.find(s => s.state === 'fail' || s.state === 'active' || s.state === 'review')
             const tone = runPassed(run.status) ? 'passed' : runActive(run.status) ? 'running' : runFailed(run.status) ? 'failed' : 'waiting'
             const status = Object.hasOwn(t.wfStatus, run.status) ? t.wfStatus[run.status] : run.status
-            const name = (project.label || project.id) + ' · ' + (run.kind === 'backend_adapt' ? t.wfAdapt : t.wfUpgrade)
+            const name = (project.label || project.id) + ' · ' + workflowName(run.kind, t)
             return h('article', { key: run.key, className: 'run-item' },
               h('button', { type: 'button', className: 'run-toggle', 'aria-expanded': expanded, onClick: () => toggle(run.key) },
                 h('span', { className: 'run-top' }, h('strong', null, name), h('span', { className: 'pill ' + tone }, status),
@@ -4788,6 +4802,9 @@ window.__ModuleLoader__.load({
         ...(status?.backends || []).map(row => row.id)].filter(Boolean))].sort()
       const kind = form.kind || 'version_upgrade'
       const upgrading = kind === 'version_upgrade'
+      const precision = kind === 'precision_check'
+      const goalKey = precision ? 'precisionGoal' : 'goal'
+      const draft = form[goalKey] || ''
       const selectedBackend = upgrading ? form.upgradeBackend || 'cuda' : form.backend
       const choices = machines.filter(row => !selectedBackend || row.backend === selectedBackend)
       const machine = choices.find(row => row.id === form.profile)
@@ -4797,6 +4814,7 @@ window.__ModuleLoader__.load({
       const targets = [...new Set([target, ...branches].filter(Boolean))]
       const policy = options?.policies?.[backend]
       const issue = !target ? t.wfNeedBranch
+        : kind === 'precision_check' && !backend ? t.wfPrecisionBackend
         : kind === 'backend_adapt' && !backend ? t.wfChooseBackend
         : native && !sessionReady ? t.repoNoSession
           : !native && !flagReady ? t.launchNoAgent
@@ -4810,12 +4828,12 @@ window.__ModuleLoader__.load({
         setError(null)
       }
       const goal = [
-        kind === 'backend_adapt' ? t.wfAdapt : t.wfUpgrade, '项目：' + (project.label || project.id), '目标分支：' + target,
+        workflowName(kind, t), '项目：' + (project.label || project.id), '目标分支：' + target,
         upstream.trim() && '目标上游版本：' + upstream.trim(),
         backend && '目标 Backend：' + backend,
         machine && '执行机器：' + machine.label + ' (profile ' + machine.id + ')',
-        form.goal.trim() || '按任务范围执行并汇报验收结果。',
-        '先读取 AGENTS.md，核对版本和分支，使用对应的适配或升级技能。请保留工作区现有改动，在独立 worktree 中执行。',
+        draft.trim() || '按任务范围执行并汇报验收结果。',
+        precision ? t.wfPrecisionHint : '先读取 AGENTS.md，核对版本和分支，使用对应的适配或升级技能。请保留工作区现有改动，在独立 worktree 中执行。',
       ].filter(Boolean).join('\n')
       const submit = async () => {
         if (busy || receipt || issue) return
@@ -4834,13 +4852,13 @@ window.__ModuleLoader__.load({
               if (data.tasks.some(task => task.backend === backend && task.branch === target)) throw new Error(t.createPairTaken)
             }
              const { command } = await workflowControl({ op: 'create', project: project.id, direct: true,
-              ...workflow, branch: target, goal: form.goal.trim(), machine: machine?.label || '' })
+              ...workflow, branch: target, goal: draft.trim(), machine: machine?.label || '' })
             await deliver(ctx, command, setReceipt)
           } else {
             const result = await callJson(BASE + 'launch-task', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ project: project.id, branch: target, profile: machine.id,
-                provider: 'flagscale', workflow, goal: form.goal.trim() || '按任务范围完成适配和验收。' }),
+                provider: 'flagscale', workflow, goal: draft.trim() || (precision ? '按任务范围完成推理精度对齐。' : '按任务范围完成适配和验收。') }),
             })
             if (!result?.ok) throw new Error(result?.error || t.createFailed)
             setReceipt({ task: result.task, accepted: true })
@@ -4867,7 +4885,7 @@ window.__ModuleLoader__.load({
         h('h3', null, t.launchTitle + ' · ' + (project.label || project.id)),
         h('fieldset', { className: 'nwf-form-grid', disabled: busy || Boolean(receipt) },
           field('type', t.wfType, select('type', kind, kind => edit({ kind, profile: '' }), [
-            option('version_upgrade', t.wfUpgrade), option('backend_adapt', t.wfAdapt)])),
+            option('version_upgrade', t.wfUpgrade), option('backend_adapt', t.wfAdapt), option('precision_check', t.wfPrecision)])),
           field('branch', t.createBranch, select('branch', target, setBranch, targets.map(name => option(name, name))), t.branchHint),
           field('upstream', t.launchUpstream, h(React.Fragment, null,
             h('input', { id: 'nwf-upstream', type: 'text', value: upstream, list: 'nwf-versions',
@@ -4905,8 +4923,8 @@ window.__ModuleLoader__.load({
             h('input', { id: 'nwf-dry', type: 'checkbox', checked: form.dry, onChange: e => edit({ dry: e.target.checked }) }),
             h('span', null, t.wfDry))),
           field('goal', t.launchGoal, h('textarea', { id: 'nwf-goal', rows: 2,
-            value: form.goal, placeholder: t.launchGoalHint, maxLength: 5000,
-            onChange: e => edit({ goal: e.target.value }) }), null, true)),
+            value: draft, placeholder: precision ? t.wfPrecisionHint : t.launchGoalHint, maxLength: 5000,
+            onChange: e => edit({ [goalKey]: e.target.value }) }), precision ? t.wfPrecisionHint : null, true)),
         !native && !options ? h(Pending, { label: t.loading })
           : issue && !receipt ? h('p', { className: 'flup-warn' }, issue) : null,
         error ? h('p', { className: 'notice error', role: 'alert' }, error) : null,

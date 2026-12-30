@@ -39,6 +39,7 @@ For `read`, use one of these paths and supply `project` and `branch` when releva
 | Tracked branches | `/api/branches` |
 | Branch PR, CI, acceptance and gates | `/api/branch-status` |
 | GPU fleet and availability | `/api/devices` |
+| Workflow runs, including precision alignment | `/api/workflow-runs` (requires project, optional branch) |
 | Task progress | `/api/adaptation-tasks` |
 | Agent connection health | `/api/codex-health` |
 | Available agent providers | `/api/agent-providers` |
@@ -55,6 +56,13 @@ errors, and stale or unknown states before describing results as current.
 Distinguish a running server from successful collection, and CI results from
 acceptance or gate evidence. An empty task or device list is not proof of a
 successful collection round.
+
+For precision alignment (`precision_check`), use the Workflow view to check
+progress or open the scoped creation form. The user chooses a target backend
+and confirms launch in the browser. Both projects use `infer-precision-check`
+from FlagScale-Agent. A completed session or recorded step does not establish
+precision. Review the final evidence for generated behavior, fixed-prefix
+numerical consistency, task quality and serving functionality independently.
 
 For task management beyond the embedded page, present or open the
 `dashboardUrl` returned by `status`.

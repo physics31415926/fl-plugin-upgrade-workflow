@@ -190,6 +190,7 @@ test('project, branch and tab changes query the selected scope through host tool
   assert.equal(ui.node('branch-field').hidden, true)
   await ui.click('tab-tasks')
   await answerStatus(ui)
+  await answerRead(ui, '/api/workflow-runs', { kinds: ['version_upgrade'], runs: [] })
   const tasks = await answerRead(ui, '/api/adaptation-tasks', { tasks: [
     { title: 'Current task', branch: 'sglang-dev', status: 'running', provider: 'codex' },
     { title: 'Other branch task', branch: 'other', status: 'running' },
@@ -197,6 +198,34 @@ test('project, branch and tab changes query the selected scope through host tool
   assert.equal(tasks.params.arguments.branch, 'sglang-dev')
   assert.match(ui.node('content').textContent, /Current task/)
   assert.doesNotMatch(ui.node('content').textContent, /Other branch task/)
+})
+
+test('precision alignment opens a scoped creation form and never issues a launch command', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await bootstrap(ui)
+  await ui.click('tab-tasks')
+  await answerStatus(ui)
+  const read = await answerRead(ui, '/api/workflow-runs', { kinds: ['precision_check'], runs: [{
+    kind: 'precision_check', executor: 'flagscale', backend: 'ascend', status: 'idle',
+    step: { current: 8, total: 8, label: '精度对齐报告' }, checkpoint: 'reported',
+  }] })
+  await answerRead(ui, '/api/adaptation-tasks', { tasks: [] })
+  assert.equal(read.params.arguments.branch, 'dev')
+  assert.equal(read.params.arguments.project, 'vllm')
+  await ui.change('workflow-kind', 'precision_check')
+  assert.match(ui.node('workflow-runs').textContent, /8\/8 精度对齐报告 · 待复核/)
+  await ui.click('new-workflow')
+  assert.equal(ui.take('ui/open-link').params.url,
+    state.dashboardUrl + 'sessions?project=vllm&kind=precision_check&branch=dev#tab-new-workflow')
+  assert(ui.messages.filter(m => m.method === 'tools/call').every(m =>
+    ['status', 'read'].includes(m.params.arguments.action)))
+  await ui.change('branch', 'next')
+  assert.equal(ui.node('new-workflow').disabled, true)
+  await answerStatus(ui)
+  await answerRead(ui, '/api/workflow-runs', { kinds: ['backend_adapt'], runs: [] })
+  await answerRead(ui, '/api/adaptation-tasks', { tasks: [] })
+  assert.equal(ui.node('new-workflow').disabled, true)
+  assert.match(ui.node('workflow-runs').textContent, /更新并重启/)
 })
 
 test('stale evidence and read failures remain visible while cached data is retained', async t => {
@@ -320,6 +349,7 @@ test('navigation highlights the selected scope and opens its full management vie
   assert.equal(ui.take('ui/open-link').params.url, state.dashboardUrl + 'sglang?project=sglang&branch=sglang-dev')
   await ui.click('tab-tasks')
   await answerStatus(ui)
+  await answerRead(ui, '/api/workflow-runs', { kinds: ['backend_adapt'], runs: [] })
   await answerRead(ui, '/api/adaptation-tasks', { tasks: [] })
   await ui.click('open-management')
   assert.equal(ui.take('ui/open-link').params.url, state.dashboardUrl + 'sessions?project=sglang')

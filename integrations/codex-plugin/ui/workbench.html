@@ -11,6 +11,7 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}#app{min-height:480px;padding-bottom:20px}:root[data-theme] .site-header{color-scheme:inherit}button,select{font:inherit}button,select,a{touch-action:manipulation}button{cursor:pointer}button:disabled{cursor:default;opacity:.5}button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--brand);outline-offset:3px}button{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:9px;padding:7px 12px;white-space:nowrap}button:hover:not(:disabled){background:var(--soft)}button.primary{background:var(--brand);color:var(--surface);border-color:var(--brand);font-weight:600}a{color:var(--brand);text-decoration:none}a:hover{text-decoration:underline}.row,.actions,.filters,.section-head{display:flex;align-items:center;gap:10px}.muted{color:var(--muted);font-size:12px}.actions{flex-wrap:wrap;justify-content:flex-end}.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;font-size:12px;font-weight:500;background:var(--soft);color:var(--muted);max-width:100%;white-space:normal}.badge.good{color:var(--green);background:var(--green-bg)}.badge.warn{color:var(--amber);background:var(--amber-bg)}.badge.bad{color:var(--red);background:var(--red-bg)}.badge.active{color:var(--brand);background:var(--brand-soft)}.dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}.filters{flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}.field{display:flex;align-items:center;gap:8px;min-width:0}.field label{font-size:12px;color:var(--muted);white-space:nowrap}select{border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--text);padding:6px 30px 6px 9px;max-width:300px;min-width:150px}.context{margin-left:auto;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.section-head{justify-content:space-between;align-items:flex-start;flex-wrap:wrap;margin-bottom:15px}.section-title{font-size:16px;font-weight:650;margin:0}.section-head p{margin:3px 0 0}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}.metric{padding:15px 17px;border:1px solid var(--line);background:var(--surface);border-radius:11px;box-shadow:var(--shadow)}.metric-label{font-size:12px;color:var(--muted)}.metric-value{font-size:27px;font-weight:650;line-height:1.4;letter-spacing:-.7px}.metric-note{font-size:11px;color:var(--muted)}.panel{border:1px solid var(--line);background:var(--surface);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;min-width:650px;text-align:left}th{font-weight:500;color:var(--muted);background:var(--soft);font-size:12px}th,td{padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:top}tbody tr:last-child td{border-bottom:0}tbody tr:hover{background:color-mix(in srgb,var(--soft) 45%,transparent)}.backend-label{font-weight:650}.small{font-size:11px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere;max-width:340px}.tag-row{display:flex;gap:5px;flex-wrap:wrap}.notice{border:1px solid var(--line);border-left:3px solid var(--brand);background:var(--brand-soft);padding:12px 14px;border-radius:8px;font-size:13px;margin-bottom:14px;overflow-wrap:anywhere}.notice.warn{border-left-color:var(--amber);background:var(--amber-bg);color:var(--amber)}.notice.error{border-left-color:var(--red);background:var(--red-bg);color:var(--red)}.notice strong{display:block;margin-bottom:3px}.notice p{margin:0}.empty{text-align:center;padding:44px 22px;color:var(--muted)}.empty h2{color:var(--text);font-size:16px;margin:8px 0}.empty p{max-width:520px;margin:7px auto;font-size:13px}.empty .actions{justify-content:center;margin-top:17px}.empty-icon{display:inline-grid;place-items:center;width:45px;height:45px;border-radius:13px;background:var(--soft);font-size:22px}.service{margin-bottom:18px}.progress-track{height:5px;background:var(--soft);border-radius:5px;overflow:hidden;margin:7px 0 4px;max-width:180px}.progress-fill{height:100%;background:var(--brand);border-radius:5px}.task-list{display:grid;gap:12px}.task{padding:16px;border:1px solid var(--line);background:var(--surface);border-radius:11px}.task-title{margin:0;font-size:14px;font-weight:650;overflow-wrap:anywhere}.task-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.task-meta{display:flex;gap:12px;flex-wrap:wrap;margin:6px 0 10px;font-size:12px;color:var(--muted)}.task-summary{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0;font-size:13px}.task details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.task summary{cursor:pointer;font-size:12px;color:var(--brand)}.plan{padding-left:20px;font-size:13px}.plan li{margin:7px 0}.plan .badge{margin-left:7px}.footer{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:18px;color:var(--muted);font-size:11px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.loading-line{display:flex;align-items:center;gap:7px;color:var(--brand);font-size:12px}.spinner{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}[hidden]{display:none!important}
 @media(max-width:750px){.actions{justify-content:flex-start}.context{margin-left:0;width:100%}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.field{flex:1}select{max-width:100%;width:100%}.filters{gap:12px}.task-head{flex-wrap:wrap}}
 @media(max-width:400px){.actions{gap:6px}button{padding:7px 9px;font-size:12px}.filters{padding:10px}.field{flex-basis:100%}.field select{flex:1;min-width:0}.metrics{gap:8px}.metric{padding:12px}.metric-value{font-size:24px}.section-head{gap:10px}.footer{font-size:10px}}
+#workflow-panel{margin-bottom:24px}#workflow-panel .actions{min-width:0}#workflow-kind{width:auto;min-width:0}
 @media(prefers-reduced-motion:reduce){.spinner{animation:none}}
 </style>
 </head>
@@ -143,6 +144,16 @@
   <div id="action-notice" role="status" aria-live="polite" hidden></div>
   <div id="service-notice" class="service"></div>
   <div class="filters" id="filters" hidden><div class="field"><label for="project">项目</label><select id="project" aria-label="项目"></select></div><div class="field" id="branch-field"><label for="branch">分支</label><select id="branch" aria-label="分支"></select></div><div class="context" id="branch-context"></div></div>
+  <section id="workflow-panel" hidden aria-label="工作流运行">
+    <div class="section-head">
+      <div><h2 class="section-title">工作流运行</h2><p class="muted">在网页确认配置后启动，当前项目和分支会自动带入。</p></div>
+      <div class="actions">
+        <select id="workflow-kind" aria-label="工作流类型"></select>
+        <button type="button" class="primary" id="new-workflow" disabled>新建 Workflow ↗</button>
+      </div>
+    </div>
+    <div id="workflow-runs"></div>
+  </section>
   <section id="content" aria-label="工作台内容" aria-busy="true"><div class="empty"><div class="loading-line"><span class="spinner"></span>正在准备工作台</div></div></section>
   <footer class="footer"><span id="read-time">尚未读取数据</span><span>Codex · MCP App · __FL_PLUGIN_VERSION__</span></footer>
 </main>
@@ -156,7 +167,7 @@
   const text = value => value === undefined || value === null || value === '' ? '—' : String(value);
   const finite = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
   const count = value => finite(value) === null ? '—' : String(value);
-  const model = { connected:false, disposed:false, state:null, projects:[], project:'', branch:'', branches:[], tab:'progress', data:null, error:null, loading:false, serviceBusy:false, collecting:null, collectStarted:0, collectSawBusy:false, pollCount:0, lastRead:null, epoch:0, context:{} };
+  const model = { connected:false, disposed:false, state:null, projects:[], project:'', branch:'', branches:[], tab:'progress', workflows:null, workflowError:null, data:null, error:null, loading:false, serviceBusy:false, collecting:null, collectStarted:0, collectSawBusy:false, pollCount:0, lastRead:null, epoch:0, context:{} };
   const pending = new Map(); let nextId = 1, pollTimer = null, sizeFrame = null, sizeObserver = null, bootstrapSeen = false, reloadPending = false;
   const badges = { passed:['通过','good'], success:['通过','good'], completed:['已完成','good'], merged:['已合入','good'], accepted:['已验收','good'], ready:['就绪','good'], free:['空闲','good'], failed:['失败','bad'], failure:['失败','bad'], error:['异常','bad'], down:['不可达','bad'], rejected:['未通过','bad'], blocked:['受阻','warn'], partial:['部分通过','warn'], stale:['已过期','warn'], unknown:['未知',''], missing:['缺少证据','warn'], pending:['待处理','warn'], prepared:['已准备',''], queued:['排队中',''], running:['运行中','active'], in_progress:['执行中','active'], busy:['使用中','active'], open:['待合入','active'], monitor:['监控中',''], cancelled:['已取消',''], canceled:['已取消',''], stopped:['已停止',''], interrupted:['已中断','warn'], waiting:['等待中','warn'], not_started:['未开始',''], none:['无记录',''] };
   function badge(value, forced) { const key = typeof value === 'string' ? value.toLowerCase() : 'unknown'; const label = badges[key] || [text(value),'']; return element('span','badge ' + (forced || label[1]),label[0]); }
@@ -193,7 +204,17 @@
       if (!model.project) { model.data=null;return; }
       if ((!model.branches.length||metadata)&&model.tab!=='devices') { const result=await read('/api/branches',model.project,'');if(!valid())return; const error=resultError(result);if(error)throw new Error(error);const body=object(result.body);model.branches=branchNames(body);if(!model.branch){const selected=model.projects.find(row=>row.id===model.project);model.branch=body.branch||(selected&&selected.default_branch)||model.branches[0]||'';} }
       const path=model.tab==='devices'?'/api/devices':model.tab==='tasks'?'/api/adaptation-tasks':'/api/branch-status';
-      const result=await read(path); if(!valid())return;
+      const tasks=model.tab==='tasks';
+      const [primary, workflows]=await Promise.allSettled([
+        read(path), tasks ? read('/api/workflow-runs') : null,
+      ]);
+      if(!valid())return;
+      if(tasks) {
+        model.workflowError=workflows.status==='rejected' ? '工作流读取失败' : resultError(workflows.value);
+        model.workflows=model.workflowError ? null : workflows.value.body;
+      }
+      if(primary.status==='rejected')throw primary.reason;
+      const result=primary.value;
       if (result.body && typeof result.body==='object') model.data=result.body;
       else if (resultError(result)) throw new Error(resultError(result));
       model.error=resultError(result);model.lastRead=Date.now();
@@ -201,7 +222,7 @@
     } catch(error) { if(valid())model.error=error.message||String(error); }
     finally { model.loading=false; render(); if(reloadPending||!valid()){reloadPending=false;schedulePoll(0);}else schedulePoll(); }
   }
-  function switchScope(change) { model.epoch++;Object.assign(model,change);model.data=null;model.error=null;model.lastRead=null;model.collecting=null;model.collectSawBusy=false;model.pollCount=0;announce('');render();if(model.loading)reloadPending=true;else load(true); }
+  function switchScope(change) { model.epoch++;Object.assign(model,change);model.data=null;model.workflows=null;model.workflowError=null;model.error=null;model.lastRead=null;model.collecting=null;model.collectSawBusy=false;model.pollCount=0;announce('');render();if(model.loading)reloadPending=true;else load(true); }
   async function collect() {
     if(model.collecting||isCollecting()||!model.state||!model.state.running||!model.project)return;
     const epoch=model.epoch;const target=model.tab==='devices'?'devices':'branch';model.collecting=target;model.collectStarted=Date.now();model.collectSawBusy=false;model.pollCount=0;announce('已请求重新采集，正在等待后台确认…');render();
@@ -222,11 +243,63 @@
     root.append(table(['后端','适配 PR / 合入','适配 CI','验收','门禁'],rows.map(row=>{const name=element('div');name.append(element('div','backend-label',row.label||row.id||'未命名后端'));if(row.label&&row.id)name.append(element('div','small',row.id));const pr=element('div');if(row.pr){appendLink(pr,'#'+text(row.pr.number)+' ↗',row.pr.url);pr.append(element('div','small'));pr.lastChild.append(badge(row.pr.merged?'merged':row.pr.state));}else{pr.append(element('span','muted','尚未关联 PR'));}if(object(row.integration).status)pr.append(element('div','small',text(row.integration.detail||badges[row.integration.status]?.[0]||row.integration.status)));const ci=stateCell(row.ci);if(row.currentCi)ci.append(element('div','small','分支最新 CI：'+(badges[row.currentCi.status]?.[0]||text(row.currentCi.status))));const gate=stateCell(row.gate);if(row.gate){gate.append(element('div','small',count(row.gate.passed)+' / '+count(row.gate.total)+' 项通过'));if(row.gate.failed)gate.append(element('div','small',count(row.gate.failed)+' 项失败'));if(row.gate.missing)gate.append(element('div','small',count(row.gate.missing)+' 项缺少证据'));if(row.gate.status==='stale'&&row.gate.latestCommit)gate.append(element('div','small','旧证据 '+row.gate.latestCommit));}return[name,pr,ci,stateCell(row.acceptance),gate];}))); }
   function renderDevices(root) {const data=object(model.data);root.append(sectionHeader('GPU 设备资源','机群跨项目共用，设备数据不随分支变化',model.data,true));if(!model.data){root.append(empty(model.loading?'正在读取设备资源':'暂无设备数据','读取后台采集快照，不会直接连接设备。'));return;}const status=collectionState(data,true);if(status.error)root.append(notice('设备采集异常',status.error,'error'));const hosts=array(data.hosts);const summary=object(data.summary);const stale=hosts.filter(row=>row.stale===true).length;const metrics=element('div','metrics');metrics.append(metric('设备节点',count(summary.hosts??data.host_count),'在线 '+count(summary.online)),metric('空闲卡',count(summary.free_cards),'总容量 '+count(summary.total_cards)+' 卡'),metric('使用中',count(summary.busy_cards),'残留占用 '+count(summary.residual_cards)),metric('未知卡',count(summary.unknown_cards),'过期节点 '+stale));root.append(metrics);if(stale)root.append(notice('部分设备快照已过期','过期节点的容量仅作参考，不应据此分配空闲设备。'));if(!hosts.length){root.append(empty(status.error?'未取得设备列表':'尚无设备记录',status.error?'采集失败与空机群不同，请先处理上方错误。':'完整管理页可配置设备来源；也可点击重新采集读取已有配置。'));return;}
     root.append(table(['设备节点','硬件 / 后端','状态','卡容量','可用性'],hosts.map(host=>{const capacity=object(host.accel);const name=element('div');name.append(element('div','backend-label',host.label||host.id||'未命名节点'));const hardware=element('div');hardware.append(element('div','',capacity.card_name||'硬件未知'),element('div','small',host.backend||'后端未知'));const availability=element('div');if(host.stale){availability.append(badge('stale'),element('div','small','等待重新核验'));}else if(host.verdict==='unknown'||host.verdict==='down'||!host.verdict){availability.append(element('span','muted','不可确认可用卡'));}else{availability.append(element('div','',count(capacity.free)+' 空闲 / '+count(capacity.busy)+' 使用中'));if(capacity.unknown)availability.append(element('div','small',count(capacity.unknown)+' 卡未知'));}const capacityNode=element('div','',count(capacity.total)+' 卡');const total=finite(capacity.total);const busy=finite(capacity.busy);if(total&&busy!==null){const track=element('div','progress-track');const fill=element('div','progress-fill');fill.style.width=Math.min(100,busy/total*100)+'%';track.append(fill);capacityNode.append(track);}return[name,hardware,deviceBadge(host),capacityNode,availability];}))); }
+  const workflowNames={version_upgrade:'版本升级',backend_adapt:'单后端适配',precision_check:'精度对齐'};
+  for (const [kind,name] of Object.entries(workflowNames)) {
+    const option=element('option','',name);
+    option.value=kind;
+    $('workflow-kind').append(option);
+  }
+  function renderWorkflows(running) {
+    const panel=$('workflow-panel');
+    panel.hidden=model.tab!=='tasks'||!running||!model.project;
+    if(panel.hidden)return;
+    const root=$('workflow-runs');
+    const data=object(model.workflows);
+    const kind=$('workflow-kind').value;
+    const supported=array(data.kinds).includes(kind);
+    $('new-workflow').disabled=!supported||!safeUrl(model.state.dashboardUrl,true);
+    root.replaceChildren();
+    if(model.workflowError) {
+      root.append(notice('无法读取工作流',model.workflowError));
+      return;
+    }
+    if(!model.workflows) {
+      root.append(element('p','muted','正在读取工作流…'));
+      return;
+    }
+    if(!supported)root.append(notice('当前看板不支持该工作流','请更新并重启本机看板后刷新。'));
+    const rows=array(data.runs);
+    if(!rows.length) {
+      root.append(element('p','muted','当前分支暂无工作流运行记录。'));
+      return;
+    }
+    const gateNames={reported:'待复核',failed:'核验失败',stale:'需重报',missing:'待上报'};
+    root.append(table(['工作流类型','执行器','后端','运行状态','步骤与核验','开始时间'],rows.map(run=>{
+      const step=run.step;
+      const progress=step ? step.current+'/'+step.total+' '+step.label : '—';
+      return [workflowNames[run.kind],run.executor==='harness'?'Harness':'FlagScale',run.backend,
+        badge(run.status),progress+(gateNames[run.checkpoint]?' · '+gateNames[run.checkpoint]:''),
+        run.started_at?formatTime(run.started_at):'—'];
+    })));
+  }
+  $('workflow-kind').addEventListener('change',()=>renderWorkflows(model.state?.running));
+  $('new-workflow').addEventListener('click',()=>{
+    const base=safeUrl(model.state?.dashboardUrl,true);
+    const kind=$('workflow-kind').value;
+    if(!base||!model.state.running||model.tab!=='tasks'||!model.project||
+        !array(model.workflows?.kinds).includes(kind))return;
+    const url=new URL('/sessions',base);
+    url.searchParams.set('project',model.project);
+    url.searchParams.set('kind',kind);
+    if(model.branch)url.searchParams.set('branch',model.branch);
+    url.hash='tab-new-workflow';
+    openLink(url.href);
+  });
   function renderTasks(root) {const data=object(model.data);root.append(sectionHeader('适配任务','当前项目 · '+(model.branch||'全部分支')+' · 查看任务进展与最近消息',null));if(!model.data){root.append(empty(model.loading?'正在读取任务':'暂无任务数据','任务接口首次读取可能需要较长时间。'));return;}const all=array(data.tasks);const rows=all.filter(task=>!model.branch||task.branch===model.branch);if(!rows.length){root.append(empty(model.error?'未取得任务记录':'当前分支暂无任务',all.length?'其他分支有 '+all.length+' 条任务记录。':'新建和启动任务可在完整管理页完成。'));return;}const metrics=element('div','metrics');metrics.append(metric('任务',String(rows.length)),metric('执行中',String(rows.filter(row=>row.turn_active||['running','in_progress'].includes(row.status)).length)),metric('等待审批',String(rows.reduce((sum,row)=>sum+(finite(row.pending_count)||0),0))),metric('已完成',String(rows.filter(row=>['completed','passed','success'].includes(row.status)).length)));root.append(metrics);const list=element('div','task-list');for(const task of rows){const card=element('article','task');const head=element('div','task-head');head.append(element('h3','task-title',task.title||task.backend||'适配任务'));const tags=element('div','tag-row');tags.append(badge(task.stale?'stale':task.status));if(task.pending_count)tags.append(element('span','badge warn','待审批 '+task.pending_count));if(task.desktop_owned)tags.append(element('span','badge','由 Codex 管理'));head.append(tags);const meta=element('div','task-meta');for(const value of [task.backend,task.branch,task.provider,task.source_label])if(value)meta.append(element('span','',value));meta.append(element('span','',formatTime(task.updated_at)));card.append(head,meta);if(task.stage)card.append(element('div','small','当前阶段：'+task.stage));if(task.error)card.append(notice('任务异常',task.error,'error'));if(task.progress_summary)card.append(element('p','task-summary',task.progress_summary));if(task.policy_reason)card.append(element('p','small',task.policy_reason));if(task.pending_count)card.append(element('p','small','审批操作请在任务所属工作台处理。'));if(array(task.plan).length){const details=element('details');details.append(element('summary','','执行计划（'+task.plan.length+'）'));const plan=element('ol','plan');for(const step of task.plan){const item=element('li','',step.step||step.title||'未命名步骤');item.append(badge(step.status));plan.append(item);}details.append(plan);card.append(details);}if(task.last_agent_message){const details=element('details');details.append(element('summary','','最近 Agent 消息'));details.append(element('p','task-summary',task.last_agent_message));card.append(details);}list.append(card);}root.append(list); }
   function renderFilters() {const project=$('project');project.replaceChildren();for(const row of model.projects){const option=element('option','',row.label||row.id);option.value=row.id;option.selected=row.id===model.project;project.append(option);}project.disabled=!model.projects.length;const branch=$('branch');branch.replaceChildren();const names=[...new Set([model.branch,...model.branches].filter(Boolean))];if(!names.length){const option=element('option','','默认分支');option.value='';branch.append(option);}for(const name of names){const option=element('option','',name);option.value=name;option.selected=name===model.branch;branch.append(option);}branch.disabled=!names.length;$('branch-field').hidden=model.tab==='devices';const context=$('branch-context');context.replaceChildren();const data=object(model.data);if(model.tab==='progress'&&data.head){const head=element('span','muted');appendLink(head,String(data.head).slice(0,10),data.head_url);context.append(head);}if(model.tab==='progress'&&data.upstream_version)context.append(element('span','muted',(data.engine||'引擎')+' '+data.upstream_version));if(model.tab!=='tasks'&&model.data){const state=collectionState(data,model.tab==='devices');context.append(element('span','muted','采集于 '+formatTime(state.time)));} }
   function render() {
     const state=model.state;const running=Boolean(state&&state.running);$('reload').disabled=!model.connected||model.loading||model.serviceBusy;$('reload').textContent=model.loading?'读取中…':'刷新';$('open-management').disabled=!running||!safeUrl(state&&state.dashboardUrl,true);const label=!model.connected?'未连接':!state?'读取状态中':running?(state.adopted?'运行中 · 共享服务':'运行中'):state.configured?'已停止':'待配置';$('service-label').textContent=label;$('service-status').title=running&&state.adopted?'正在复用已有看板服务，插件不会停止该服务。':'';$('service-status').className='badge '+(running?'good':'');const service=$('service-action');service.hidden=!state||(!state.configured&&!running)||Boolean(running&&!state.managed);service.textContent=model.serviceBusy?'处理中…':running?'停止看板':'启动看板';service.disabled=model.serviceBusy||!model.connected;
-    $('filters').hidden=!running||!model.projects.length;$('tabs').hidden=!running||!model.projects.length;$('content').setAttribute('aria-busy',String(model.loading));renderNavigation();
+    $('filters').hidden=!running||!model.projects.length;$('tabs').hidden=!running||!model.projects.length;$('content').setAttribute('aria-busy',String(model.loading));renderNavigation();renderWorkflows(running);
     $('service-notice').replaceChildren();const root=$('content');root.replaceChildren();if(!model.connected){root.append(empty('等待连接到 Codex','请从插件入口打开工作台，以加载项目、设备和任务。'));notifySize();return;}if(!state){root.append(empty('正在读取服务状态','工作台连接成功后会显示已有看板配置。'));notifySize();return;}if(!running){const reasons={'repoPath-missing':'尚未指定本机看板 checkout。请设置 FL_WORKFLOW_REPO 或重新生成本地安装配置。','repo-missing':'配置的 checkout 不存在，请检查本机插件设置。','not-a-checkout':'指定目录不是有效的 FL 工作台 checkout。','projects-missing':'尚无项目配置，请在看板 checkout 中运行 python -B scripts/configure.py。'};root.append(empty(state.configured?'看板服务尚未启动':'完成本机配置后即可使用',state.configured?'点击右上方“启动看板”，随后这里会显示适配进展。':reasons[state.configReason]||'请检查本机插件设置和项目配置。'));if(model.error)root.prepend(notice('读取失败',model.error,'error'));notifySize();return;}if(!model.projects.length){root.append(empty(model.loading?'正在读取项目':'尚无项目配置','在完整管理页配置 vLLM / SGLang 项目后刷新。'));if(model.error)root.prepend(notice('读取失败',model.error,'error'));notifySize();return;}renderFilters();if(model.error)root.append(notice(model.data?'本次读取存在异常':'读取失败',model.error,'error'));if(model.tab==='devices')renderDevices(root);else if(model.tab==='tasks')renderTasks(root);else renderProgress(root);if(model.loading&&model.data){const loading=element('div','loading-line');loading.append(element('span','spinner'),document.createTextNode('正在更新快照…'));root.append(loading);}$('read-time').textContent=model.lastRead?'页面读取于 '+formatTime(model.lastRead)+' · 后台采集时间见上方':'尚未读取数据';notifySize();
   }
   function receiveBootstrap(result) {let value;try{value=unwrap(result);}catch{return;}if(!value||!value.state)return;bootstrapSeen=true;model.state=value.state;setProjects(value.projects);render();if(model.connected&&!model.loading)load(false);}

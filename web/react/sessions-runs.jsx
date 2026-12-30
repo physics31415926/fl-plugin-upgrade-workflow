@@ -6,6 +6,7 @@ import { Pill, PHASE_LABEL, checkpointLabel, checkpointNames, checkpoints, infer
 const when = (value) => value && new Date(value).toLocaleString('zh-CN');
 const keyFor = (run) => JSON.stringify([run.project_id, run.executor, run.run_id]);
 function checkpointMethod(label) {
+  if (label === '精度对齐报告') return '人工复核';
   if (['差异分析', '兼容适配', '复现定位', '后端适配'].includes(label)) return 'AI 辅助审核';
   if (label === '范围确认') return '人工范围授权';
   if (label === '新版本支持模型测试') return '人工范围授权 + 自动核验';
@@ -120,11 +121,11 @@ const CheckpointStep = memo(function CheckpointStep({ run, entries, enabled, pre
     <CheckpointOrigin c={c} autoAttempts={autoAttempts} previewRun={previewRun(c)}/>
     <p>摘要：{c.summary || '未提供'}</p>
     <pre>{c.evidence || '未提供'}</pre>
-      {enabled && !stale && c.status === 'reported' && (priorGate ?
+      {enabled && !stale && !c.record_only && c.status === 'reported' && (priorGate ?
         <p>请先核验第 {run.checkpoint_gate.step} 步，再审核本步。</p> : <CheckpointReview run={run} entry={c} reload={reload} onReviewed={onReviewed}/>)}
       {entries.length > 1 && <><h4>本步历史</h4><ol>{entries.slice(0, -1).reverse().map(entry =>
         <PastCheckpoint key={`${entry.attempt}/${entry.source}/${entry.status}`} c={entry} autoAttempts={autoAttempts} previewRun={previewRun(entry)}/>)}</ol></>}
-    {c.status === 'reported' && (c.config_missing ? <p>项目缺少自动核验所需的配置，本步仅记录原因，不阻塞后续步骤。请管理员按核验原因补全配置。</p> : <p>{!enabled && <>此页面仅供查看，无法提交人工审核。如需启用，请由操作员在可信本机终端运行 <code>python -I scripts/configure_checkpoint_review.py</code> 并按提示完成配置。不要在对话中输入审核口令。 </>}本步尚未通过。请按核验原因补充证据或检查审核配置。</p>)}
+    {c.status === 'reported' && !c.record_only && (c.config_missing ? <p>项目缺少自动核验所需的配置，本步仅记录原因，不阻塞后续步骤。请管理员按核验原因补全配置。</p> : <p>{!enabled && <>此页面仅供查看，无法提交人工审核。如需启用，请由操作员在可信本机终端运行 <code>python -I scripts/configure_checkpoint_review.py</code> 并按提示完成配置。不要在对话中输入审核口令。 </>}本步尚未通过。请按核验原因补充证据或检查审核配置。</p>)}
     {c.source === 'operator' && !stale && c.status === 'verified' && <p>本次人工审核已通过，允许继续。审核不会自动恢复会话；如会话空闲，请打开原会话继续。</p>}
     {enabled && c.source === 'operator' && !stale && !priorGate && c.status === 'verified' && run.executor === 'harness' && run.session && run.status === 'idle' && c.step < (run.steps?.length || 0) && run.checkpoint_gate?.step === c.step + 1 && <CheckpointReview run={run} entry={c} reload={reload} onReviewed={onReviewed}/>}
   </div>;

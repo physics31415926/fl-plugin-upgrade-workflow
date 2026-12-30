@@ -24,6 +24,9 @@ class WorkflowTests(unittest.TestCase):
         self.runs = WorkflowRuns(self.root, atomic_json)
         self.key = "d" * 32
         self.session = "session-12345678-1234-1234-1234-123456789abc"
+        self.precision_skill = self.root / "flagscale_agent/skills/infer-precision-check/SKILL.md"
+        self.precision_skill.parent.mkdir(parents=True)
+        self.precision_skill.write_text("test", encoding="utf-8")
         for engine in ("vllm", "sglang"):
             for task in ("plugin-upgrade", "hw-adapt"):
                 path = self.root / "flagscale_agent" / "skills" / f"infer-{engine}-{task}" / "SKILL.md"
@@ -39,7 +42,7 @@ class WorkflowTests(unittest.TestCase):
     def test_preview_returns_structured_prompt(self):
         """specification() builds the same prompt that workflow-preview exposes."""
         for project in [self.project, self.other]:
-            for kind in ("version_upgrade", "backend_adapt"):
+            for kind in PLANS:
                 spec = specification(project, dict(branch="main", kind=kind, backend="ascend", upstream="v0.8.5"))
                 prompt = spec["prompt"]
                 self.assertIn("main", prompt)
@@ -60,6 +63,58 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing backend"):
                 specification(project, {"branch": "main", "kind": "backend_adapt"})
             self.assertEqual(specification(project, {"branch": "main", "backend": "ascend"})["backend"], "ascend")
+
+    def test_precision_uses_shared_skill_and_same_framework_baseline(self):
+        data = dict(kind="precision_check", branch="main", backend="ascend")
+        for project in (self.project, self.other):
+            with self.assertRaisesRegex(ValueError, "Missing backend"):
+                specification(project, dict(data, backend=" "))
+            spec = specification(project, data)
+            self.assertEqual(spec["skill"], "infer-precision-check")
+            self.assertEqual(spec["steps"][-1], "精度对齐报告")
+            for term in (str(self.precision_skill.resolve()), "同框架同版本", "固定前缀", "验收范围与阈值",
+                         "acceptance-evidence.md", "fixed-prefix-consistency.md", "INCOMPLETE", "STALE"):
+                self.assertIn(term, spec["prompt"])
+            self.assertNotIn("PR 与 CI", spec["prompt"])
+            self.assertEqual(specification(project, dict(data, goal=spec["prompt"])), spec)
+        self.precision_skill.unlink()
+        with self.assertRaisesRegex(ValueError, "infer-precision-check"):
+            specification(self.other, data)
+
+    def test_precision_records_measurements_without_granting_acceptance(self):
+        cmd = self.create(kind="precision_check", backend="ascend", direct=True)["command"]
+        self.assertIn("record_only", cmd["prompt"])
+        self.report(cmd, "created", session=self.session)
+        self.report(cmd, "accepted", session=self.session)
+        self.verify(1)
+        row = self.runs.rows[self.key]
+        last = len(row["steps"])
+        with self.assertRaisesRegex(ValueError, "Checkpoint gate"):
+            self.send("report_step", session=self.session, step=last)
+        for n in range(2, last + 1):
+            self.send("report_step", session=self.session, step=n)
+            reply = self.send("report_checkpoint", session=self.session, step=n, attempt=1,
+                              summary="Measurement collected", evidence=f"precision case {n}")
+            self.assertEqual(reply["verification"]["status"], "reported")
+            self.assertEqual(bool(reply["verification"].get("record_only")), n < last)
+        self.assertEqual(self.runs.checkpoint_gate(row)["step"], last)
+        self.assertEqual(self.runs.idle_state(row), "idle")
+        self.runs.review(self.project, dict(run_id=self.key, step=last, attempt=1, confirmed=True, status="verified"))
+        self.assertIsNone(self.runs.checkpoint_gate(row))
+        self.send("report_checkpoint", session=self.session, step=3, attempt=2,
+                  summary="Reference changed", evidence="precision case 3b")
+        self.assertEqual(self.runs.checkpoint_gate(row)["status"], "stale")
+
+    def test_precision_flagscale_device_receives_its_own_plan(self):
+        create = Mock(return_value={"id": "task"})
+        self.runs.flagscale(self.other, dict(request_id=self.key, kind="precision_check", backend="ascend"),
+                            dict(branch="main", profile_id="fixture", goal="test model"),
+                            create, lambda key: {"id": key, "status": "running"}, prepare=lambda p: dict(p))
+        payload = create.call_args.args[0]
+        self.assertEqual(payload["workflow_kind"], "precision_check")
+        self.assertIn("infer-precision-check", payload["goal"])
+        self.assertIn("record_only", payload["goal"])
+        self.assertIn("8. 精度对齐报告", payload["goal"])
 
     def test_skills_and_steps(self):
         for project in [self.project, self.other]:

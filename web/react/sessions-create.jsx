@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { workflowTypes } from './sessions-status';
 import {
   ModelButton,
   ModelPicker,
@@ -54,23 +55,30 @@ function Field({ id, label, hint, children, full }) {
 }
 function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
   const pid = project.id;
+  const [initial] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    const kind = params.get('kind');
+    if (params.get('project') !== pid || !Object.hasOwn(workflowTypes, kind)) return {};
+    return { kind, branch: params.get('branch') };
+  });
   const branches = useResource(scoped('/api/branches', pid)),
     tags = useResource(scoped('/api/upstream-tags', pid));
   const [chosenBranch, setBranch] = useState(null),
-    [kind, setKind] = useState('version_upgrade'),
+    [kind, setKind] = useState(initial.kind || 'version_upgrade'),
     [executor, setExecutor] = useState('harness');
   const allBranches =
     branches.data?.branches || [project.status?.branch || branches.data?.branch].filter(Boolean);
-  const preferred = project.status?.branch || branches.data?.branch;
+  const preferred = initial.branch || project.status?.branch || branches.data?.branch;
+  const missingBranch = initial.branch && branches.data && !allBranches.includes(initial.branch) && chosenBranch === null;
   const branch =
-    chosenBranch ?? (branches.data && (allBranches.includes(preferred) ? preferred : allBranches[0])) ?? '';
+    chosenBranch ?? (missingBranch ? '' : branches.data && (allBranches.includes(preferred) ? preferred : allBranches[0])) ?? '';
   const details = useResource(
     branch ? scoped('/api/branch-status?branch=' + encodeURIComponent(branch), pid) : null,
   );
   const detail = details.data?.branch === branch ? details.data : null,
     head = detail?.head?.slice(0, 12) || '';
   const [manualUpstream, setUpstream] = useState(null),
-    [backend, setBackend] = useState('cuda'),
+    [backend, setBackend] = useState(initial.kind && initial.kind !== 'version_upgrade' ? '' : 'cuda'),
     [machine, setMachine] = useState(''),
     [dry, setDry] = useState(false),
     [model, setModel] = useState(''),
@@ -100,13 +108,13 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
   const activeBackend = backends.includes(backend) ? backend : (isUpgrade ? 'cuda' : '');
   const choices = machines.filter((p) => p.backend === activeBackend && profiles.data?.backends?.includes(activeBackend));
   const chosen = choices.find((p) => p.id === machine && machineUsable(p));
-  const [manualGoal, setGoal] = useState(null),
+  const [drafts, setDrafts] = useState({}),
     [preview, setPreview] = useState(''),
     [result, setResult] = useState(''),
     [failed, setFailed] = useState(false),
     [busy, setBusy] = useState(false);
   const flag = executor === 'flagscale',
-    goal = manualGoal ?? preview;
+    goal = drafts[kind] ?? preview;
   useEffect(() => {
     let live = true;
     if (flag)
@@ -153,7 +161,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
     setFailed(false);
     try {
       if (!branch || /\s/.test(branch) || branch.startsWith('-')) throw new Error('请选择有效的目标分支。');
-      if (kind === 'backend_adapt' && !activeBackend) throw new Error('单后端适配需要选择一个目标后端。');
+      if (!isUpgrade && !activeBackend) throw new Error(workflowTypes[kind] + '需要选择一个目标后端。');
       if (dry) {
         setResult('表单检查通过，未启动运行。');
         return;
@@ -181,7 +189,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
           provider: 'flagscale',
           profile_id: chosen?.id || '',
           branch,
-          goal: goal.trim() || '按任务范围完成适配和验收。',
+          goal: goal.trim() || (kind === 'precision_check' ? '按任务范围完成推理精度对齐。' : '按任务范围完成适配和验收。'),
           session_model: model,
           start: true,
           workflow,
@@ -211,15 +219,16 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
             value={kind}
             onChange={(e) => {
               setKind(e.target.value);
+              setPreview('');
+              setResult('');
               setBackend(e.target.value === 'version_upgrade' ? 'cuda' : '');
               setMachine('');
             }}
           >
-            <option value="version_upgrade">版本升级</option>
-            <option value="backend_adapt">单后端适配</option>
+            {Object.entries(workflowTypes).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
           </select>
         </Field>
-        <Field id="nwf-branch" label="目标分支" hint="（选择要运行升级的分支）">
+        <Field id="nwf-branch" label="目标分支" hint="（选择要运行工作流的分支）">
           <select
             id="nwf-branch"
             disabled={!branches.data}
@@ -230,6 +239,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
               setMachine('');
             }}
           >
+            {missingBranch && <option value="">原分支不可用，请重新选择</option>}
             {allBranches.length ? (
               allBranches.map((b) => <option key={b}>{b}</option>)
             ) : (
@@ -267,7 +277,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
               setMachine('');
             }}
           >
-            {!isUpgrade && <option value="">— 选择 Backend（可选）—</option>}
+            {!isUpgrade && <option value="">— 选择 Backend（必选）—</option>}
             {backends.map((b) => {
               const hosts = machines.filter((p) => p.backend === b);
               return (
@@ -337,13 +347,14 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
             id="nwf-goal"
             rows={preview ? Math.min(20, Math.max(6, goal.split('\n').length + 1)) : 4}
             maxLength={8000}
-            placeholder="填写任务范围、验收目标和执行限制"
+            placeholder={kind === 'precision_check' ? '填写待测模型、参考部署、用例和数值容差' : '填写任务范围、验收目标和执行限制'}
             value={goal}
-            onChange={(e) => setGoal(e.target.value || '')}
+            onChange={(e) => setDrafts({ ...drafts, [kind]: e.target.value })}
           />
           <span className="hint">
             {(plans?.[kind] || []).join(' → ')}
             {kind === 'version_upgrade' && '。新增模型测试需要人工确认。'}
+            {kind === 'precision_check' && '。请注明待测模型、同框架同版本的原生基线、用例和预设阈值。最终报告需人工复核。'}
           </span>
           {preview && (
             <span className="hint">已自动填写提示词。可直接修改，修改后不会再自动覆盖。</span>

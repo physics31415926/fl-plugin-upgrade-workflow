@@ -347,6 +347,8 @@ test('read paths and arguments reject mutation, raw output and arbitrary destina
   for (const args of [
     { action: 'delete' },
     { action: 'read', path: '/api/codex-sessions' },
+    { action: 'read', path: '/api/workflow-runs' },
+    { action: 'read', path: '/api/workflow-control', project: 'vllm' },
     { action: 'read', path: '/api/agent-settings' },
     { action: 'read', path: '/api/logs' },
     { action: 'read', path: 'https://example.invalid/api/projects' },
@@ -359,6 +361,27 @@ test('read paths and arguments reject mutation, raw output and arbitrary destina
   assertFailure({ response: unknown, value: toolValue(unknown) })
   assert(requests.slice(before).every(request => request.method === 'GET' &&
     new URL(request.url, 'http://localhost').pathname === '/api/projects'))
+})
+
+test('workflow summaries isolate the project and branch and exclude private receipts', async () => {
+  const row = {
+    project_id: 'sglang', branch: 'dev/test', kind: 'precision_check', backend: 'ascend',
+    executor: 'harness', status: 'idle', started_at: '2026-01-01T00:00:00Z',
+    prompt: 'private prompt', session: 'private session', ticket: 'private ticket',
+    checkpoints: [{ evidence: 'private evidence' }], step_progress: { current: 1 },
+    checkpoint_gate: { blocked: true, step: 2, status: 'reported', label: 'private label' },
+  }
+  reply = () => ({ body: {
+    plans: { precision_check: ['环境准备', '精度对齐报告'], custom: ['private'] },
+    runs: [row, { ...row, project_id: 'vllm' }, { ...row, branch: 'other' }, { ...row, kind: 'private' }],
+  } })
+  const { value } = await invoke({ action: 'read', path: '/api/workflow-runs', project: 'sglang', branch: 'dev/test' })
+  assert.equal(value.ok, true)
+  assert.deepEqual(value.body.kinds, ['precision_check'])
+  assert.equal(value.body.runs.length, 1)
+  assert.deepEqual(value.body.runs[0].step, { current: 2, total: 2, label: '精度对齐报告' })
+  assert.equal(value.body.runs[0].checkpoint, 'reported')
+  assert.doesNotMatch(JSON.stringify(value), /private/)
 })
 
 test('read queries preserve branch names and rewrite the loopback Host', async () => {

@@ -37,10 +37,12 @@ test('public page renders genuine workflow runs, not private session details, an
     if (url.pathname.endsWith('api/projects')) return {projects};
     if (url.searchParams.get('project') === 'vllm') return {runs:[]};
     return {runs:[{kind:'version_upgrade',executor:'harness',status:'running',backend:'cuda',
-      started_at:'2026-01-02T03:04:05Z',machine:'private-host-test',prompt:'private-goal-test',branch:'private-branch-test'}]};
+      started_at:'2026-01-02T03:04:05Z',machine:'private-host-test',prompt:'private-goal-test',branch:'private-branch-test'},
+      {kind:'precision_check',executor:'flagscale',backend:'ascend',status:'running'}]};
   });
   await waitFor(() => doc.querySelector('tbody tr'));
   assert.match(doc.querySelector('tbody').textContent,/版本升级DeepSeek Harnesscuda运行中/);
+  assert.match(doc.querySelector('tbody').textContent,/精度对齐FlagScale Agentascend运行中/);
   assert.doesNotMatch(doc.body.textContent,/private-/);
   assert.equal(doc.querySelector('select').value,'sglang');
   const select = doc.querySelector('select');

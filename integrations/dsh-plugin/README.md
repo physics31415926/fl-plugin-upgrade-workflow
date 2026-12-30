@@ -112,14 +112,16 @@ git clone https://github.com/physics31415926/fl-plugin-upgrade-workflow
 
 看板在根目录下查找 `flagscale_agent/skills/<技能名>/SKILL.md`，将解析出的绝对路径写入任务指令。显式指定的目录缺文件时会提示缺失的技能。未指定时依次查找本仓库同级、`~/Documents/GitHub`、`~/GitHub` 下的 `FlagScale-Agent`，最后检查 `~/.agents/skills/<技能名>/SKILL.md`。
 
-| 项目 | 版本升级 | 单后端适配 |
-| --- | --- | --- |
-| vLLM | `infer-vllm-plugin-upgrade` | `infer-vllm-hw-adapt` |
-| SGLang | `infer-sglang-plugin-upgrade` | `infer-sglang-hw-adapt` |
+| 项目 | 版本升级 | 单后端适配 | 精度对齐 |
+| --- | --- | --- | --- |
+| vLLM | `infer-vllm-plugin-upgrade` | `infer-vllm-hw-adapt` | `infer-precision-check` |
+| SGLang | `infer-sglang-plugin-upgrade` | `infer-sglang-hw-adapt` | `infer-precision-check` |
 
 ### 新建 Workflow 与工作区会话
 
-从顶部「工作流」进入「新建 Workflow」，选择项目和目标分支。版本升级默认选中 NVIDIA CUDA，可直接启动，也可改选其他后端；单后端适配仍需指定目标后端。确认插件 HEAD、上游版本和任务目标后再启动。模拟运行只检查表单，不创建会话、任务或 worktree。标题栏保留「检查更新」，看板运行时可点「打开网页版」。
+从顶部「工作流」进入「新建 Workflow」，选择项目和目标分支。版本升级默认选中 NVIDIA CUDA，也可改选其他后端。单后端适配和精度对齐都需要指定目标后端。确认插件 HEAD、上游版本和任务目标后再启动。模拟运行只检查表单，不创建会话、任务或 worktree。标题栏保留「检查更新」，看板运行时可点「打开网页版」。
+
+**精度对齐**用于对照同框架、同版本且已禁用 FL 的原生部署。请在任务目标中注明模型及修订、参考部署、用例和预设阈值。执行器先核对两端权重、输入和实际加载代码，再分别报告生成行为、固定前缀数值一致性、任务质量及服务功能。中间步骤记录证据，最终报告由操作员复核。缺少必要证据时应标记为 `INCOMPLETE`。
 
 「执行机器」来自当前项目的**设备页缓存**。打开表单或切换后端只筛选已有记录，不会扫描会话、连接 SSH 或重新探测 GPU。如果没有匹配的机器，请核对项目和后端；需要更新设备信息时，在设备页手动刷新。列出机器不代表它此刻空闲或已经预留。
 

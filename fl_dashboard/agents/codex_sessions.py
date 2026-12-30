@@ -1355,6 +1355,8 @@ done
         }
         if automatic_context is not None:
             session["automatic_context"] = automatic_context
+            if payload.get("workflow_kind") == "precision_check":
+                session["workflow_kind"] = "precision_check"
         with self.machine_lock, self._lock:
             self._require_new_session(machine["backend"], branch)
             self._require_adapt(machine["backend"], branch)
@@ -1492,15 +1494,26 @@ done
         ssh_arguments.append(session["ssh_alias"])
         ssh_instruction = ("本任务所有 SSH 连接必须使用此 argv，禁止 shell=True；远端命令中的目录和参数必须正确引用："
                            + json.dumps(ssh_arguments, ensure_ascii=False) + "。")
+        precision = session.get("workflow_kind") == "precision_check"
+        if precision:
+            from fl_dashboard.services.workflow_runs import PLANS
+            progress_example["plan"] = [
+                {"step": label, "status": "pending"} for label in PLANS["precision_check"]
+            ]
+            preparation = "先读取 AGENTS.md 和 infer-precision-check，核对框架与后端。仅执行本次精度对齐，不做版本升级或代码适配。\n"
+            test_instruction = "仅按本次精度对齐计划执行，以下仓库 Gate 说明仅在验收范围要求时适用。\n"
+        task = "推理精度对齐" if precision else "backend 适配"
+        plan = "工作台列出的精度对齐计划" if precision else "环境检查、版本适配、服务启动、Gate 验收、结果归档五个阶段"
+        report = "按精度对齐步骤分别记录实测证据。" if precision else "每阶段报告：环境检查、版本适配、服务启动、Gate 验收、结果收集。"
         return (
-            f"请跟进 {self.project_label} 的 {self.engine} backend 适配，持续记录实现、测试和阻塞情况。\n"
+            f"请跟进 {self.project_label} 的 {self.engine} {task}，持续记录实现、测试和阻塞情况。\n"
             f"Backend: {session['backend']}\nBase branch: {session['branch']}\nBase commit: {session['commit']}\n"
             f"Local isolated worktree: {session['worktree']}\nWork branch: {session['work_branch']}\n"
             f"SSH host alias: {session['ssh_alias']}\nRemote workspace: {session['remote_workspace']}\n"
             f"Model paths: {json.dumps(session['model_paths'], ensure_ascii=False)}\n"
             f"Additional user objective: {session['goal'] or '检查当前适配，完成该 backend 的升级和验收。'}\n\n"
             f"{ssh_instruction}\n"
-            "先调用 update_plan 制定环境检查、版本适配、服务启动、Gate 验收、结果归档五个阶段，"
+            f"先调用 update_plan 制定{plan}，"
             "随实际执行更新每项 pending/in_progress/completed；遇到阻塞保留未完成项，并说明需要的用户操作。"
             "若当前会话没有 update_plan 工具，必须在本机隔离 worktree 根目录持续维护 .flflow-progress.json，"
             "每阶段有真实变化就原子写入；文件不得超过 64 KiB，不得链接到 worktree 外。"
@@ -1530,7 +1543,7 @@ done
             "不再重复整正文 dump，不得从片段声称全文已验证。"
             "分别报告传输、采集器、worker 与容器的真实退出码和失败阶段；源码准备、启动或 CPU 检查不能证明完整 Gate，"
             "通过仍须原场景和逐请求验收。\n"
-            "每阶段报告：环境检查、版本适配、服务启动、Gate 验收、结果收集。"
+            + report
             + test_instruction + gate_instruction +
             "记录实际测试的 commit、backend、模型、eager/graph、机器、命令、时间、原始结果路径；报告失败和未执行项。"
             f"\n面板配置模型：{json.dumps(self.config.get('models', ['Qwen3.6-27B', 'Qwen3.6-35B-A3B'] if self.engine == 'vllm' else []), ensure_ascii=False)}；"
@@ -1538,11 +1551,12 @@ done
             "未显式配置的模型和模式以所选分支原生 case/YAML 为准，不假定固定覆盖数。\n"
             "写归档目录若需要沙盒权限则提出对应审批；无法写入时先保留在本 worktree 并报告可导入路径。"
             "Codex 轮次完成只表示本轮执行结束，绝不等同于 backend 或 Gate 验收通过。\n"
+            + ("保存精度对齐报告和逐用例证据，报告未完成项和仍在运行的任务。不得擅自停止共享服务。" if precision else
             "在用户指定机器及隔离工作目录持续完成常规适配、修复、测试、重试和证据归档，直到任务完成或确有阻塞；"
             "无需为已授权的常规实现步骤重复确认，审批请求由面板交给用户处理。"
             "最后检查关联 PR/CI 状态并给出候选改动、验收结果和仍待合入的内容，不能把 open PR 或轮次结束视为已通过。"
             "完成后提供修改提交和可复核的原始结果路径。提交可保留在工作分支；发布、合入或更改共用机器服务前先请求确认。"
-            "若用户中断，明确哪些远程 tmux 任务仍运行；不可将中断 Codex 等同于停止远程任务。"
+            "若用户中断，明确哪些远程 tmux 任务仍运行；不可将中断 Codex 等同于停止远程任务。")
         )
 
     def _resolve_executable(self):

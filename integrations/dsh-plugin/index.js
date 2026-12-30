@@ -869,6 +869,7 @@ function workflowRows(body, project) {
       typeof c.summary === 'string' && typeof c.evidence === 'string').map(c => ({
         step: c.step, attempt: c.attempt, label: c.label, status: c.status, source: c.source, at: c.at,
         summary: redactText(c.summary, 240), evidence: redactText(c.evidence, 240),
+        ...(c.source === 'auto' && c.record_only === true && c.status === 'reported' ? { record_only: true } : {}),
         ...(c.source === 'auto' && c.review_method === 'ai' ? { review_method: 'ai' } : {}),
         ...(c.source === 'auto' ? { reason: redactText(c.reason, 240) } : {}),
       }))
@@ -4177,7 +4178,7 @@ export function apply(ctx, rawConfig) {
         step: { type: 'integer', description: 'For workflow reports: 1-based step number from the workflow prompt; also provide its project id.' },
         attempt: { type: 'integer', minimum: 1, maximum: 100, description: 'For report_checkpoint: start at 1 per step; reuse for exact retries, increment for a new result.' },
         summary: { type: 'string', maxLength: 240, description: 'For report_checkpoint: short non-sensitive result, not plans or raw logs.' },
-        evidence: { type: 'string', maxLength: 240, description: 'For report_checkpoint: `env <probe_id> <SHA>` for environment preparation (not a regression run); `git <SHA>` for baseline; `review <base SHA> <candidate SHA>` for AI review of differences, compatibility, reproduction or backend adaptation (reproduction also needs independent test evidence); `ci <Actions run ID> <SHA>` or `flflow <run ID> <SHA>` for CI or tests. Use full 40-hex SHAs. No paths, URLs, secrets or hosts.' },
+        evidence: { type: 'string', maxLength: 240, description: 'For report_checkpoint: use a non-sensitive evidence ID for precision alignment measurements. Otherwise use `env <probe_id> <SHA>` for environment preparation (not a regression run); `git <SHA>` for baseline; `review <base SHA> <candidate SHA>` for AI review of differences, compatibility, reproduction or backend adaptation (reproduction also needs independent test evidence); `ci <Actions run ID> <SHA>` or `flflow <run ID> <SHA>` for CI or tests. Use full 40-hex SHAs. No paths, URLs, secrets or hosts.' },
         path: { type: 'string', description: 'For `read`: the dashboard endpoint, such as /api/projects-status.' },
         project: { type: 'string', description: 'Optional project id, such as vllm or sglang.' },
         branch: { type: 'string', description: 'Optional branch name for /api/branch-status.' },
@@ -4212,6 +4213,7 @@ export function apply(ctx, rawConfig) {
           const v = result.verification
           if (action === 'report_checkpoint' && v?.source === 'auto' && ['verified', 'failed', 'reported'].includes(v.status)) {
             return { ok: true, verification: { source: 'auto', status: v.status, reason: redactText(v.reason, 240),
+              ...(v.record_only === true && v.status === 'reported' ? { record_only: true } : {}),
               ...(v.review_method === 'ai' ? { review_method: 'ai' } : {}) } }
           }
           return { ok: true }

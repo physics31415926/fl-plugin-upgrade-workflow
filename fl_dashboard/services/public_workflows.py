@@ -8,7 +8,7 @@ from fl_dashboard.services.share_gateway import MAX_RESPONSE, validate_control_u
 
 
 _VALUES = {
-    'kind': {'version_upgrade', 'backend_adapt'},
+    'kind': {'version_upgrade', 'backend_adapt', 'precision_check'},
     'executor': {'harness', 'flagscale', 'codex'},
     'status': set('idle pending queued prepared starting accepted running disconnected paused waiting_input waiting_approval interrupting interrupted failed error cancelled canceled completed done succeeded success stopped blocked'.split()),
     'backend': set('cuda ascend kunlunxin metax enflame musa tsingmicro thead corex hygon sunrise rocm'.split()),

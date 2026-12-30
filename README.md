@@ -33,6 +33,8 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 
 依赖：Node.js 22+、Python 3.11+、Git。详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
 
+在 Codex 的「工作流」页可按项目和分支查看运行进度。选择 **精度对齐 → 新建 Workflow**，在网页表单中选择目标后端和执行器，确认后启动。请同步更新并重启本机看板，确保 FlagScale-Agent 中已安装 `infer-precision-check`。
+
 ### 从源码构建
 
 克隆本仓库后，运行配置向导完成私有配置文件（不含机器信息或凭据），再启动看板服务：
@@ -79,6 +81,7 @@ Codex 和 Harness 插件各自连接这个看板，不会重复拉起。
 ### Harness 工作流
 
 - 「新建 Workflow」默认在项目的 Harness 工作区创建原生会话，发送目标分支、上游版本和适配要求。可选 FlagScale 执行。
+- **精度对齐**与「版本升级」「单后端适配」并列。选择 vLLM 或 SGLang 项目、目标分支和后端，在目标里写明模型、原生基线、用例和阈值。工作台使用 `infer-precision-check`，分别报告生成行为、固定前缀数值一致性、任务质量和服务功能。
 - 新建表单会按所选项目、分支和 Workflow 类型自动生成完整提示词（技能文件、步骤计划和 PR 模板），填入「目标」输入框后可直接修改；选择 FlagScale 时同样生效，提交后发送的就是所见内容。
 - 「Workflow 运行」显示看板阶段和工作区会话。点击会话标题可继续原对话。模拟运行仅校验表单。
 - 运行详情和 FlagScale 会话左上方的「我们组装的 Prompt」可展开查看实际提交给 Agent 的完整提示词。

@@ -615,6 +615,18 @@ class ManagerTest(unittest.TestCase):
         self.manager._clients[session_id]._reader.join(6)
         return self.manager._copy(session_id)
 
+    def test_device_precision_prompt_does_not_request_upgrades_or_pr_work(self):
+        session = dict(self.payload, id='a'*32, commit='b'*40, worktree=str(self.repo),
+                       workflow_kind='precision_check', work_branch='test', model_paths={},
+                       goal='Compare the candidate against vanilla SGLang')
+        prompt = self.manager._prompt(session)
+        self.assertIn('infer-precision-check', prompt)
+        self.assertIn('固定前缀数值比对', prompt)
+        self.assertIn('tmux', prompt)
+        self.assertIn(session['goal'], prompt)
+        self.assertNotIn('版本适配', prompt)
+        self.assertNotIn('最后检查关联 PR', prompt)
+
     def test_standalone_workflow_local_session_without_machine(self):
         with self.assertRaises(SessionError):
             self.manager.create({**self.payload, "local_only": True})

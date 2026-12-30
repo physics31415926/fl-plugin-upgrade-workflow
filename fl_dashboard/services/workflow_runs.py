@@ -17,7 +17,23 @@ PR_FORMAT = Path(__file__).with_name("workflow_pr.md").read_text(encoding="utf-8
 PLANS = {
     "version_upgrade": ["环境准备", "版本基线", "差异分析", "兼容适配", "回归验收", "新版本支持模型测试", "PR 与 CI 核查"],
     "backend_adapt": ["环境准备", "范围确认", "复现定位", "后端适配", "定向验收", "PR 与 CI 核查"],
+    "precision_check": ["环境准备", "验收范围与阈值", "基线与输入核对", "生成行为比对", "固定前缀数值比对",
+                        "任务质量评估", "服务功能验证", "精度对齐报告"],
 }
+PRECISION_GUIDE = """在功能推理可用后执行精度对齐。先读技能目录下的 references/acceptance-evidence.md 和 references/fixed-prefix-consistency.md。
+依据仓库门禁与用户范围，先锁定模型、用例 ID、部署模式、必测项及阈值，再看候选结果。仅用已授权设备，缺少条件时记录阻塞，不自行扩大范围。
+基线使用同框架同版本的可信原生部署，显式禁用 FL 并验证实际加载路径。核对两端代码、权重修订、分词器、模板、媒体、输入 token ID、精度、量化、TP、采样和停止规则。基线或输入不一致时不能判定精度通过。
+按唯一用例 ID 比对完整贪心 token 序列、长度、终止原因和首个差异。两端在相同固定前缀上对齐位置并比较 logits 或 logprobs，不在生成分叉后直接比较不同历史。不得用语义相似、Top-K 命中或 HTTP 成功替代数值证据。
+按需验证批次、缓存、图模式及部署拓扑的实际路径。任务质量使用相同数据与评测设置，服务功能检查请求、流式重建与并发。出现差异时一次只改变一个变量，定位最早可复现偏差。
+按用例保存本次运行的原始证据。生成行为、数值一致性、任务质量、服务功能分别报告 PASS、FAIL 或 INCOMPLETE，另标 CURRENT、STALE 或 UNKNOWN。列出指标、阈值、未覆盖项和预先约定的不适用原因。缺证据不得判通过，诊断实验不替代发布验收。"""
+PRECISION_REPORTING = (
+    "环境准备的 evidence 使用 env <probe_id> <40位提交SHA>，其余步骤使用脱敏证据编号。"
+    "禁止上报路径、日志、主机或凭据，上报不授予权限。"
+    "核对 verification.status 和 reason。verified 表示本步通过，config_missing 为 true 时说明缺项后继续。"
+    "record_only 为 true 仅表示已记录，可继续收集后续证据，不代表精度通过。"
+    "其他 reported 等待人工复核，failed 修复后以新 attempt 重报。"
+    "report_step 被拒绝时立即停止。最终报告上报后停下等待人工复核，不要自行放宽阈值或重复提交。"
+)
 SESSION_ID = re.compile(r"(?:session-)?(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{32})")
 
 # Keep short result descriptions and neutral references, not raw logs, paths,
@@ -53,7 +69,11 @@ def resolve_skill(project, kind, agent_path=""):
     engine = project.engine_name
     if engine not in ("vllm", "sglang"):
         raise ValueError("Unsupported workflow engine")
-    skill = "infer-" + engine + ("-plugin-upgrade" if kind == "version_upgrade" else "-hw-adapt")
+    skill = {
+        "version_upgrade": f"infer-{engine}-plugin-upgrade",
+        "backend_adapt": f"infer-{engine}-hw-adapt",
+        "precision_check": "infer-precision-check",
+    }[kind]
     # Priority: settings-panel agent_path → env var → well-known locations
     settings_root = agent_path.strip() if isinstance(agent_path, str) else ""
     explicit = settings_root or os.environ.get("FL_FLAGSCALE_AGENT_PATH", "").strip()
@@ -87,7 +107,7 @@ def specification(project, body):
     branch = field(body, "branch", 200, required=True)
     if not isinstance(kind, str) or kind not in PLANS or branch.startswith("-") or re.search(r"\s", branch):
         raise ValueError("Invalid workflow type or branch")
-    backend = field(body, "backend", required=kind == "backend_adapt")
+    backend = field(body, "backend", required=kind != "version_upgrade")
     if kind == "version_upgrade" and not backend:
         backend = "cuda"
     upstream = field(body, "upstream")
@@ -104,19 +124,20 @@ def specification(project, body):
         # Use it verbatim instead of wrapping the wrapper a second time.
         spec["prompt"] = goal
         return spec
-    lines = [f"本次任务：{goal}" if goal else "本次任务：按指定技能完成适配并汇报验收结果。",
+    precision = kind == "precision_check"
+    default_goal = "按指定技能完成推理精度对齐并汇报各项证据。" if precision else "按指定技能完成适配并汇报验收结果。"
+    lines = [f"本次任务：{goal or default_goal}",
              f"项目 {project.label}，目标分支 {branch}。技能文件 {skill}",
-             "下面是完整工作流的参考步骤，只执行本次任务要求的部分。执行适配前在本机读取上面的技能文件，引用按技能目录解析。",
-             "禁止把本机路径、主机信息、分支名或凭据带入 PR。",
+             "下面是完整工作流的参考步骤，只执行本次任务要求的部分。执行前在本机读取上面的技能文件，引用按技能目录解析。",
+             "禁止把本机路径、主机信息、分支名或凭据带入 PR。" if not precision else "",
              " → ".join(PLANS[kind]), f"上游 {upstream or '按项目配置'}，后端 {backend or '按任务范围'}。",
              f"机器提示 {machine}" if machine else "",
              "改动前先读 AGENTS.md，保护已有改动并使用独立 worktree。按指定技能和分支测试规范执行，缺少技能时说明，禁止跨框架套用。",
              "版本升级先列目标版本新增支持的模型、用例、设备和校验办法。停在模型测试前，等待人工确认。"
              "收到明确确认前不得测试新增模型或进入最后一步。" if kind == "version_upgrade" else "",
-             "PR 只起草不提交，按仓库模板填写，区分当前 HEAD 与历史、未测项。仅在用户要求的任务范围内操作。",
+             PRECISION_GUIDE if precision else "PR 只起草不提交，按仓库模板填写，区分当前 HEAD 与历史、未测项。仅在用户要求的任务范围内操作。",
              PR_FORMAT if kind == "backend_adapt" else ""]
-    return dict(kind=kind, skill=skill.parent.name, branch=branch, backend=backend, target_vllm_ref=upstream, plugin_base_sha=head,
-                steps=PLANS[kind], prompt="\n".join(filter(None, lines)))
+    return dict(spec, prompt="\n".join(filter(None, lines)))
 
 
 class WorkflowRuns:
@@ -149,7 +170,8 @@ class WorkflowRuns:
         """Derive admission from append order, not clocks, cursor or delivery state."""
         if row.get("executor") not in ("harness", "flagscale"):
             return None, []
-        if row.get("executor") == "flagscale" and not row.get("checkpoints") and not row.get("step_progress"):
+        if (row.get("executor") == "flagscale" and row.get("kind") != "precision_check"
+                and not row.get("checkpoints") and not row.get("step_progress")):
             return None, []  # Legacy FlagScale runs predate checkpoint reporting.
         latest, reported_at, report_attempt, retry_at = {}, {}, {}, {}
         for i, c in enumerate(row.get("checkpoints", [])):
@@ -170,9 +192,12 @@ class WorkflowRuns:
             # A checkpoint that could not be auto-verified only because the
             # project lacks configuration stays visible as reported but does
             # not block the next step.
-            config_missing = (state == "reported" and c.get("source") == "auto" and c.get("config_missing") is True
-                              and c.get("attempt") == report_attempt.get(n))
-            if gate is None and not config_missing and (state != "verified" or c.get("source") not in ("operator", "auto") or n not in reported_at
+            # Precision measurements are collected together for final review.
+            record_only = (row.get("kind") == "precision_check" and 1 < n < len(row["steps"])
+                           and c.get("record_only") is True)
+            nonblocking = (state == "reported" and c.get("source") == "auto" and (c.get("config_missing") is True or record_only)
+                           and n in report_attempt and c.get("attempt") == report_attempt[n])
+            if gate is None and not nonblocking and (state != "verified" or c.get("source") not in ("operator", "auto") or n not in reported_at
                                  or c.get("attempt") != report_attempt[n]):
                 gate = dict(blocked=True, step=n, label=label, status=state if state in ("reported", "failed", "stale") else "missing")
             last_retry = max(last_retry, retry_at.get(n, -1))
@@ -250,6 +275,7 @@ class WorkflowRuns:
                               f"action=report_step，project={row['project_id']}，step=该步骤编号。"
                               "只报告实际执行的步骤，不报告计划、跳过或待确认的步骤。完成该阶段后调用 action=report_checkpoint，"
                               "提供相同 project 和 step、attempt（每步从1起，重试加1）、summary（实际结果）与 evidence"
+                              + ("。" + PRECISION_REPORTING if row["kind"] == "precision_check" else
                               "（GitHub Actions 使用 ci <run_id> <40位提交SHA>，本机验收用 flflow <run_id> <40位提交SHA>，"
                               "环境探针用 env <probe_id> <40位提交SHA>，Git 基线用 git <40位提交SHA>。"
                               "差异分析、兼容适配、复现定位、后端适配使用 review <40位基线SHA> <40位候选SHA>，由独立 AI 审核证据。"
@@ -258,7 +284,7 @@ class WorkflowRuns:
                               "服务端返回 verification.status 和 reason。verified 表示本步通过，无需重复人工核验；开始下一步前仍须 report_step。"
                               "reported 读 reason：config_missing 为 true 表示项目缺配置，本步不阻塞，下一步前简要告知操作员缺项后继续；否则先补证并提交新 attempt（可请独立只读子任务协查，但不得冒充操作员），仍无法自动核验时再申请人工核验；"
                               "failed 请解决问题并上报新 attempt。report_step 被拒绝时立即停止，不得执行后续步骤或外部命令。"
-                              "自动核验不代替新版本模型测试的人工范围授权。")
+                              "自动核验不代替新版本模型测试的人工范围授权。"))
             row["ticket"] = ticket
             row["status"] = "starting" if direct else "queued"
         row["updated_at"] = stamp()
@@ -382,6 +408,8 @@ class WorkflowRuns:
                 metadata["review_method"] = "ai"
             if result.get("config_missing") is True:
                 metadata["config_missing"] = True
+            if result.get("record_only") is True:
+                metadata["record_only"] = True
             status = result["status"]
             if status not in ("verified", "failed", "reported"):
                 raise ValueError("Invalid verifier status")
@@ -597,6 +625,7 @@ class WorkflowRuns:
             decision = dict(previous, status=status, at=stamp(), source="operator")
             decision.pop("reason", None)  # The automatic rationale belongs to its own audit event.
             decision.pop("review_method", None)
+            decision.pop("record_only", None)
             result = self.append_checkpoints(row, decision)
             if resume:
                 result['continuation'] = self.continue_reviewed(row, n, attempt)
@@ -702,11 +731,12 @@ class WorkflowRuns:
         return (f"\n工作台步骤编号：{plan}。每步开始前先 POST {url}，头 X-FL-Harness: local-client，"
                 f'JSON {{"op":"report_step","ticket":"{ticket}","step":N}}；完成后 POST 同一地址 '
                 f'{{"op":"report_checkpoint","ticket":"{ticket}","step":N,"attempt":A,"summary":"实际结果","evidence":"证据"}}。'
+                + (PRECISION_REPORTING if row["kind"] == "precision_check" else
                 "evidence：ci <run_id> <40位SHA>、flflow <run_id> <40位SHA>、env <probe_id> <40位SHA>、git <40位SHA>，"
                 "差异分析、兼容适配、复现定位、后端适配用 review <40位基线SHA> <40位候选SHA>。不含日志、路径、凭据；上报不授权。"
                 "按返回的 verification.status 处理：verified 通过，下一步前仍须 report_step；"
                 "reported 读 reason：config_missing 为 true 表示项目缺配置，本步不阻塞，下一步前向操作员说明缺项后继续；否则补证后提交新 attempt，不反复重试；"
-                "failed 修复后上报新 attempt。report_step 被拒绝立即停止。新版本模型测试与范围确认仍须人工授权。")
+                "failed 修复后上报新 attempt。report_step 被拒绝立即停止。新版本模型测试与范围确认仍须人工授权。"))
 
     def flagscale(self, project, meta, payload, create, start, *, prepare=None, control_url="http://127.0.0.1:8766"):
         """Reserve before starting. Never retry a provider call after an ambiguous failure."""
@@ -729,7 +759,10 @@ class WorkflowRuns:
             # The receipt prompt is frozen above. A device task signs a one-use
             # proof over this exact goal, so it can only be prepared once the
             # prompt exists and before the session is created.
-            result = create(prepare(payload) if prepare is not None else payload)
+            prepared = prepare(payload) if prepare is not None else payload
+            if row["kind"] == "precision_check" and payload.get("profile_id"):
+                prepared = {**prepared, "workflow_kind": row["kind"]}
+            result = create(prepared)
             with self.lock:
                 row["task_id"] = result["id"]
                 self.persist()

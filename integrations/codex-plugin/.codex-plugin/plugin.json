@@ -9,8 +9,8 @@
   "requires_local_executor": true,
   "interface": {
     "displayName": "FL 适配工作台",
-    "shortDescription": "查看 FL 插件适配、CI、验收和设备状态",
-    "longDescription": "在 Codex 的全局入口或会话页签中打开可视看板，查看 vLLM-Plugin-FL 和 SGLang-Plugin-FL 的适配进展、CI、验收、设备和任务。支持分支切换、后台采集和主题适配，与 DeepSeek Harness 共用现有看板服务。",
+    "shortDescription": "查看 FL 工作流、精度对齐进度、CI、验收和设备状态",
+    "longDescription": "在 Codex 中查看 vLLM-Plugin-FL 和 SGLang-Plugin-FL 的适配进展、CI、验收、设备和任务。按项目和分支查看版本升级、单后端适配和精度对齐的运行状态，打开网页表单确认并启动工作流。",
     "category": "Productivity",
     "capabilities": ["Interactive", "Read", "Write"],
     "defaultPrompt": ["查看 FL 插件的适配进展", "打开本机 FL 适配工作台"],

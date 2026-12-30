@@ -86,8 +86,13 @@ export function stepCaption(run) {
   return p ? `第 ${p.current} 步 / 共 ${p.total} 步 · ${p.label}` : '运行中 · 尚未上报当前步骤';
 }
 export const checkpointNames = { reported: '已上报，待核验', verified: '核验通过', failed: '核验失败' };
-export const checkpointLabel = c => c && c.source === 'auto' && c.config_missing === true && c.status === 'reported'
-  ? '缺项目配置，未阻塞' : checkpointNames[c?.status];
+export function checkpointLabel(c) {
+  if (c?.source === 'auto' && c.status === 'reported') {
+    if (c.record_only) return '已记录，待汇总';
+    if (c.config_missing) return '缺项目配置，未阻塞';
+  }
+  return checkpointNames[c?.status];
+}
 export const staleCheckpoint = (run, step) => Array.isArray(run.stale_checkpoint_steps) && run.stale_checkpoint_steps.includes(step);
 export function checkpoints(run) {
   return Array.isArray(run.checkpoints) ? run.checkpoints.filter(c => c &&
@@ -177,8 +182,9 @@ function stepChips(run, groups) {
     },
   ];
 }
+export const workflowTypes = { version_upgrade: '版本升级', backend_adapt: '单后端适配', precision_check: '精度对齐' };
 function wfType(run) {
-  return run.kind === 'backend_adapt' ? '单后端适配' : '版本升级';
+  return Object.hasOwn(workflowTypes, run.kind) ? workflowTypes[run.kind] : '版本升级';
 }
 
 export { stepChips, wfType, inferPhase, PHASE_LABEL, sName };
