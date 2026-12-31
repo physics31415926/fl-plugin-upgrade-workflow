@@ -72,22 +72,27 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 
 `codex://plugins/fl-upgrade-workflow@fl-workflow-local/app/fl_upgrade_open`
 
-页面共用网页端的 React 顶栏。「设备」查看机器状态，「工作流」查看所选分支的工作流运行和适配任务，
-「vLLM-Plugin-FL」和「SGLang-Plugin-FL」切换到相应的适配进展。
+页面共用网页端的 React 顶栏和工作区页签。「设备」显示各项目共用的设备。「Workflow 运行」和「FlagScale 会话」汇总各项目、各分支未归档的记录。只有「新建 Workflow」需要用项目按钮选择目标项目。
+进入「vLLM-Plugin-FL」或「SGLang-Plugin-FL」，可以查看后端进展、切换版本分支，或进入「任务」单独查看适配任务。
 「完整管理页」打开对应的网页。修改公共顶栏后在仓库根目录运行 `npm run build --prefix web`，
 同步生成离线插件页面中的导航和样式。
 
-项目与分支切换会读取对应缓存。
-「刷新」重新读取，「重新采集」提交后台采集并轮询结果。采集中、限流、数据过期和采集错误
-会分别显示，未知或过期结果不会被当作已通过。页面通过宿主工具读取脱敏数据，不直接请求本机 HTTP 接口。
+| 操作 | 效果 |
+| --- | --- |
+| 刷新 | 重新读取本机看板的项目、分支和当前数据 |
+| 重载 | 重新读取已安装的本地页面，保留项目、分支、页签和工作流类型。插件服务代码有变化时会提示重启 Codex |
+| 检查更新 | 点击后才访问 GitHub，比较当前插件版本与带有 Codex ZIP 的正式版。可查看发布说明和下载新版，检查不会自动安装或改写本机设置 |
+| 重新采集 | 请求后台采集分支或设备信息并轮询结果 |
+
+如果旧界面没有「重载」按钮，安装后请完全退出并重新打开 Codex。重载不会重启本机看板，也不会中断正在运行的任务。页面通过宿主工具读取脱敏数据，不直接请求本机 HTTP 接口。
 
 不支持 MCP Apps 的客户端仍可使用文字工具；完整任务管理和凭据录入保留在原看板页面。
 页面注册方式参考 [OpenAI 官方示例](https://github.com/openai/mcp-extensions/tree/main/plugins/bits-and-bolts)。
 
 ## 从 Codex 新建精度对齐工作流
 
-1. 打开「工作流」，选择项目和分支。运行列表展示工作流类型、执行器、后端、运行状态、步骤和核验状态。
-2. 在「工作流类型」中选择「精度对齐」，点击「新建 Workflow」。网页表单会带入项目、分支和类型。分支已不可用时需要重新选择。
+1. 打开「工作流」中的「新建 Workflow」，点击目标项目按钮，选择分支。
+2. 在「工作流类型」中选择「精度对齐」，点击「打开配置表单」。网页表单会带入项目、分支和类型。分支已不可用时需要重新选择。
 3. 选择目标后端和执行器，注明模型及修订、同框架同版本的原生基线、用例和预设阈值。在网页确认后再启动。打开表单不会分配设备或创建任务。
 
 vLLM 和 SGLang 都使用 FlagScale-Agent 的 `infer-precision-check` 技能。请先更新本机看板代码并重启看板，确认配置的技能目录包含该技能。执行器可以是 DeepSeek Harness 或 FlagScale。Codex 只读取运行摘要并提供表单入口。任务结束后，请在完整管理页核对四项结果和证据时效。
@@ -127,7 +132,7 @@ MCP server 为 `fl_upgrade_workflow`，工具为 `fl_upgrade_dashboard`：
 | `stop` | 仅停止本 MCP 实例启动的看板 |
 | `read` | 用白名单中的 `path` 及可选 `project` / `branch` 读取脱敏摘要 |
 
-读取 `/api/workflow-runs` 时必须指定 `project`，可用 `branch` 筛选。返回的摘要不含提示词、会话标识、原始日志或证据正文。
+读取 `/api/workflow-runs` 或 `/api/flagscale-sessions` 时必须指定 `project`，可用 `branch` 筛选。返回的摘要不含提示词、会话标识、原始日志或证据正文。
 
 `fl_upgrade_open({})` 打开页面并返回初始状态；
 `fl_upgrade_refresh({target: "branch" | "devices", project, branch?})` 只触发所选分支或设备的后台采集，

@@ -1,7 +1,7 @@
 /** Local Codex MCP transport. The packaged dashboard.mjs is the Harness module;
  * only its pure request/projection helpers are used, never its plugin apply(). */
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -9,8 +9,27 @@ import { dashboardBridge } from './dashboard.mjs'
 
 const { slowReadPaths, callUpstream, summarizeUpstream, redactText } = dashboardBridge
 const WORKFLOWS = '/api/workflow-runs'
-const readPaths = [...dashboardBridge.readPaths, WORKFLOWS]
+const SESSIONS = '/api/flagscale-sessions'
+const readPaths = [...dashboardBridge.readPaths, WORKFLOWS, SESSIONS]
 const workflowKinds = ['version_upgrade', 'backend_adapt', 'precision_check']
+
+// Apply visibility rules before the summary drops lifecycle fields and counts rows.
+function visibleRecord(row) {
+  return row && !row.archived && !row.archived_at && !row.deleted_at
+    && row.status !== 'archived' && row.status !== 'deleted'
+}
+
+function sessionSummary(body, { project, branch }) {
+  if (!Array.isArray(body?.sessions)) throw new Error('invalid session response')
+  const sessions = body.sessions.filter(row => visibleRecord(row) && row.project_id === project
+    && (!branch || row.branch === branch)).map(row => ({
+      title: redactText(row.title, 80), model: redactText(row.session_model || row.model, 100),
+      branch: redactText(row.branch, 200),
+      status: typeof row.status === 'string' ? row.status.slice(0, 40) : null,
+      updated_at: typeof row.updated_at === 'string' ? row.updated_at.slice(0, 35) : null,
+    }))
+  return { sessions }
+}
 
 // The upstream endpoint returns all projects and private receipts even for a
 // scoped query. Never pass those objects to the general-purpose summarizer.
@@ -18,7 +37,8 @@ function workflowSummary(body, { project, branch }) {
   if (!Array.isArray(body?.runs)) throw new Error('invalid workflow response')
   const plans = body.plans || {}
   const kinds = workflowKinds.filter(kind => Array.isArray(plans[kind]) && plans[kind].length > 0)
-  const runs = body.runs.filter(row => row?.project_id === project && (!branch || row.branch === branch)
+  const runs = body.runs.filter(row => visibleRecord(row) && row.project_id === project && (!branch || row.branch === branch)
+    && !(row.executor === 'harness' && row.status === 'missing')
     && workflowKinds.includes(row.kind) && ['harness', 'flagscale'].includes(row.executor))
     .map(row => {
       const step = row.step_progress?.current
@@ -28,7 +48,7 @@ function workflowSummary(body, { project, branch }) {
       const position = gate?.blocked && valid(gate.step) ? gate.step : step
       const label = valid(position) ? plan[position - 1] : null
       return {
-        kind: row.kind, executor: row.executor,
+        kind: row.kind, executor: row.executor, branch: redactText(row.branch, 200),
         backend: typeof row.backend === 'string' ? row.backend.slice(0, 64) : null,
         status: typeof row.status === 'string' ? row.status.slice(0, 40) : null,
         started_at: typeof row.started_at === 'string' ? row.started_at.slice(0, 35) : null,
@@ -45,6 +65,37 @@ const ROOT = dirname(fileURLToPath(import.meta.url))
 const VERSION = JSON.parse(readFileSync(join(ROOT, '.codex-plugin', 'plugin.json'), 'utf8')).version
 export const UI_URI = `ui://fl-workflow/workbench-${VERSION}.html`
 const UI_MIME = 'text/html;profile=mcp-app'
+const releases = dashboardBridge.releases
+
+// Only offer stable releases with the matching Codex ZIP. Never follow a
+// download URL or render prose supplied by the release feed.
+export async function checkUpdate(request = fetch) {
+  try {
+    const response = await request(releases.api + '?per_page=20', {
+      redirect: 'error', signal: AbortSignal.timeout(releases.timeout),
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'fl-upgrade-workflow-codex/' + VERSION },
+    })
+    if (!response.ok) return { ok: false, error: [403, 429].includes(response.status) ? 'rate-limited' : 'network' }
+    const rows = await response.json()
+    let latest = null
+    for (const row of rows) {
+      if (row?.draft || row?.prerelease || typeof row?.tag_name !== 'string' || !row.tag_name.startsWith(releases.tagPrefix)) continue
+      const version = row.tag_name.slice(releases.tagPrefix.length)
+      if (!/^\d+\.\d+\.\d+$/.test(version) || !Array.isArray(row.assets)) continue
+      const name = `fl-upgrade-workflow-codex-${version}.zip`
+      const url = releases.page + '/download/' + row.tag_name + '/' + name
+      if (!row.assets.some(asset => asset?.name === name && asset.browser_download_url === url)) continue
+      if (!latest || releases.compareVersions(version, latest) > 0) latest = version
+    }
+    if (!latest) return { ok: false, error: 'no-release' }
+    const tag = releases.tagPrefix + latest
+    return { ok: true, installed: VERSION, latest, newer: releases.compareVersions(VERSION, latest) < 0,
+      notes: releases.page + '/tag/' + tag,
+      download: releases.page + '/download/' + tag + '/fl-upgrade-workflow-codex-' + latest + '.zip' }
+  } catch (error) {
+    return { ok: false, error: error?.name === 'TimeoutError' ? 'timeout' : 'network' }
+  }
+}
 
 export function loadSettings(root = ROOT, env = process.env) {
   const file = join(root, 'settings.json')
@@ -212,7 +263,7 @@ export function createDashboardRuntime(raw = {}) {
 
   async function read(args) {
     if (!readPaths.includes(args.path)) return { ok: false, error: 'path must be one of the allowed read endpoints', allowed: readPaths }
-    if (args.path === WORKFLOWS && !args.project?.trim()) return { ok: false, error: 'workflow runs require a project' }
+    if ([WORKFLOWS, SESSIONS].includes(args.path) && !args.project?.trim()) return { ok: false, error: 'a project is required' }
     if (!(await probe())) return { ok: false, error: 'dashboard is not running', ...await status() }
     const query = new URLSearchParams()
     for (const key of ['project', 'branch']) if (args[key]) query.set(key, args[key])
@@ -230,7 +281,14 @@ export function createDashboardRuntime(raw = {}) {
         default_branch: project.default_branch,
       })) : [],
     }
-    const summary = args.path === WORKFLOWS ? workflowSummary(body, args) : summarizeUpstream(args.path, body)
+    if (args.path === '/api/adaptation-tasks' && Array.isArray(body?.tasks)) {
+      // The native observer emits placeholders for inaccessible rollout files.
+      // A readable thread without lifecycle events can also be unknown, but has no error.
+      body.tasks = body.tasks.filter(task => visibleRecord(task)
+        && !(task.source === 'codex_native' && task.status === 'unknown' && task.error))
+    }
+    const summary = args.path === WORKFLOWS ? workflowSummary(body, args)
+      : args.path === SESSIONS ? sessionSummary(body, args) : summarizeUpstream(args.path, body)
     const result = { ok: !body?.error, status: upstream.status, summarized: true, body: sanitize(summary) }
     if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT_BYTES) return { ok: false, error: 'summary is too large; select a project or branch' }
     return result
@@ -336,6 +394,24 @@ export const refreshTool = {
   _meta: { ui: { visibility: ['model', 'app'] } },
 }
 
+const maintenanceTool = {
+  name: 'fl_upgrade_maintenance',
+  title: '工作台重载和版本检查',
+  description: 'Reload the packaged workbench UI or check for a published Codex ZIP. Never installs updates.',
+  inputSchema: {
+    type: 'object', properties: { action: { type: 'string', enum: ['reload', 'check_update'] } },
+    required: ['action'], additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  _meta: { ui: { visibility: ['app'] } },
+}
+
+function runtimeStamp() {
+  return ['server.mjs', 'dashboard.mjs', '.codex-plugin/plugin.json']
+    .map(file => statSync(join(ROOT, file)).mtimeMs).join('/')
+}
+const startedStamp = runtimeStamp()
+
 function workbenchResource() {
   return {
     uri: UI_URI, mimeType: UI_MIME,
@@ -363,7 +439,7 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
       const supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25', '2026-07-28']
       reply({ protocolVersion: supported.includes(request.params?.protocolVersion) ? request.params.protocolVersion : '2025-06-18', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'fl-upgrade-workflow', version: VERSION } })
     } else if (request.method === 'ping') reply({})
-    else if (request.method === 'tools/list') reply({ tools: [tool, openTool, refreshTool] })
+    else if (request.method === 'tools/list') reply({ tools: [tool, openTool, refreshTool, maintenanceTool] })
     else if (request.method === 'resources/list') reply({ resources: [{ uri: UI_URI, name: 'fl-upgrade-workbench', title: 'FL 适配工作台', mimeType: UI_MIME }] })
     else if (request.method === 'resources/templates/list') reply({ resourceTemplates: [] })
     else if (request.method === 'resources/read') {
@@ -372,6 +448,21 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
       catch { fail(request.id, -32603, 'Workbench UI resource is unavailable') }
     }
     else if (request.method === 'tools/call') {
+      if (request.params?.name === maintenanceTool.name) {
+        const args = request.params.arguments
+        if (!args || Object.keys(args).length !== 1 || !['reload', 'check_update'].includes(args.action)) {
+          fail(request.id, -32602, 'Invalid maintenance action'); return
+        }
+        try {
+          const reload = args.action === 'reload'
+          const result = reload ? { ok: true, restartRequired: startedStamp !== runtimeStamp() } : await checkUpdate()
+          // Only the app receives its own packaged UI. No caller-supplied path,
+          // dashboard response or GitHub asset can become the reload source.
+          reply({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
+            ...(reload ? { _meta: { workbench: workbenchResource() } } : {}) })
+        } catch { fail(request.id, -32603, 'Workbench resource is unavailable') }
+        return
+      }
       const execute = new Map([[tool.name, runtime.execute], [openTool.name, runtime.open], [refreshTool.name, runtime.refresh]]).get(request.params?.name)
       if (!execute) { fail(request.id, -32602, 'Unknown tool'); return }
       try {

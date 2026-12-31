@@ -379,9 +379,34 @@ test('workflow summaries isolate the project and branch and exclude private rece
   assert.equal(value.ok, true)
   assert.deepEqual(value.body.kinds, ['precision_check'])
   assert.equal(value.body.runs.length, 1)
+  assert.equal(value.body.runs[0].branch, 'dev/test')
   assert.deepEqual(value.body.runs[0].step, { current: 2, total: 2, label: '精度对齐报告' })
   assert.equal(value.body.runs[0].checkpoint, 'reported')
   assert.doesNotMatch(JSON.stringify(value), /private/)
+})
+
+test('Codex drops archived and missing runs without hiding completed ones', async () => {
+  const run = { project_id: 'vllm', branch: 'dev', executor: 'harness', kind: 'backend_adapt', status: 'completed' }
+  reply = () => ({ body: { runs: [
+    { ...run, archived: true }, { ...run, status: 'archived' }, { ...run, status: 'missing' },
+    { ...run, executor: 'flagscale', archived_at: '2026-01-01' }, { ...run, deleted_at: '2026-01-01' },
+    { ...run, archived: false, backend: 'cuda' },
+  ] } })
+  const { value } = await invoke({ action: 'read', path: '/api/workflow-runs', project: 'vllm' })
+  assert.deepEqual(value.body.runs.map(row => row.backend), ['cuda'])
+})
+
+test('task counts exclude archived records and unavailable native placeholders only', async () => {
+  const native = { source: 'codex_native', status: 'unknown', branch: 'dev' }
+  reply = () => ({ body: { tasks: [
+    { ...native, id: 'unavailable', error: 'Native task runtime record unavailable; status is unknown' },
+    { ...native, id: 'readable', progress_summary: 'checking' },
+    { id: 'old', archived: true }, { id: 'removed', deleted_at: '2026-01-01' },
+    { id: 'failed', status: 'failed', error: 'test failed' },
+  ] } })
+  const { value } = await invoke({ action: 'read', path: '/api/adaptation-tasks', project: 'vllm' })
+  assert.deepEqual(value.body.tasks.map(row => row.id), ['readable', 'failed'])
+  assert.equal(value.body.task_count, 2)
 })
 
 test('read queries preserve branch names and rewrite the loopback Host', async () => {
@@ -619,4 +644,53 @@ test('a dashboard started by this MCP instance uses fixed loopback arguments and
       try { process.kill(pid) } catch {}
     }
   }
+})
+
+test('maintenance is app-only and reload is limited to the packaged workbench', async () => {
+  const listed = await client.request('tools/list', {})
+  const tool = listed.result.tools.find(row => row.name === 'fl_upgrade_maintenance')
+  assert.deepEqual(tool._meta.ui.visibility, ['app'])
+  const { response, value } = await invokeTool(tool.name, { action: 'reload' })
+  assert.deepEqual(value, { ok: true, restartRequired: false })
+  const resource = response.result._meta.workbench
+  const current = await client.request('resources/read', { uri: resource.uri })
+  assert.deepEqual(resource, current.result.contents[0])
+  for (const args of [{ action: 'reload', path: 'settings.json' }, { action: 'install' }, { action: 'check_update', url: 'https://example.invalid' }]) {
+    const result = await client.request('tools/call', { name: tool.name, arguments: args })
+    assert.equal(result.error.code, -32602)
+  }
+})
+
+test('update checks require a matching official stable Codex ZIP and compare numeric versions', async () => {
+  const { checkUpdate } = await import(require('node:url').pathToFileURL(path.join(installed, 'server.mjs')).href)
+  function release(version, extra = {}) {
+    const tag = 'dsh-plugin-v' + version
+    const name = 'fl-upgrade-workflow-codex-' + version + '.zip'
+    return { tag_name: tag, assets: [{ name, browser_download_url: 'https://github.com/physics31415926/fl-plugin-upgrade-workflow/releases/download/' + tag + '/' + name }], ...extra }
+  }
+  const candidates = [release('7.10.0'), release('7.2.0'), release('8.1.0', { draft: true }),
+    release('8.2.0', { prerelease: true }), release('8.3.0-rc.1'), release('8.4.0', { assets: [] }), release('8.5.0')]
+  candidates.at(-1).assets[0].browser_download_url = 'https://example.invalid/private'
+  let url
+  const result = await checkUpdate(async endpoint => {
+    url = endpoint
+    return { ok: true, json: async () => candidates }
+  })
+  assert.match(url, /^https:\/\/api.github.com\/repos\//)
+  assert.equal(result.latest, '7.10.0')
+  assert.equal(result.newer, true)
+  assert.equal(result.download, candidates[0].assets[0].browser_download_url)
+  assert.equal((await checkUpdate(async () => ({ ok: false, status: 429 }))).error, 'rate-limited')
+  assert.equal((await checkUpdate(async () => ({ ok: true, json: async () => [] }))).error, 'no-release')
+  assert.equal((await checkUpdate(async () => { throw new Error('private') })).error, 'network')
+})
+
+test('FlagScale summaries exclude other scopes, archived rows and transcripts', async () => {
+  const row = { title: 'Current', project_id: 'vllm', branch: 'dev', id: 'private', messages: ['private'] }
+  reply = () => ({ body: { sessions: [row, { ...row, archived: true }, { ...row, project_id: 'other' }, { ...row, branch: 'other' }] } })
+  assertFailure(await invoke({ action: 'read', path: '/api/flagscale-sessions' }))
+  const { value } = await invoke({ action: 'read', path: '/api/flagscale-sessions', project: 'vllm', branch: 'dev' })
+  assert.deepEqual(value.body.sessions.map(s => s.title), ['Current'])
+  assert.equal(value.body.sessions[0].branch, 'dev')
+  assert.doesNotMatch(JSON.stringify(value), /private/)
 })

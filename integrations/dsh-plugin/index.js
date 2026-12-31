@@ -4318,6 +4318,10 @@ export function apply(ctx, rawConfig) {
 /** Host-independent helpers shared with the separately packaged Codex bridge.
  * Importing this module does not activate Harness or start the dashboard. */
 export const dashboardBridge = Object.freeze({
+  releases: Object.freeze({
+    api: RELEASE_API, page: `https://github.com/${RELEASE_OWNER}/${RELEASE_REPO}/releases`,
+    tagPrefix: RELEASE_TAG_PREFIX, timeout: RELEASE_TIMEOUT_MS, compareVersions,
+  }),
   readPaths: Object.freeze([...READ_PATHS]),
   slowReadPaths: Object.freeze([...SLOW_READ_PATHS]),
   callUpstream,

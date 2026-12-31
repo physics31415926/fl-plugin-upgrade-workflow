@@ -6,7 +6,7 @@ import { Settings, scoped, useResource } from './sessions-common';
 import { CreateWorkflow } from './sessions-create';
 import { WorkflowRuns } from './sessions-runs';
 
-const tabs = { workflow: 'Workflow 运行', 'new-workflow': '新建 Workflow', flagscale: 'FlagScale 会话' };
+import { WorkspaceTabs, workspaceTabs as tabs } from './workspace-tabs';
 function activeHash() {
   const key = location.hash.replace(/^#tab-/, '');
   return Object.hasOwn(tabs, key) ? key : 'workflow';
@@ -37,21 +37,7 @@ function Workspace({ initialProject, selected, setSelected, verifiedModel }) {
   );
   return (
     <>
-      <div className="tabs-nav" role="tablist" aria-label="工作区">
-        {Object.entries(tabs).map(([key, label]) => (
-          <button
-            id={'tab-' + key}
-            className="tab-btn"
-            role="tab"
-            key={key}
-            aria-selected={tab === key}
-            aria-controls={'panel-' + key}
-            onClick={() => navigate(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <WorkspaceTabs active={tab} onSelect={navigate} />
       {Object.keys(tabs).map((key) => (
         <section
           key={key}

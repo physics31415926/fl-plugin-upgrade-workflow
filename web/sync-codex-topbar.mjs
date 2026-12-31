@@ -15,20 +15,28 @@ export async function codexTopbar() {
       contents: `
         import React from 'react';
         import { Topbar } from './react/topbar';
+        import { WorkspaceTabs } from './react/workspace-tabs';
         const actions = <>
           <span className="badge" id="service-status"><span className="dot" /><span id="service-label">正在连接</span></span>
           <button className="tb-btn" type="button" id="service-action" hidden>启动看板</button>
-          <button className="tb-btn" type="button" id="reload" disabled>刷新</button>
+          <button className="tb-btn" type="button" id="reload" title="重新读取当前看板数据" disabled>刷新</button>
+          <button className="tb-btn" type="button" id="reload-ui" title="从已安装的插件重新加载页面，保留当前项目和分支" disabled>重载</button>
+          <button className="tb-btn" type="button" id="check-update" title="检查 GitHub 上的 Codex 插件正式版" disabled>检查更新</button>
           <button className="tb-btn" type="button" id="open-management" disabled>完整管理页 ↗</button>
         </>;
-        export default <Topbar actions={actions} />;
+        const notice = <div id="update-info" role="status" hidden />;
+        export default <>
+          <Topbar actions={actions} notice={notice} />
+          <div id="workspace-tabs" hidden><WorkspaceTabs active="workflow" /></div>
+        </>;
       `,
     },
     platform: 'node', format: 'esm', bundle: true, write: false,
     define: { 'process.env.NODE_ENV': '"production"', 'location.href': '"https://dashboard.invalid/"' },
   });
   const component = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
-  const header = JSDOM.fragment(renderToStaticMarkup(component.default)).firstElementChild;
+  const fragment = JSDOM.fragment(renderToStaticMarkup(component.default));
+  const header = fragment.firstElementChild;
   // Route dashboard links through the host instead of leaving the MCP frame.
   const nav = header.querySelector('nav');
   nav.id = 'tabs';
@@ -42,7 +50,20 @@ export async function codexTopbar() {
     link.dataset.tab = tab;
     link.setAttribute('aria-controls', 'content');
   }
-  return header.outerHTML;
+  // Harness and the web workspace also consume these rules from sessions.html.
+  const template = await readFile(new URL('./templates/sessions.html', import.meta.url), 'utf8');
+  const picker = template.match(/^    \.nwf-proj-row\{[\s\S]*?(?=^    \/\* main form)/m)?.[0].trimEnd();
+  const styles = template.split(/\r?\n/).filter(line =>
+    /^    \.(tabs-nav|tab-btn|run-list|run-item|run-top|run-summary|run-metrics|stats-row|stat|refresh-ts|nwf-section-label)\b/.test(line)
+  ).join('\n');
+  const harness = await readFile(new URL('../integrations/dsh-plugin/client.js', import.meta.url), 'utf8');
+  const projectStyles = harness.split(/\r?\n/).filter(line =>
+    /^  \.(hero|eyebrow|branch-stats|project-nav)\b/.test(line)
+  ).join('\n');
+  if (!styles.includes('.tabs-nav{') || !projectStyles.includes('.hero-content') || !picker) {
+    throw Error('Missing shared workspace styles');
+  }
+  return [header.outerHTML, '<style>', styles, picker.replaceAll('\r\n', '\n'), projectStyles, '</style>', fragment.lastElementChild.outerHTML].join('\n');
 }
 
 export async function syncCodexTopbar() {

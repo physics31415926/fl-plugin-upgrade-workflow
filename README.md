@@ -33,7 +33,9 @@ codex plugin add fl-upgrade-workflow@fl-workflow-local
 
 依赖：Node.js 22+、Python 3.11+、Git。详见 [Codex 插件说明](integrations/codex-plugin/README.md)。
 
-在 Codex 的「工作流」页可按项目和分支查看运行进度。选择 **精度对齐 → 新建 Workflow**，在网页表单中选择目标后端和执行器，确认后启动。请同步更新并重启本机看板，确保 FlagScale-Agent 中已安装 `infer-precision-check`。
+在 Codex 的「工作流」页可查看所有项目未归档的运行和 FlagScale 会话。进入 **新建 Workflow**，选择项目和分支，再选择 **精度对齐 → 打开配置表单**，在网页中选择目标后端和执行器，确认后启动。请同步更新并重启本机看板，确保 FlagScale-Agent 中已安装 `infer-precision-check`。
+
+顶栏的 **刷新** 重新读取数据，**重载** 从本地插件重新加载界面并保留当前选择。**检查更新** 会查询 GitHub 正式版，提供发布说明和新版 Codex 安装包。安装新版后如提示插件服务已变更，请退出并重新打开 Codex。
 
 ### 从源码构建
 

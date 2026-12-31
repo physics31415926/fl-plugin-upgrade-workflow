@@ -128,6 +128,13 @@ async function answerRead(page, pathname, body) {
   await page.answerTool(request, { ok: true, status: 200, summarized: true, body })
   return request
 }
+async function answerWorkspace(page, path, first, second = { runs: [], sessions: [] }) {
+  for (const [index, project] of projects.entries()) {
+    const request = page.tool('fl_upgrade_dashboard', { action: 'read', path, project: project.id })
+    assert.equal(request.params.arguments.branch, undefined)
+    await page.answerTool(request, { ok: true, body: index ? second : first })
+  }
+}
 async function bootstrap(page, data = branchData()) {
   await initialize(page)
   await answerStatus(page)
@@ -176,21 +183,31 @@ test('project, branch and tab changes query the selected scope through host tool
   await answerStatus(ui)
   const branch = await answerRead(ui, '/api/branch-status', branchData('next', 'CUDA next'))
   assert.deepEqual(branch.params.arguments, { action: 'read', path: '/api/branch-status', project: 'vllm', branch: 'next' })
-  await ui.change('project', 'sglang')
+  await ui.click('tab-sglang')
   await answerStatus(ui)
   const options = await answerRead(ui, '/api/branches', { branch: 'sglang-dev', branches: ['sglang-dev'] })
   assert.equal(options.params.arguments.project, 'sglang')
   const switched = await answerRead(ui, '/api/branch-status', branchData('sglang-dev', 'SGLang CUDA'))
   assert.equal(switched.params.arguments.branch, 'sglang-dev')
-  assert.equal(ui.node('project').value, 'sglang')
+  assert.equal(ui.node('tab-sglang').className, 'current')
+  assert.doesNotMatch(html, /<select[^>]+(?:id="project"|aria-label="项目")/)
   await ui.click('tab-devices')
   await answerStatus(ui)
   const devices = await answerRead(ui, '/api/devices', { hosts: [], summary: {}, updated_at: '2026-01-02T03:04:05Z' })
   assert.deepEqual(devices.params.arguments, { action: 'read', path: '/api/devices', project: 'sglang' })
+  assert.equal(ui.node('filters').hidden, true)
   assert.equal(ui.node('branch-field').hidden, true)
   await ui.click('tab-tasks')
   await answerStatus(ui)
-  await answerRead(ui, '/api/workflow-runs', { kinds: ['version_upgrade'], runs: [] })
+  await answerWorkspace(ui, '/api/workflow-runs', { kinds: ['version_upgrade'], runs: [] })
+  assert.match(ui.node('workflow-runs').textContent, /暂无工作流/)
+  assert.equal(ui.messages.some(m => m.params?.arguments?.path === '/api/adaptation-tasks'), false)
+  await ui.click('tab-sglang')
+  await answerStatus(ui)
+  await answerRead(ui, '/api/branch-status', branchData('sglang-dev'))
+  await ui.click('view-tasks')
+  assert.equal(ui.node('panel-workflow').hidden, true)
+  await answerStatus(ui)
   const tasks = await answerRead(ui, '/api/adaptation-tasks', { tasks: [
     { title: 'Current task', branch: 'sglang-dev', status: 'running', provider: 'codex' },
     { title: 'Other branch task', branch: 'other', status: 'running' },
@@ -198,6 +215,32 @@ test('project, branch and tab changes query the selected scope through host tool
   assert.equal(tasks.params.arguments.branch, 'sglang-dev')
   assert.match(ui.node('content').textContent, /Current task/)
   assert.doesNotMatch(ui.node('content').textContent, /Other branch task/)
+  await ui.click('tab-tasks')
+  await answerStatus(ui)
+  await answerWorkspace(ui, '/api/workflow-runs', { kinds: ['version_upgrade'], runs: [] })
+  assert.equal(ui.node('panel-workflow').hidden, false)
+  assert.doesNotMatch(ui.node('content').textContent, /Current task/)
+})
+
+test('polling removes archived runs, clears failed snapshots and shows restored runs', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await bootstrap(ui)
+  await ui.click('tab-tasks')
+  const runs = [{ kind: 'version_upgrade', executor: 'harness', backend: 'fixture', status: 'completed' }]
+  for (const [index, current] of [runs, [], runs, null, runs].entries()) {
+    if (index) await ui.timer(10000)
+    await answerStatus(ui)
+    if (current) {
+      await answerWorkspace(ui, '/api/workflow-runs', { kinds: ['version_upgrade'], runs: current })
+    } else {
+      const request = ui.tool('fl_upgrade_dashboard', { path: '/api/workflow-runs' })
+      await answerRead(ui, '/api/workflow-runs', { runs: [] })
+      await ui.answerTool(request, { ok: false, error: 'Listing unavailable' })
+      assert.match(ui.node('content').textContent, /Listing unavailable/)
+      assert.equal(ui.node('new-workflow').disabled, true)
+    }
+    assert.equal(ui.node('workflow-runs').textContent.includes('fixture'), current === runs)
+  }
 })
 
 test('precision alignment opens a scoped creation form and never issues a launch command', async t => {
@@ -205,15 +248,19 @@ test('precision alignment opens a scoped creation form and never issues a launch
   await bootstrap(ui)
   await ui.click('tab-tasks')
   await answerStatus(ui)
-  const read = await answerRead(ui, '/api/workflow-runs', { kinds: ['precision_check'], runs: [{
+  await answerWorkspace(ui, '/api/workflow-runs', { kinds: ['precision_check'], runs: [{
     kind: 'precision_check', executor: 'flagscale', backend: 'ascend', status: 'idle',
     step: { current: 8, total: 8, label: '精度对齐报告' }, checkpoint: 'reported',
   }] })
-  await answerRead(ui, '/api/adaptation-tasks', { tasks: [] })
-  assert.equal(read.params.arguments.branch, 'dev')
-  assert.equal(read.params.arguments.project, 'vllm')
-  await ui.change('workflow-kind', 'precision_check')
+  assert.equal(ui.node('filters').hidden, true)
   assert.match(ui.node('workflow-runs').textContent, /8\/8 精度对齐报告 · 待复核/)
+  assert.match(ui.node('workflow-runs').textContent, /步骤概览.*运行总数/)
+  await ui.click('tab-new-workflow')
+  await answerStatus(ui)
+  await answerRead(ui, '/api/workflow-runs', { kinds: ['precision_check'], runs: [] })
+  assert.equal(ui.node('panel-new-workflow').hidden, false)
+  assert.equal(ui.node('panel-workflow').hidden, true)
+  await ui.change('workflow-kind', 'precision_check')
   await ui.click('new-workflow')
   assert.equal(ui.take('ui/open-link').params.url,
     state.dashboardUrl + 'sessions?project=vllm&kind=precision_check&branch=dev#tab-new-workflow')
@@ -223,9 +270,8 @@ test('precision alignment opens a scoped creation form and never issues a launch
   assert.equal(ui.node('new-workflow').disabled, true)
   await answerStatus(ui)
   await answerRead(ui, '/api/workflow-runs', { kinds: ['backend_adapt'], runs: [] })
-  await answerRead(ui, '/api/adaptation-tasks', { tasks: [] })
   assert.equal(ui.node('new-workflow').disabled, true)
-  assert.match(ui.node('workflow-runs').textContent, /更新并重启/)
+  assert.match(ui.node('workflow-support').textContent, /更新并重启/)
 })
 
 test('stale evidence and read failures remain visible while cached data is retained', async t => {
@@ -279,7 +325,6 @@ test('a late response for the old branch cannot replace the newly selected scope
   await ui.change('branch', 'next')
   await ui.answerTool(old, { ok: true, body: branchData('dev', 'OLD RESPONSE') })
   assert.doesNotMatch(ui.node('content').textContent, /OLD RESPONSE/)
-  await ui.timer(0)
   await answerStatus(ui)
   const fresh = await answerRead(ui, '/api/branch-status', branchData('next', 'NEW RESPONSE'))
   assert.equal(fresh.params.arguments.branch, 'next')
@@ -349,9 +394,152 @@ test('navigation highlights the selected scope and opens its full management vie
   assert.equal(ui.take('ui/open-link').params.url, state.dashboardUrl + 'sglang?project=sglang&branch=sglang-dev')
   await ui.click('tab-tasks')
   await answerStatus(ui)
-  await answerRead(ui, '/api/workflow-runs', { kinds: ['backend_adapt'], runs: [] })
-  await answerRead(ui, '/api/adaptation-tasks', { tasks: [] })
+  await answerWorkspace(ui, '/api/workflow-runs', { kinds: ['backend_adapt'], runs: [] })
   await ui.click('open-management')
-  assert.equal(ui.take('ui/open-link').params.url, state.dashboardUrl + 'sessions?project=sglang')
+  assert.equal(ui.take('ui/open-link').params.url, state.dashboardUrl + 'sessions')
   assert.equal(ui.node('tab-tasks').className, 'current')
+})
+
+test('FlagScale spans all projects and late responses cannot replace runs', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await bootstrap(ui)
+  await ui.click('tab-tasks')
+  await answerStatus(ui)
+  await answerWorkspace(ui, '/api/workflow-runs', { runs: [], kinds: ['version_upgrade'] })
+  await ui.click('tab-flagscale')
+  assert.equal(ui.node('tab-flagscale').getAttribute('aria-selected'), 'true')
+  await answerStatus(ui)
+  await answerWorkspace(ui, '/api/flagscale-sessions', { sessions: [{ title: 'FlagScale fixture' }] },
+    { sessions: [{ title: 'Another session', branch: 'other' }] })
+  assert.equal(ui.node('filters').hidden, true)
+  assert.match(ui.node('panel-flagscale').textContent, /Another session.*SGLang-Plugin-FL.*other/)
+  assert.match(ui.node('panel-flagscale').textContent, /FlagScale fixture/)
+  await ui.timer(10000)
+  await answerStatus(ui)
+  const slow = ui.tool('fl_upgrade_dashboard', { path: '/api/flagscale-sessions' })
+  await answerRead(ui, '/api/flagscale-sessions', { sessions: [] })
+  await ui.click('tab-workflow')
+  await answerStatus(ui)
+  await answerWorkspace(ui, '/api/workflow-runs', { runs: [], kinds: ['version_upgrade'] })
+  await ui.answerTool(slow, { ok: true, body: { sessions: [{ title: 'old' }] } })
+  assert.match(ui.node('workflow-runs').textContent, /暂无工作流/)
+  assert.equal(ui.node('panel-flagscale').textContent, '')
+})
+
+test('updates are manual and retryable even without a running dashboard', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await initialize(ui)
+  await ui.answerTool(ui.tool('fl_upgrade_dashboard'), { ...state, running: false })
+  assert.equal(ui.messages.some(m => m.params?.name === 'fl_upgrade_maintenance'), false)
+  for (const [result, label] of [
+    [{ ok: false, error: 'rate-limited' }, /请求受限/],
+    [{ ok: true, installed: version, latest: version, newer: false }, /暂无更新/],
+    [{ ok: true, installed: version, latest: '1.0.0', newer: true }, /可更新到 v1.0.0.*下载 Codex/],
+  ]) {
+    await ui.click('check-update')
+    assert.equal(ui.node('check-update').disabled, true)
+    await ui.answerTool(ui.tool('fl_upgrade_maintenance', { action: 'check_update' }), result)
+    assert.match(ui.node('update-info').textContent, label)
+    assert.equal(ui.node('update-info').hidden, false)
+  }
+})
+
+test('reload rejects ordinary tool text and leaves the current view usable', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await bootstrap(ui)
+  await ui.click('reload-ui')
+  await ui.answerTool(ui.tool('fl_upgrade_maintenance', { action: 'reload' }), { ok: true, text: html })
+  assert.match(ui.node('action-notice').textContent, /重载失败/)
+  assert.match(ui.node('content').textContent, /CUDA fixture/)
+  assert.equal(ui.node('reload-ui').disabled, false)
+})
+
+test('reloading mounts the installed resource and keeps one host connection and the selected scope', async t => {
+  const { JSDOM } = require('node:module').createRequire(path.resolve(__dirname, '../web/package.json'))('jsdom')
+  const calls = []
+  const data = {
+    '/api/projects': { projects, default_project: 'vllm' },
+    '/api/branches': { branch: 'dev', branches: ['dev', 'next'] },
+    '/api/branch-status': branchData(),
+    '/api/workflow-runs': { runs: [], kinds: ['precision_check'] },
+  }
+  const dom = new JSDOM(html, {
+    runScripts: 'dangerously', pretendToBeVisual: true,
+    beforeParse(window) {
+      const host = { postMessage(message) {
+        if (!message.id) return
+        calls.push(message)
+        const args = message.params.arguments
+        let result
+        if (message.method === 'ui/initialize') result = { protocolVersion: '2026-01-26' }
+        else if (args.action === 'reload') result = {
+          structuredContent: { ok: true, restartRequired: true },
+          _meta: { workbench: {
+            uri: 'ui://fl-workflow/workbench-' + version + '.html', mimeType: 'text/html;profile=mcp-app',
+            text: html.replace('打开配置表单', '新版配置表单'),
+          } },
+        }
+        else result = { structuredContent: args.action === 'status' ? state : { ok: true, body: data[args.path] } }
+        queueMicrotask(() => window.dispatchEvent(new window.MessageEvent('message', {
+          source: host, data: { jsonrpc: '2.0', id: message.id, result },
+        })))
+      } }
+      Object.defineProperty(window, 'parent', { value: host })
+    },
+  })
+  t.after(() => dom.window.close())
+  const node = id => dom.window.document.getElementById(id)
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  await settle()
+  node('tab-tasks').click()
+  await settle()
+  node('tab-new-workflow').click()
+  await settle()
+  for (const [id, value] of [['branch', 'next'], ['workflow-kind', 'precision_check']]) {
+    node(id).value = value
+    node(id).dispatchEvent(new dom.window.Event('change'))
+    await settle()
+  }
+  for (let i = 0; i < 2; i++) {
+    node('reload-ui').click()
+    await settle()
+    assert.match(node('new-workflow').textContent, /新版配置表单/)
+    assert.equal(node('new-workflow').disabled, false)
+    assert.equal(node('panel-new-workflow').hidden, false)
+    assert.equal(node('branch').value, 'next')
+    assert.equal(node('workflow-kind').value, 'precision_check')
+    assert.match(node('action-notice').textContent, /重启 Codex/)
+  }
+  assert.equal(calls.filter(m => m.method === 'ui/initialize').length, 1)
+  assert.equal(new Set(calls.map(m => m.id)).size, calls.length)
+})
+
+test('run cards identify each project and only creation offers project buttons', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await bootstrap(ui)
+  await ui.click('tab-tasks')
+  await answerStatus(ui)
+  const run = { kind: 'precision_check', executor: 'harness', status: 'running' }
+  await answerWorkspace(ui, '/api/workflow-runs', { runs: [{ ...run, branch: 'next' }] },
+    { runs: [{ ...run, branch: 'sglang-other' }] })
+  assert.equal(ui.node('filters').hidden, true)
+  assert.match(ui.node('workflow-runs').textContent, /vLLM-Plugin-FL.*next.*SGLang-Plugin-FL.*sglang-other/)
+  await ui.click('tab-new-workflow')
+  await answerStatus(ui)
+  await answerRead(ui, '/api/workflow-runs', { kinds: ['precision_check'], runs: [] })
+  assert.equal(ui.node('workflow-picker').hidden, false)
+  const buttons = ui.node('workflow-projects').children
+  assert.deepEqual(buttons.map(button => button.tagName), ['BUTTON', 'BUTTON'])
+  buttons[1].click()
+  await ui.settle()
+  assert.equal(ui.node('new-workflow').disabled, true)
+  await answerStatus(ui)
+  const query = await answerRead(ui, '/api/branches', { branch: 'target', branches: ['target'] })
+  assert.equal(query.params.arguments.project, 'sglang')
+  const request = await answerRead(ui, '/api/workflow-runs', { kinds: ['precision_check'], runs: [] })
+  assert.equal(request.params.arguments.branch, 'target')
+  await ui.change('workflow-kind', 'precision_check')
+  await ui.click('new-workflow')
+  assert.equal(ui.take('ui/open-link').params.url,
+    state.dashboardUrl + 'sessions?project=sglang&kind=precision_check&branch=target#tab-new-workflow')
 })

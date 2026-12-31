@@ -7,8 +7,14 @@ description: Open the interactive FL workbench inside Codex or read vLLM-Plugin-
 
 When the user asks to open the workbench, see its page, or interact visually,
 call `fl_upgrade_open` with an empty object. It renders the packaged MCP App
-inside Codex with the shared dashboard header, project and branch selectors,
-device status, workflow tasks, and per-project adaptation progress.
+inside Codex with the shared dashboard header, project navigation,
+device status, workflow runs, and per-project adaptation progress.
+Devices are shared. Workflow runs and FlagScale sessions list unarchived records
+across projects and branches. Choose the target project and branch in New Workflow.
+Adaptation tasks are under the project's Tasks tab. Never substitute task rows for workflow runs.
+The header's refresh control reads snapshots. Reload reopens the installed UI and
+preserves the current selection. Check for updates queries GitHub only on click
+and does not install a release. If the plugin service changed, restart Codex.
 Do not substitute a plain URL for the requested plugin page. Hosts supporting
 entrypoints can also open it from the plugin's global or conversation entry.
 
@@ -40,6 +46,7 @@ For `read`, use one of these paths and supply `project` and `branch` when releva
 | Branch PR, CI, acceptance and gates | `/api/branch-status` |
 | GPU fleet and availability | `/api/devices` |
 | Workflow runs, including precision alignment | `/api/workflow-runs` (requires project, optional branch) |
+| Unarchived FlagScale session summaries | `/api/flagscale-sessions` (requires project, optional branch) |
 | Task progress | `/api/adaptation-tasks` |
 | Agent connection health | `/api/codex-health` |
 | Available agent providers | `/api/agent-providers` |
