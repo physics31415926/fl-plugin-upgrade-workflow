@@ -15,8 +15,10 @@ Adaptation tasks are under the project's Tasks tab. Never substitute task rows f
 The header's refresh control reads snapshots. Reload reopens the installed UI and
 preserves the current selection. Check for updates queries GitHub only on click.
 The separate Update button downloads, verifies and installs the checked version
-through the Codex CLI for local marketplace installs. Restart Codex after
-installation to load the new service. This does not update the dashboard checkout.
+through the Codex CLI for local marketplace installs. The workbench switches to
+the installed service and reloads automatically on the same connection. Retry a
+failed UI reload with Reload. Restart Codex only when prompted by an older or
+incompatible service. This does not update the dashboard checkout.
 Do not substitute a plain URL for the requested plugin page. Hosts supporting
 entrypoints can also open it from the plugin's global or conversation entry.
 

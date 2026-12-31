@@ -3,6 +3,7 @@
 The MCP server provides the checked ZIP on stdin. No URL, destination,
 executable, or plugin selector is accepted from the UI.
 """
+import hashlib
 import io
 import json
 import os
@@ -69,11 +70,15 @@ def unpack(data, version, target):
                 or server.get("args") != ["./server.mjs"] or server.get("cwd") != "./"):
             raise UpdateError("archive")
         # Materialize only names from the local allowlist, never extractall.
+        hashes = {}
         for name in FILES:
             path = target / name
             path.parent.mkdir(exist_ok=True, parents=True)
             with path.open("xb") as out:
-                out.write(archive.read(f"{NAME}/{name}"))
+                content = archive.read(f"{NAME}/{name}")
+                hashes[name] = hashlib.sha256(content).hexdigest()
+                out.write(content)
+        return hashes
 
 
 def linked(path):
@@ -122,6 +127,7 @@ def activate(version, source):
         expected = source / name
         if expected.exists() and (cache / name).read_bytes() != expected.read_bytes():
             raise UpdateError("install")
+    return cache.resolve()
 
 
 def install(data, current, version, installed):
@@ -145,7 +151,7 @@ def install(data, current, version, installed):
     try:
         settings = verify_source(source, installed)
         try:
-            unpack(data, version, staged)
+            hashes = unpack(data, version, staged)
         except (zipfile.BadZipFile, ValueError, RuntimeError, AttributeError, TypeError):
             raise UpdateError("archive") from None
         if settings:
@@ -153,7 +159,7 @@ def install(data, current, version, installed):
         source.rename(backup)
         try:
             staged.rename(source)
-            activate(version, source)
+            cache = activate(version, source)
         except Exception:
             try:
                 if source.exists():
@@ -166,6 +172,7 @@ def install(data, current, version, installed):
                 raise UpdateError("rollback") from None
             raise UpdateError("restored") from None
         shutil.rmtree(backup)
+        return cache, hashes
     finally:
         if staged.exists():
             shutil.rmtree(staged)
@@ -176,8 +183,8 @@ def install(data, current, version, installed):
 
 if __name__ == "__main__":
     try:
-        install(sys.stdin.buffer.read(MAX_BYTES + 1), sys.argv[1], sys.argv[2], Path(__file__).resolve().parent)
-        print(json.dumps({"ok": True}))
+        cache, hashes = install(sys.stdin.buffer.read(MAX_BYTES + 1), sys.argv[1], sys.argv[2], Path(__file__).resolve().parent)
+        print(json.dumps({"ok": True, "hashes": hashes, "cache": str(cache)}))
     except UpdateError as error:
         print(json.dumps({"ok": False, "error": str(error)}))
     except Exception:

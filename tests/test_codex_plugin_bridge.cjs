@@ -651,7 +651,7 @@ test('maintenance is app-only and reload is limited to the packaged workbench', 
   const tool = listed.result.tools.find(row => row.name === 'fl_upgrade_maintenance')
   assert.deepEqual(tool._meta.ui.visibility, ['app'])
   const { response, value } = await invokeTool(tool.name, { action: 'reload' })
-  assert.deepEqual(value, { ok: true, restartRequired: false })
+  assert.deepEqual(value, { ok: true, installed: JSON.parse(fs.readFileSync(path.join(installed, '.codex-plugin/plugin.json'))).version, restartRequired: false })
   const resource = response.result._meta.workbench
   const current = await client.request('resources/read', { uri: resource.uri })
   assert.deepEqual(resource, current.result.contents[0])
@@ -755,4 +755,43 @@ test('installer rechecks the offer, restricts redirects and verifies the ZIP dig
   assert.equal((await updater.check()).restartRequired, true)
   await updater.apply(version)
   assert.equal(installs, 1)
+})
+
+test('a verified upgrade replaces tools and UI on one connection and keeps dashboard ownership', async () => {
+  const { pathToFileURL } = require('node:url')
+  const { createHash } = require('node:crypto')
+  const current = await import(pathToFileURL(path.join(installed, 'server.mjs')).href)
+  const version = '8.14.1'
+  const cache = path.join(path.dirname(installed), version)
+  fs.cpSync(installed, cache, { recursive: true })
+  const manifest = path.join(cache, '.codex-plugin/plugin.json')
+  fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest)), version }))
+  const hashes = {}
+  for (const file of ['server.mjs', 'dashboard.mjs', '.codex-plugin/plugin.json', '.mcp.json', 'ui/workbench.html', 'update.py']) {
+    hashes[file] = createHash('sha256').update(fs.readFileSync(path.join(cache, file))).digest('hex')
+  }
+  const replies = []
+  const session = { send: reply => replies.push(reply), fail: assert.fail, service: { child: {} }, uris: new Set([current.UI_URI]) }
+  const original = session.handle = current.createHandler(session)
+  const call = async (method, params) => {
+    await session.handle(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }))
+    return replies.shift().result
+  }
+  await assert.rejects(current.activateInstalled(session, version, { cache: installed, hashes }), /directory/)
+  await assert.rejects(current.activateInstalled(session, version, {
+    cache, hashes: { ...hashes, 'dashboard.mjs': 'wrong' },
+  }), /differ/)
+  assert.equal(session.handle, original)
+  await current.activateInstalled(session, version, { cache, hashes })
+  assert.notEqual(session.handle, original)
+  const reload = await call('tools/call', { name: 'fl_upgrade_maintenance', arguments: { action: 'reload' } })
+  assert.deepEqual(reload.structuredContent, { ok: true, installed: version, restartRequired: false })
+  const resource = reload._meta.workbench
+  assert.equal(resource.uri, 'ui://fl-workflow/workbench-' + version + '.html')
+  assert(resource.text.includes(version))
+  assert.equal((await call('resources/read', { uri: current.UI_URI })).contents[0].text, resource.text)
+  const tools = (await call('tools/list', {})).tools
+  assert.equal(tools.find(t => t.name === 'fl_upgrade_open')._meta.ui.resourceUri, resource.uri)
+  const status = await call('tools/call', { name: 'fl_upgrade_dashboard', arguments: { action: 'status' } })
+  assert.equal(status.structuredContent.managed, true)
 })

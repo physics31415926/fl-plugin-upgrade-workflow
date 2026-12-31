@@ -1,4 +1,5 @@
 """Exercise the local marketplace transaction without changing the user's Codex installation."""
+import hashlib
 import importlib.util
 import io
 import json
@@ -57,7 +58,10 @@ class CodexUpdateTests(unittest.TestCase):
 
     def test_archive_and_active_settings(self):
         self.assertEqual(update.FILES, set(FILES) | {"dashboard.mjs"})
-        update.install(self.zip, self.current, self.next, self.cache)
+        cache, hashes = update.install(self.zip, self.current, self.next, self.cache)
+        self.assertEqual(cache, (self.cache.parent / self.next).resolve())
+        self.assertEqual(hashes, {name: hashlib.sha256((cache / name).read_bytes()).hexdigest()
+                                  for name in update.FILES})
         self.assertEqual(self.calls, [self.next])
         self.assertEqual((self.source / "settings.json").read_bytes(), self.settings)
         self.assertEqual((self.cache.parent / self.next / "settings.json").read_bytes(), self.settings)

@@ -133,7 +133,7 @@ function installArchive(version, bytes) {
   const python = loadSettings().pythonPath || (process.platform === 'win32' ? 'python' : 'python3')
   return new Promise(resolve => {
     const child = spawn(python, ['-I', '-B', join(ROOT, 'update.py'), VERSION, version], {
-      windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+      cwd: ROOT, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
     })
     let output = ''
     child.stdout.setEncoding('utf8')
@@ -174,7 +174,7 @@ export function createUpdater(request = fetch, install = installArchive) {
         if (!data) return { ok: false, error: 'integrity' }
         const result = await install(version, data)
         if (!result.ok) return result
-        pending = { ok: true, installed: version, restartRequired: true }
+        pending = { ok: true, installed: version, restartRequired: !result.activated }
         return pending
       } catch {
         return { ok: false, error: 'download' }
@@ -269,11 +269,9 @@ async function portIsFree(port) {
   })
 }
 
-export function createDashboardRuntime(raw = {}) {
+// Share process ownership across upgrades without reusing the old dashboard code.
+export function createDashboardRuntime(raw = {}, service = {}) {
   const config = normalizeSettings(raw)
-  let child = null
-  let starting = null
-  let stopping = null
 
   async function probe() {
     try {
@@ -290,16 +288,16 @@ export function createDashboardRuntime(raw = {}) {
       configured: launch.configured,
       configReason: launch.reason ?? null,
       running,
-      managed: Boolean(running && child),
-      adopted: Boolean(running && !child),
+      managed: Boolean(running && service.child),
+      adopted: Boolean(running && !service.child),
       dashboardUrl: `http://127.0.0.1:${config.port}/`,
     }
   }
 
   async function start() {
-    if (starting) return await starting
-    starting = (async () => {
-      if (stopping) await stopping
+    if (service.starting) return await service.starting
+    service.starting = (async () => {
+      if (service.stopping) await service.stopping
       const state = await status()
       if (state.running) return { ok: true, already: true, ...state }
       const launch = launchFor(config)
@@ -312,41 +310,41 @@ export function createDashboardRuntime(raw = {}) {
         cwd: launch.cwd, windowsHide: true, detached: true, stdio: 'ignore',
         env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
       })
-      child = owned
-      owned.once('error', () => { failure = 'could not launch Python; check the configured interpreter'; if (child === owned) child = null })
-      owned.once('exit', () => { if (child === owned) child = null })
+      service.child = owned
+      owned.once('error', () => { failure = 'could not launch Python; check the configured interpreter'; if (service.child === owned) service.child = null })
+      owned.once('exit', () => { if (service.child === owned) service.child = null })
       owned.unref()
       for (let attempt = 0; attempt < 60; attempt++) {
-        if (failure || child !== owned) break
+        if (failure || service.child !== owned) break
         if (await probe()) return { ok: true, ...await status() }
         await pause(250)
       }
-      if (child === owned) {
+      if (service.child === owned) {
         owned.kill()
-        child = null
+        service.child = null
       }
       return { ok: false, error: failure || 'dashboard did not become ready; start it in a terminal to inspect its startup error', ...await status() }
     })()
-    try { return await starting } finally { starting = null }
+    try { return await service.starting } finally { service.starting = null }
   }
 
   async function stop() {
-    if (stopping) return await stopping
-    stopping = (async () => {
-      if (starting) await starting
+    if (service.stopping) return await service.stopping
+    service.stopping = (async () => {
+      if (service.starting) await service.starting
       const state = await status()
-      if (!child) {
+      if (!service.child) {
         return state.running
           ? { ok: false, error: 'dashboard was started outside this MCP instance; stop it where it was started', ...state }
           : { ok: true, already: true, ...state }
       }
-      const owned = child
+      const owned = service.child
       owned.kill()
-      for (let attempt = 0; child === owned && attempt < 30; attempt++) await pause(100)
-      if (child === owned) return { ok: false, error: 'dashboard has not stopped yet', ...await status() }
+      for (let attempt = 0; service.child === owned && attempt < 30; attempt++) await pause(100)
+      if (service.child === owned) return { ok: false, error: 'dashboard has not stopped yet', ...await status() }
       return { ok: true, ...await status() }
     })()
-    try { return await stopping } finally { stopping = null }
+    try { return await service.stopping } finally { service.stopping = null }
   }
 
   async function read(args) {
@@ -434,7 +432,7 @@ export function createDashboardRuntime(raw = {}) {
       return { ok: false, error: sanitize(String(error?.message ?? error)) }
     }
   }
-  return { execute, open, refresh }
+  return { execute, open, refresh, service }
 }
 
 export const tool = {
@@ -512,9 +510,9 @@ function runtimeStamp() {
 }
 const startedStamp = runtimeStamp()
 
-function workbenchResource() {
+function workbenchResource(uri = UI_URI) {
   return {
-    uri: UI_URI, mimeType: UI_MIME,
+    uri, mimeType: UI_MIME,
     text: readFileSync(join(ROOT, 'ui', 'workbench.html'), 'utf8').replaceAll('__FL_PLUGIN_VERSION__', VERSION),
     _meta: {
       ui: { prefersBorder: false, csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } },
@@ -523,11 +521,48 @@ function workbenchResource() {
   }
 }
 
-export function serveStdio(runtime, input = process.stdin, output = process.stdout) {
-  const updater = createUpdater()
-  const send = message => output.write(JSON.stringify(message) + '\n')
-  const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } })
-  async function handle(line) {
+// Only load a version installed by this process. The installer derives the
+// hashes from the verified ZIP, never from the cache or a tool argument.
+const declaration = readFileSync(join(ROOT, '.mcp.json'), 'utf8')
+class InstalledFileMismatch extends Error {}
+async function installAndActivate(session, version, bytes) {
+  const result = await installArchive(version, bytes)
+  if (!result.ok) return result
+  try {
+    await activateInstalled(session, version, result)
+    return { ok: true, activated: true }
+  } catch (error) {
+    if (error instanceof InstalledFileMismatch) return { ok: false, error: 'installed-mismatch' }
+    // The CLI installation succeeded, but the host must start a new service.
+    return { ok: true, activated: false }
+  }
+}
+
+export async function activateInstalled(session, version, result) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid version')
+  const root = join(dirname(ROOT), version)
+  if (realpathSync(result.cache) !== root) throw new InstalledFileMismatch('Unexpected installation directory')
+  for (const file of ['server.mjs', 'dashboard.mjs', '.codex-plugin/plugin.json', '.mcp.json', 'ui/workbench.html', 'update.py']) {
+    const path = join(root, file)
+    if (realpathSync(path) !== path ||
+        createHash('sha256').update(readFileSync(path)).digest('hex') !== result.hashes[file]) {
+      throw new InstalledFileMismatch('Installed files differ from the checked package')
+    }
+  }
+  if (readFileSync(join(root, '.mcp.json'), 'utf8') !== declaration) throw new Error('MCP launch settings changed')
+  const next = await import(pathToFileURL(join(root, 'server.mjs')).href)
+  if (next.UI_URI !== 'ui://fl-workflow/workbench-' + version + '.html') throw new Error('Unexpected resource')
+  // One atomic handoff. Existing requests can finish on the old handler.
+  const handle = next.createHandler(session)
+  if (typeof handle !== 'function') throw new Error('Incompatible service')
+  session.handle = handle
+  session.uris.add(next.UI_URI)
+}
+
+export function createHandler(session, runtime = createDashboardRuntime(loadSettings(), session.service)) {
+  const { send, fail } = session
+  const updater = createUpdater(fetch, (version, bytes) => installAndActivate(session, version, bytes))
+  return async function handle(line) {
     let request
     try { request = JSON.parse(line) } catch { fail(null, -32700, 'Parse error'); return }
     if (!request || Array.isArray(request) || request.jsonrpc !== '2.0' || typeof request.method !== 'string'
@@ -544,8 +579,8 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
     else if (request.method === 'resources/list') reply({ resources: [{ uri: UI_URI, name: 'fl-upgrade-workbench', title: 'FL 适配工作台', mimeType: UI_MIME }] })
     else if (request.method === 'resources/templates/list') reply({ resourceTemplates: [] })
     else if (request.method === 'resources/read') {
-      if (request.params?.uri !== UI_URI) { fail(request.id, -32602, 'Unknown resource'); return }
-      try { reply({ contents: [workbenchResource()] }) }
+      if (!session.uris.has(request.params?.uri)) { fail(request.id, -32602, 'Unknown resource'); return }
+      try { reply({ contents: [workbenchResource(request.params.uri)] }) }
       catch { fail(request.id, -32603, 'Workbench UI resource is unavailable') }
     }
     else if (request.method === 'tools/call') {
@@ -566,7 +601,7 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
         }
         try {
           const reload = args.action === 'reload'
-          const result = reload ? { ok: true, restartRequired: startedStamp !== runtimeStamp() } : await updater.check()
+          const result = reload ? { ok: true, installed: VERSION, restartRequired: startedStamp !== runtimeStamp() } : await updater.check()
           // Only the app receives its own packaged UI. No caller-supplied path,
           // dashboard response or GitHub asset can become the reload source.
           reply({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
@@ -582,6 +617,15 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
       } catch (error) { fail(request.id, -32602, sanitize(String(error?.message ?? error))) }
     } else fail(request.id, -32601, 'Method not found')
   }
+}
+
+// The stdio stream and parser live for the lifetime of the Codex connection.
+// Versioned handlers own the tools, update checks, dashboard bridge and UI.
+export function serveStdio(runtime, input = process.stdin, output = process.stdout) {
+  const send = message => output.write(JSON.stringify(message) + '\n')
+  const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } })
+  const session = { send, fail, service: runtime.service, uris: new Set([UI_URI]) }
+  session.handle = createHandler(session, runtime)
   let buffer = Buffer.alloc(0)
   let discarding = false
   input.on('data', chunk => {
@@ -598,14 +642,14 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
         } else buffer = Buffer.concat([buffer, part])
       }
       if (newline < 0) break
-      if (!discarding && buffer.length) void handle(buffer.toString('utf8'))
+      if (!discarding && buffer.length) void session.handle(buffer.toString('utf8'))
       buffer = Buffer.alloc(0); discarding = false; offset = newline + 1
     }
   })
   input.on('end', () => { buffer = Buffer.alloc(0) })
 }
 
-if (process.argv[1] && pathToFileURL(realpathSync(resolve(process.argv[1]))).href === import.meta.url) {
+if (process.argv[1] && existsSync(process.argv[1]) && pathToFileURL(realpathSync(resolve(process.argv[1]))).href === import.meta.url) {
   try { serveStdio(createDashboardRuntime(loadSettings())) }
   catch { process.stderr.write('Cannot load FL workflow settings; check the installed settings.json and FL_WORKFLOW_* environment variables.\n'); process.exitCode = 1 }
 }

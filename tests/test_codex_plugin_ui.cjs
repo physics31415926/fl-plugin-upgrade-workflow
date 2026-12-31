@@ -466,6 +466,25 @@ test('the update button needs an explicit click and the app reports rollback or 
   }
 })
 
+test('a failed automatic reload keeps the installed version and allows retry without reinstalling', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await bootstrap(ui)
+  await ui.click('check-update')
+  await ui.answerTool(ui.tool('fl_upgrade_maintenance', { action: 'check_update' }), {
+    ok: true, installed: version, latest: '2.0.0', digest: 'sha256:' + 'a'.repeat(64), newer: true,
+  })
+  await ui.click('install-update')
+  await ui.answerTool(ui.tool('fl_upgrade_install_update'), { ok: true, installed: '2.0.0', restartRequired: false })
+  await ui.answerTool(ui.tool('fl_upgrade_maintenance', { action: 'reload' }), { ok: true, installed: version })
+  assert.match(ui.node('action-notice').textContent, /版本不一致/)
+  assert.match(ui.node('update-info').textContent, /已安装 v2.0.0.*重载/)
+  assert.equal(ui.node('reload-ui').disabled, false)
+  assert.equal(ui.node('check-update').disabled, true)
+  await ui.click('reload-ui')
+  ui.tool('fl_upgrade_maintenance', { action: 'reload' })
+  assert.equal(ui.messages.filter(m => m.params?.name === 'fl_upgrade_install_update').length, 1)
+})
+
 test('reload rejects ordinary tool text and leaves the current view usable', async t => {
   const ui = page(); t.after(() => ui.dispose())
   await bootstrap(ui)
@@ -494,11 +513,17 @@ test('reloading mounts the installed resource and keeps one host connection and 
         const args = message.params.arguments
         let result
         if (message.method === 'ui/initialize') result = { protocolVersion: '2026-01-26' }
+        else if (args.action === 'check_update') result = { structuredContent: {
+          ok: true, installed: version, latest: '8.12.0', newer: true, digest: 'sha256:' + 'a'.repeat(64),
+        } }
+        else if (message.params.name === 'fl_upgrade_install_update') result = {
+          structuredContent: { ok: true, installed: '8.12.0', restartRequired: false },
+        }
         else if (args.action === 'reload') result = {
-          structuredContent: { ok: true, restartRequired: true },
+          structuredContent: { ok: true, installed: '8.12.0', restartRequired: false },
           _meta: { workbench: {
-            uri: 'ui://fl-workflow/workbench-' + version + '.html', mimeType: 'text/html;profile=mcp-app',
-            text: html.replace('打开配置表单', '新版配置表单'),
+            uri: 'ui://fl-workflow/workbench-8.12.0.html', mimeType: 'text/html;profile=mcp-app',
+            text: html.replaceAll(version, '8.12.0').replace('打开配置表单', '新版配置表单'),
           } },
         }
         else result = { structuredContent: args.action === 'status' ? state : { ok: true, body: data[args.path] } }
@@ -522,15 +547,19 @@ test('reloading mounts the installed resource and keeps one host connection and 
     node(id).dispatchEvent(new dom.window.Event('change'))
     await settle()
   }
-  for (let i = 0; i < 2; i++) {
-    node('reload-ui').click()
+  node('check-update').click()
+  await settle()
+  for (const action of ['install-update', 'reload-ui']) {
+    node(action).click()
     await settle()
     assert.match(node('new-workflow').textContent, /新版配置表单/)
     assert.equal(node('new-workflow').disabled, false)
     assert.equal(node('panel-new-workflow').hidden, false)
     assert.equal(node('branch').value, 'next')
     assert.equal(node('workflow-kind').value, 'precision_check')
-    assert.match(node('action-notice').textContent, /重启 Codex/)
+    assert.match(node('action-notice').textContent, action === 'install-update' ? /已更新到 v8\.12\.0/ : /页面已重载/)
+    assert.equal(node('check-update').disabled, false)
+    assert.equal(node('reload-ui').disabled, false)
   }
   assert.equal(calls.filter(m => m.method === 'ui/initialize').length, 1)
   assert.equal(new Set(calls.map(m => m.id)).size, calls.length)
