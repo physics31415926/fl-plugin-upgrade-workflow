@@ -25,6 +25,7 @@
 #panel-new-workflow .section-head{margin:0;align-items:center}
 #workflow-kind{width:auto;min-width:0}
 #update-info a{margin-left:12px}
+#app #install-update{background:var(--brand);color:var(--surface);font-weight:600}
 #app .filters{background:transparent;padding:0;border:none;margin-bottom:20px}
 #app .section-title{font-size:16px}
 #app #filters.hero{margin-bottom:14px}
@@ -670,8 +671,8 @@
   }
   function render() {
     if(model.disposed)return;
-    $('check-update').disabled=!model.connected||model.checking||model.reloading;
-    $('reload-ui').disabled=!model.connected||model.reloading||model.serviceBusy||model.checking;
+    $('check-update').disabled=!model.connected||model.checking||model.reloading||Boolean(model.updated);
+    $('reload-ui').disabled=!model.connected||model.reloading||model.serviceBusy||model.checking||Boolean(model.updated);
     const state=model.state;const running=Boolean(state&&state.running);$('reload').disabled=!model.connected||model.loading||model.serviceBusy;$('reload').textContent=model.loading?'读取中…':'刷新';$('open-management').disabled=!running||!safeUrl(state&&state.dashboardUrl,true);const label=!model.connected?'未连接':!state?'读取状态中':running?(state.adopted?'运行中 · 共享服务':'运行中'):state.configured?'已停止':'待配置';$('service-label').textContent=label;$('service-status').title=running&&state.adopted?'正在复用已有看板服务，插件不会停止该服务。':'';$('service-status').className='badge '+(running?'good':'');const service=$('service-action');service.hidden=!state||(!state.configured&&!running)||Boolean(running&&!state.managed);service.textContent=model.serviceBusy?'处理中…':running?'停止看板':'启动看板';service.disabled=model.serviceBusy||!model.connected;
     $('filters').hidden=!running||!model.projects.length;$('branch-stats').hidden=true;$('tabs').hidden=!running||!model.projects.length;$('content').setAttribute('aria-busy',String(model.loading));renderNavigation();renderWorkflows(running);
     $('service-notice').replaceChildren();const root=$('content');root.replaceChildren();if(!model.connected){root.append(empty('等待连接到 Codex','请从插件入口打开工作台，以加载项目、设备和任务。'));notifySize();return;}if(!state){root.append(empty('正在读取服务状态','工作台连接成功后会显示已有看板配置。'));notifySize();return;}if(!running){const reasons={'repoPath-missing':'尚未指定本机看板 checkout。请设置 FL_WORKFLOW_REPO 或重新生成本地安装配置。','repo-missing':'配置的 checkout 不存在，请检查本机插件设置。','not-a-checkout':'指定目录不是有效的 FL 工作台 checkout。','projects-missing':'尚无项目配置，请在看板 checkout 中运行 python -B scripts/configure.py。'};root.append(empty(state.configured?'看板服务尚未启动':'完成本机配置后即可使用',state.configured?'点击右上方“启动看板”，随后这里会显示适配进展。':reasons[state.configReason]||'请检查本机插件设置和项目配置。'));if(model.error)root.prepend(notice('读取失败',model.error,'error'));notifySize();return;}if(!model.projects.length){root.append(empty(model.loading?'正在读取项目':'尚无项目配置','在完整管理页配置 vLLM / SGLang 项目后刷新。'));if(model.error)root.prepend(notice('读取失败',model.error,'error'));notifySize();return;}renderFilters();if(model.error)root.append(notice(model.data?'本次读取存在异常':'读取失败',model.error,'error'));
@@ -692,6 +693,52 @@
   function maintenance(action) {
     return rpc('tools/call',{name:'fl_upgrade_maintenance',arguments:{action}},30000);
   }
+  function installed(version) {
+    const info=$('update-info');
+    model.updated=version;
+    info.className='notice';
+    info.textContent='已安装 v'+version+'，原有配置已保留。请完全退出并重新打开 Codex 以启用新版。';
+    $('check-update').textContent='待重启';
+  }
+  async function installUpdate(offer) {
+    if(model.checking||model.updated)return;
+    const info=$('update-info');
+    model.checking=true;
+    info.textContent='正在下载、校验并安装 v'+offer.latest+'，请保持工作台打开…';
+    $('check-update').textContent='更新中…';
+    render();
+    try {
+      const result=await tool('fl_upgrade_install_update',{version:offer.latest});
+      if(!result.ok) {
+        const messages={
+          busy:'已有更新在进行，请稍后重试。',
+          stale:'版本或安装状态已变化，请重新检查更新。',
+          integrity:'下载来源、文件大小或 SHA-256 校验不通过，已停止安装。',
+          archive:'安装包结构或版本不符合要求，已停止安装。',
+          python:'无法运行安装程序，请检查 Python 3.11+ 配置。',
+          cli:'无法调用 Codex CLI，请检查 codex 命令是否可用。',
+          marketplace:'当前安装来源不支持自更新，请使用本地 marketplace 安装。',
+          modified:'发现未同步的本地文件或配置，已停止覆盖。请先备份并核对本地修改。',
+          restored:'安装失败，已恢复原版本。',
+          rollback:'未能确认原版本已恢复，请检查本地 marketplace 和 Codex 插件状态。',
+          filesystem:'无法完成本地安装，请检查目录权限和磁盘空间。',
+          download:'下载失败，请检查网络后重试。',
+          'rate-limited':'GitHub 请求受限，请稍后重试。',
+        };
+        throw new Error(messages[result.error]||'请重新检查更新后重试。');
+      }
+      installed(result.installed);
+    } catch(error) {
+      info.className='notice error';
+      info.textContent='更新未完成。'+error.message;
+      appendLink(info,'手动下载 ↗',offer.download);
+      $('check-update').textContent='检查更新';
+    } finally {
+      model.checking=false;
+      render();
+      notifySize();
+    }
+  }
   $('check-update').addEventListener('click',async()=>{
     const button=$('check-update');
     const info=$('update-info');
@@ -706,11 +753,22 @@
           'no-release':'没有找到附带 Codex 安装包的正式版。',network:'无法连接 GitHub，请检查网络后重试。'};
         throw new Error(messages[result.error]||'请重新打开工作台后重试。');
       }
+      if(result.restartRequired) { installed(result.installed); return; }
       info.className='notice';
       info.textContent='Codex 插件 v'+result.installed+(result.newer?' · 可更新到 v'+result.latest:' · 暂无更新');
+      if(result.newer&&result.digest) {
+        const install=element('button','','更新到 v'+result.latest);
+        install.id='install-update';
+        install.type='button';
+        install.addEventListener('click',()=>installUpdate(result));
+        info.append(install);
+      }
       appendLink(info,'发布说明 ↗',result.notes);
-      if(result.newer)appendLink(info,'下载 Codex 安装包 ↗',result.download);
-      button.textContent=result.newer?'发现新版本':'检查更新';
+      if(result.newer&&!result.digest){
+        info.append(element('span','',' · 发布包缺少校验值，无法自动安装。'));
+        appendLink(info,'下载 Codex 安装包 ↗',result.download);
+      }
+      button.textContent='检查更新';
     } catch(error) {
       info.className='notice error';
       info.textContent='检查更新失败。'+error.message;

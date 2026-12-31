@@ -29,6 +29,7 @@ class CodexPackagingTests(unittest.TestCase):
             "fl_upgrade_workflow": {"command": "node", "args": ["./server.mjs"], "cwd": "./"},
         }}))
         self.write("server.mjs", "import { dashboardBridge } from './dashboard.mjs'\r\n")
+        self.write("update.py", "# local installer\n")
         self.write("skills/fl-upgrade-workbench/SKILL.md", "---\nname: fl-upgrade-workbench\n---\n")
         self.write("README.md", "# Codex workbench\r\n")
         self.write("assets/icon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\r\n")

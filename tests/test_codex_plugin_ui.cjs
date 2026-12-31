@@ -444,6 +444,28 @@ test('updates are manual and retryable even without a running dashboard', async 
   }
 })
 
+test('the update button needs an explicit click and the app reports rollback or restart', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await bootstrap(ui)
+  for (const ok of [false, true]) {
+    await ui.click('check-update')
+    await ui.answerTool(ui.tool('fl_upgrade_maintenance', { action: 'check_update' }), {
+      ok: true, installed: version, latest: '2.0.0', digest: 'sha256:' + 'a'.repeat(64), newer: true,
+    })
+    assert.match(ui.node('update-info').textContent, /更新到 v2.0.0/)
+    assert.doesNotMatch(ui.node('update-info').textContent, /下载/)
+    const count = ui.messages.length
+    await ui.click('install-update')
+    assert.equal(ui.node('reload-ui').disabled, true)
+    const request = ui.tool('fl_upgrade_install_update')
+    assert.deepEqual(request.params.arguments, { version: '2.0.0' })
+    assert.equal(ui.messages[count].id, request.id)
+    await ui.answerTool(request, ok ? { ok: true, installed: '2.0.0', restartRequired: true } : { ok: false, error: 'restored' })
+    assert.match(ui.node('update-info').textContent, ok ? /已安装 v2.0.0.*重新打开 Codex/ : /已恢复原版本/)
+    assert.equal(ui.node('check-update').disabled, ok)
+  }
+})
+
 test('reload rejects ordinary tool text and leaves the current view usable', async t => {
   const ui = page(); t.after(() => ui.dispose())
   await bootstrap(ui)

@@ -4321,6 +4321,7 @@ export const dashboardBridge = Object.freeze({
   releases: Object.freeze({
     api: RELEASE_API, page: `https://github.com/${RELEASE_OWNER}/${RELEASE_REPO}/releases`,
     tagPrefix: RELEASE_TAG_PREFIX, timeout: RELEASE_TIMEOUT_MS, compareVersions,
+    isReleaseDownloadHost, maxBytes: MAX_ASSET_BYTES,
   }),
   readPaths: Object.freeze([...READ_PATHS]),
   slowReadPaths: Object.freeze([...SLOW_READ_PATHS]),

@@ -32,6 +32,7 @@ FILES = (
     ".codex-plugin/plugin.json",
     ".mcp.json",
     "server.mjs",
+    "update.py",
     "skills/fl-upgrade-workbench/SKILL.md",
     "README.md",
     "assets/icon.svg",

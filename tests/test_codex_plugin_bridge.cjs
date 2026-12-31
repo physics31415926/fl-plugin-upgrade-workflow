@@ -694,3 +694,65 @@ test('FlagScale summaries exclude other scopes, archived rows and transcripts', 
   assert.equal(value.body.sessions[0].branch, 'dev')
   assert.doesNotMatch(JSON.stringify(value), /private/)
 })
+
+test('only the app can request the checked version and cannot supply paths or a URL', async () => {
+  const name = 'fl_upgrade_install_update'
+  const listed = await client.request('tools/list', {})
+  const tool = listed.result.tools.find(row => row.name === name)
+  assert.deepEqual(tool._meta.ui.visibility, ['app'])
+  assert.equal(tool.annotations.readOnlyHint, false)
+  for (const args of [{}, { version: '../test' }, { version: '9.1.0', url: 'https://example.invalid' },
+    { version: '9.1.0', destination: 'elsewhere' }]) {
+    const response = await client.request('tools/call', { name, arguments: args })
+    assert.equal(response.error.code, -32602)
+  }
+  assert.equal((await invokeTool(name, { version: '9.1.0' })).value.error, 'stale')
+})
+
+test('installer rechecks the offer, restricts redirects and verifies the ZIP digest before activation', async () => {
+  const { createUpdater } = await import(require('node:url').pathToFileURL(path.join(installed, 'server.mjs')).href)
+  const version = '8.12.0'
+  const bytes = Buffer.from('packaged bytes')
+  const digest = 'sha256:' + require('node:crypto').createHash('sha256').update(bytes).digest('hex')
+  const name = 'fl-upgrade-workflow-codex-' + version + '.zip'
+  const tag = 'dsh-plugin-v' + version
+  const url = 'https://github.com/physics31415926/fl-plugin-upgrade-workflow/releases/download/' + tag + '/' + name
+  const cdn = 'https://release-assets.githubusercontent.com/fixture'
+  let hash = digest, location = cdn, body = bytes, installs = 0, requests = 0
+  const updater = createUpdater(async (input, options) => {
+    requests++
+    if (input.startsWith('https://api.github.com/')) {
+      return Response.json([{ tag_name: tag, assets: [{ name, digest: hash, browser_download_url: url }] }])
+    }
+    assert.equal(options.redirect, 'manual')
+    if (input === url) return new Response(null, { status: 302, headers: { location } })
+    assert.equal(input, cdn)
+    return new Response(body)
+  }, async (target, data) => {
+    installs++
+    assert.equal(target, version)
+    assert.deepEqual(data, bytes)
+    return { ok: true }
+  })
+  assert.equal((await updater.apply(version)).error, 'stale')
+  assert.equal(requests, 0)
+  assert.equal((await updater.check()).latest, version)
+  assert.equal(requests, 1)
+  assert.equal((await updater.apply('9.0.0')).error, 'stale')
+  hash = null
+  assert.equal((await updater.apply(version)).error, 'stale')
+  hash = digest
+  location = 'https://release-assets.githubusercontent.com.example.invalid/test'
+  assert.equal((await updater.apply(version)).error, 'integrity')
+  location = cdn
+  body = Buffer.from('tampered')
+  assert.equal((await updater.apply(version)).error, 'integrity')
+  assert.equal(installs, 0)
+  body = bytes
+  const first = updater.apply(version)
+  assert.equal((await updater.apply(version)).error, 'busy')
+  assert.deepEqual(await first, { ok: true, installed: version, restartRequired: true })
+  assert.equal((await updater.check()).restartRequired, true)
+  await updater.apply(version)
+  assert.equal(installs, 1)
+})

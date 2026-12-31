@@ -1,6 +1,7 @@
 /** Local Codex MCP transport. The packaged dashboard.mjs is the Harness module;
  * only its pure request/projection helpers are used, never its plugin apply(). */
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -67,8 +68,7 @@ export const UI_URI = `ui://fl-workflow/workbench-${VERSION}.html`
 const UI_MIME = 'text/html;profile=mcp-app'
 const releases = dashboardBridge.releases
 
-// Only offer stable releases with the matching Codex ZIP. Never follow a
-// download URL or render prose supplied by the release feed.
+// Only offer stable releases with the matching Codex ZIP on our repository.
 export async function checkUpdate(request = fetch) {
   try {
     const response = await request(releases.api + '?per_page=20', {
@@ -77,23 +77,111 @@ export async function checkUpdate(request = fetch) {
     })
     if (!response.ok) return { ok: false, error: [403, 429].includes(response.status) ? 'rate-limited' : 'network' }
     const rows = await response.json()
-    let latest = null
+    let latest = null, digest = null
     for (const row of rows) {
       if (row?.draft || row?.prerelease || typeof row?.tag_name !== 'string' || !row.tag_name.startsWith(releases.tagPrefix)) continue
       const version = row.tag_name.slice(releases.tagPrefix.length)
       if (!/^\d+\.\d+\.\d+$/.test(version) || !Array.isArray(row.assets)) continue
       const name = `fl-upgrade-workflow-codex-${version}.zip`
       const url = releases.page + '/download/' + row.tag_name + '/' + name
-      if (!row.assets.some(asset => asset?.name === name && asset.browser_download_url === url)) continue
-      if (!latest || releases.compareVersions(version, latest) > 0) latest = version
+      const asset = row.assets.find(item => item?.name === name && item.browser_download_url === url)
+      if (!asset) continue
+      if (!latest || releases.compareVersions(version, latest) > 0) {
+        latest = version
+        digest = /^sha256:[a-f0-9]{64}$/.test(asset.digest) ? asset.digest : null
+      }
     }
     if (!latest) return { ok: false, error: 'no-release' }
     const tag = releases.tagPrefix + latest
-    return { ok: true, installed: VERSION, latest, newer: releases.compareVersions(VERSION, latest) < 0,
+    return { ok: true, installed: VERSION, latest, digest, newer: releases.compareVersions(VERSION, latest) < 0,
       notes: releases.page + '/tag/' + tag,
       download: releases.page + '/download/' + tag + '/fl-upgrade-workflow-codex-' + latest + '.zip' }
   } catch (error) {
     return { ok: false, error: error?.name === 'TimeoutError' ? 'timeout' : 'network' }
+  }
+}
+
+async function downloadUpdate(release, request) {
+  let url = new URL(release.download)
+  const signal = AbortSignal.timeout(30000)
+  for (let hop = 0; hop < 4; hop++) {
+    if (url.protocol !== 'https:' || url.port || url.username || url.password
+        || !releases.isReleaseDownloadHost(url.hostname)) return null
+    const response = await request(url.href, { signal, redirect: 'manual', credentials: 'omit' })
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location')
+      await response.body?.cancel()
+      if (!location) return null
+      url = new URL(location, url)
+      continue
+    }
+    if (!response.ok || !response.body) throw new Error('download')
+    const chunks = []
+    let size = 0
+    for await (const chunk of response.body) {
+      size += chunk.byteLength
+      if (size > releases.maxBytes) return null
+      chunks.push(chunk)
+    }
+    const bytes = Buffer.concat(chunks)
+    return 'sha256:' + createHash('sha256').update(bytes).digest('hex') === release.digest ? bytes : null
+  }
+  return null
+}
+
+function installArchive(version, bytes) {
+  const python = loadSettings().pythonPath || (process.platform === 'win32' ? 'python' : 'python3')
+  return new Promise(resolve => {
+    const child = spawn(python, ['-I', '-B', join(ROOT, 'update.py'), VERSION, version], {
+      windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+    })
+    let output = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', part => { output += part })
+    child.on('error', () => resolve({ ok: false, error: 'python' }))
+    child.stdin.on('error', () => {}) // An early exit is handled by close.
+    child.on('close', () => {
+      try { resolve(JSON.parse(output)) }
+      catch { resolve({ ok: false, error: 'python' }) }
+    })
+    child.stdin.end(bytes)
+  })
+}
+
+export function createUpdater(request = fetch, install = installArchive) {
+  let offer, pending, busy = false
+  return {
+    async check() {
+      if (pending) return pending
+      if (busy) return { ok: false, error: 'busy' }
+      const result = await checkUpdate(request)
+      offer = result.newer && result.digest ? result : null
+      return result
+    },
+    async apply(version) {
+      if (busy) return { ok: false, error: 'busy' }
+      if (pending) return pending
+      const chosen = offer
+      if (!chosen || chosen.latest !== version) return { ok: false, error: 'stale' }
+      busy = true
+      try {
+        const fresh = await checkUpdate(request)
+        if (!fresh.ok) return fresh
+        if (!fresh.newer || fresh.latest !== version || chosen.digest !== fresh.digest) {
+          return { ok: false, error: 'stale' }
+        }
+        const data = await downloadUpdate(fresh, request)
+        if (!data) return { ok: false, error: 'integrity' }
+        const result = await install(version, data)
+        if (!result.ok) return result
+        pending = { ok: true, installed: version, restartRequired: true }
+        return pending
+      } catch {
+        return { ok: false, error: 'download' }
+      } finally {
+        busy = false
+      }
+    },
   }
 }
 
@@ -394,6 +482,18 @@ export const refreshTool = {
   _meta: { ui: { visibility: ['model', 'app'] } },
 }
 
+const installTool = {
+  name: 'fl_upgrade_install_update',
+  title: '安装 FL 适配工作台更新',
+  description: 'Install the checked official Codex plugin ZIP after the user selects Update in the workbench.',
+  inputSchema: {
+    type: 'object', properties: { version: { type: 'string', pattern: '^[0-9]+\\.[0-9]+\\.[0-9]+$' } },
+    required: ['version'], additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  _meta: { ui: { visibility: ['app'] } },
+}
+
 const maintenanceTool = {
   name: 'fl_upgrade_maintenance',
   title: '工作台重载和版本检查',
@@ -424,6 +524,7 @@ function workbenchResource() {
 }
 
 export function serveStdio(runtime, input = process.stdin, output = process.stdout) {
+  const updater = createUpdater()
   const send = message => output.write(JSON.stringify(message) + '\n')
   const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } })
   async function handle(line) {
@@ -439,7 +540,7 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
       const supported = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25', '2026-07-28']
       reply({ protocolVersion: supported.includes(request.params?.protocolVersion) ? request.params.protocolVersion : '2025-06-18', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'fl-upgrade-workflow', version: VERSION } })
     } else if (request.method === 'ping') reply({})
-    else if (request.method === 'tools/list') reply({ tools: [tool, openTool, refreshTool, maintenanceTool] })
+    else if (request.method === 'tools/list') reply({ tools: [tool, openTool, refreshTool, maintenanceTool, installTool] })
     else if (request.method === 'resources/list') reply({ resources: [{ uri: UI_URI, name: 'fl-upgrade-workbench', title: 'FL 适配工作台', mimeType: UI_MIME }] })
     else if (request.method === 'resources/templates/list') reply({ resourceTemplates: [] })
     else if (request.method === 'resources/read') {
@@ -448,6 +549,16 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
       catch { fail(request.id, -32603, 'Workbench UI resource is unavailable') }
     }
     else if (request.method === 'tools/call') {
+      if (request.params?.name === installTool.name) {
+        const args = request.params.arguments
+        if (!args || Object.keys(args).length !== 1 || typeof args.version !== 'string'
+            || !/^\d+\.\d+\.\d+$/.test(args.version)) {
+          fail(request.id, -32602, 'Expected the checked release version'); return
+        }
+        const result = await updater.apply(args.version)
+        reply({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result })
+        return
+      }
       if (request.params?.name === maintenanceTool.name) {
         const args = request.params.arguments
         if (!args || Object.keys(args).length !== 1 || !['reload', 'check_update'].includes(args.action)) {
@@ -455,7 +566,7 @@ export function serveStdio(runtime, input = process.stdin, output = process.stdo
         }
         try {
           const reload = args.action === 'reload'
-          const result = reload ? { ok: true, restartRequired: startedStamp !== runtimeStamp() } : await checkUpdate()
+          const result = reload ? { ok: true, restartRequired: startedStamp !== runtimeStamp() } : await updater.check()
           // Only the app receives its own packaged UI. No caller-supplied path,
           // dashboard response or GitHub asset can become the reload source.
           reply({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,

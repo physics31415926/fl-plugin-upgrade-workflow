@@ -13,8 +13,10 @@ Devices are shared. Workflow runs and FlagScale sessions list unarchived records
 across projects and branches. Choose the target project and branch in New Workflow.
 Adaptation tasks are under the project's Tasks tab. Never substitute task rows for workflow runs.
 The header's refresh control reads snapshots. Reload reopens the installed UI and
-preserves the current selection. Check for updates queries GitHub only on click
-and does not install a release. If the plugin service changed, restart Codex.
+preserves the current selection. Check for updates queries GitHub only on click.
+The separate Update button downloads, verifies and installs the checked version
+through the Codex CLI for local marketplace installs. Restart Codex after
+installation to load the new service. This does not update the dashboard checkout.
 Do not substitute a plain URL for the requested plugin page. Hosts supporting
 entrypoints can also open it from the plugin's global or conversation entry.
 
