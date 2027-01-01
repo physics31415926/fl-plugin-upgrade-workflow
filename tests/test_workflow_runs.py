@@ -16,11 +16,11 @@ class WorkflowTests(unittest.TestCase):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
         self.root = Path(root.name)
-        env = patch.dict("os.environ", {"FL_FLAGSCALE_AGENT_PATH": str(self.root)})
-        env.start()
-        self.addCleanup(env.stop)
-        self.project = ProjectContext("vllm", "vLLM")
-        self.other = ProjectContext("sglang", "SGLang", engine_name="sglang")
+        # Keep the fixture local to the two projects. Restoring all of
+        # os.environ drops empty Git configuration values on Windows.
+        settings = SimpleNamespace(snapshot=lambda: {"agent_path": str(self.root)})
+        self.project = ProjectContext("vllm", "vLLM", flagscale_settings=settings)
+        self.other = ProjectContext("sglang", "SGLang", engine_name="sglang", flagscale_settings=settings)
         self.runs = WorkflowRuns(self.root, atomic_json)
         self.key = "d" * 32
         self.session = "session-12345678-1234-1234-1234-123456789abc"

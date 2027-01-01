@@ -1,5 +1,6 @@
 import React, { memo, useMemo, useRef, useState } from 'react';
 import { RefreshTime } from './polling';
+import { workflowAction } from './workflow-guide';
 import { Notice, conversationUrl, post, request, scoped, sessionPath } from './sessions-common';
 import { Pill, PHASE_LABEL, checkpointLabel, checkpointNames, checkpoints, inferPhase, sName, staleCheckpoint, stepCaption, stepChips, wfType } from './sessions-status';
 
@@ -149,19 +150,32 @@ function reportKey(run, chip) {
   return JSON.stringify([chip.step, chip.label, c?.attempt, c?.source, c?.status, staleCheckpoint(run, chip.step)]);
 }
 
-export const CheckpointButtons = memo(function CheckpointButtons({ run, enabled, previewEnabled, reload, selected, onSelect }) {
+export const CheckpointButtons = memo(function CheckpointButtons({ run, enabled, previewEnabled, reload, selected, onSelect, onDetails }) {
   const id = React.useId(), runKey = keyFor(run);
   const [receipt, setReceipt] = useState(null);
   const onReviewed = React.useCallback(text => setReceipt({ run: runKey, text }), [runKey]);
   const steps = useMemo(() => checkpointSteps(run), [run]);
   const candidate = selected?.run === runKey && steps[selected.step - 1];
   const current = candidate && reportKey(run, candidate) === selected.key ? candidate : null;
+  const action = onDetails && workflowAction(run);
+  const target = action?.step && steps[action.step - 1];
+  function toggle(chip) {
+    onSelect(chip === current ? null : { run: runKey, step: chip.step, key: reportKey(run, chip) });
+  }
   return <>
+    {onDetails && run.executor && <div className="run-context">
+      <span>{[run.branch, run.backend, run.target_vllm_ref, run.executor === 'harness' ? 'Harness' : 'FlagScale'].filter(Boolean).join(' · ')}</span>
+      {action?.message && <button type="button" className="btn small"
+        aria-expanded={target ? target === current : undefined}
+        onClick={target ? () => toggle(target) : () => onDetails(runKey)}>
+        {target ? '第 ' + target.step + ' 步 · ' : ''}{action.message}
+      </button>}
+    </div>}
     <div className="checkpoint-buttons chips" role="group" aria-label="步骤检查点">
       {steps.map(chip => <button key={chip.step} type="button" className={'chip ' + chip.cls}
         id={`${id}-${chip.step}`} aria-expanded={chip === current} aria-controls={chip === current ? `${id}-panel` : undefined}
         aria-label={[`第 ${chip.step} 步`, chip.label, chip.method, chip.caption].filter(Boolean).join(' · ')}
-        onClick={() => onSelect(chip === current ? null : { run: runKey, step: chip.step, key: reportKey(run, chip) })}>
+        onClick={() => toggle(chip)}>
         {chip.step < steps.length && <span className="step-link" aria-hidden="true"/>}
         <span className="chip-dot" aria-hidden="true">{{ done: '✓', fail: '✕', review: '?' }[chip.cls] || chip.step}</span>
         <span className="chip-lbl">{[chip.label, chip.method, chip.caption].filter(Boolean).join(' · ')}</span>
@@ -173,6 +187,8 @@ export const CheckpointButtons = memo(function CheckpointButtons({ run, enabled,
       {current.label === '环境准备' && <p>自动核验需提供环境探针：<code>env &lt;probe_id&gt; &lt;40位提交SHA&gt;</code>。回归测试不能替代环境探针。</p>}
       {current.method === 'AI 辅助审核' && <p>请提供 <code>review &lt;40位基线SHA&gt; &lt;40位候选SHA&gt;</code>。{current.label === '复现定位' && '复现定位还需独立实测证据。'}AI 审核通过后无需人工再次确认。</p>}
       {current.label === '新版本支持模型测试' && <p>请先由人工授权模型和测试范围；授权不代表测试通过。</p>}
+      {onDetails && run.retry_step === current.step && <button type="button" className="btn small"
+        onClick={() => onDetails(runKey)}>查看第 {current.step} 步的恢复选项</button>}
     </section>}
     {receipt?.run === runKey && <p role="status">{receipt.text}</p>}
   </>;
@@ -382,12 +398,12 @@ function LegacyDetail({ run, project }) {
     </>
   );
 }
-const RunItem = memo(function RunItem({ run, project, reload, online, enabled, previewEnabled, open, onToggle, selectedStep, onStep }) {
+const RunItem = memo(function RunItem({ run, project, reload, online, enabled, previewEnabled, open, onToggle, selectedStep, onStep, hidden }) {
   // Keep the draft when the drawer closes, scoped to this run's React key.
   const [scope, setScope] = useState('');
   const progress = stepCaption(run);
   return (
-    <article className="run-item">
+    <article className="run-item" hidden={hidden}>
       <header className="run-top">
         <strong>{run.label || run.project_id} · {wfType(run)}</strong>
         <Pill status={run.status} />
@@ -396,6 +412,7 @@ const RunItem = memo(function RunItem({ run, project, reload, online, enabled, p
           onClick={() => onToggle(open ? null : keyFor(run))}>{open ? '收起运行信息' : '运行信息'}</button>
       </header>
       <CheckpointButtons run={run} enabled={run.executor === 'harness' && enabled}
+        onDetails={onToggle}
         previewEnabled={run.executor === 'harness' && previewEnabled}
         reload={reload} selected={selectedStep} onSelect={onStep} />
       {open && (
@@ -415,8 +432,10 @@ export function WorkflowRuns({ resource, project }) {
   const { data, error, reload } = resource,
     [selected, setSelected] = useState(null),
     [selectedStep, setSelectedStep] = useState(null);
-  const runs = data?.runs || [],
-    count = (...values) => runs.filter((r) => values.includes(r.status)).length;
+  const [attentionOnly, setAttentionOnly] = useState(false);
+  const runs = data?.runs || [];
+  const actions = useMemo(() => runs.map(run => workflowAction(run)), [runs]);
+  const needsAttention = actions.filter(action => action.attention).length;
   return (
     <>
       <Notice error>{error && 'Workflow 数据获取失败：' + error}</Notice>
@@ -426,10 +445,10 @@ export function WorkflowRuns({ resource, project }) {
           <div className="stats-row">
             {[
               ['运行总数', runs.length],
-              ['运行中', count('running', 'preparing', 'pausing', 'pending', 'queued'), 'accent'],
-              ['已通过', count('passed', 'completed'), 'ok'],
-              ['失败/待处理', count('failed', 'blocked', 'cancelled', 'error'), 'err'],
-              ['待人工确认', count('waiting_approval'), 'warn'],
+              ['运行中', actions.filter(a => a.active).length, 'accent'],
+              ['已通过', actions.filter(a => a.passed).length, 'ok'],
+              ['待处理', needsAttention, 'err'],
+              ['待人工确认', runs.filter(run => run.status === 'waiting_approval').length, 'warn'],
             ].map(([name, n, color]) => (
               <div className="stat" key={name}>
                 <div className="stat-val" style={color ? { color: `var(--${color})` } : undefined}>
@@ -439,19 +458,23 @@ export function WorkflowRuns({ resource, project }) {
               </div>
             ))}
           </div>
+          <button type="button" className="btn small" aria-pressed={attentionOnly}
+            onClick={() => setAttentionOnly(value => !value)}>{attentionOnly ? '显示全部' : '只看待处理'}</button>
           <span className="refresh-ts"><RefreshTime store={resource.updated} prefix="已更新 "/></span>
         </div>
       </div>
       <div className="run-list">
-        {runs.map((run) => {
+        {runs.map((run, index) => {
           const key = keyFor(run);
           return <RunItem key={key} run={run} project={project} reload={reload}
+            hidden={attentionOnly && !actions[index].attention}
             online={data.harness_online === true} enabled={data.checkpoint_review_enabled === true}
             previewEnabled={data.checkpoint_preview_enabled === true}
             open={key === selected} onToggle={setSelected}
             selectedStep={selectedStep?.run === key ? selectedStep : null} onStep={setSelectedStep} />;
         })}
         {!runs.length && <div className="empty">{data ? '暂无 Workflow 运行数据' : '正在加载…'}</div>}
+        {!!runs.length && attentionOnly && !needsAttention && <div className="empty">暂无待处理的运行</div>}
       </div>
     </>
   );

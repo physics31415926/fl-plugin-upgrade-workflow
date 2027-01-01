@@ -767,6 +767,68 @@ test('FlagScale creation sends edited prompt and local-only profile, without Har
   );
 });
 
+test('reviewing a changed workflow scope keeps a reversible draft and sends only the confirmed target', async t => {
+  let unavailable = true;
+  const p = page(t, '?project=p#tab-new-workflow', ({ url }) => {
+    if (url.pathname === '/api/workflow-preview') {
+      if (unavailable) throw Error('缺少升级技能');
+      return { prompt: '本次任务：升级 ' + url.searchParams.get('branch'), skill: 'upgrade-skill' };
+    }
+    return ({
+      '/api/projects': { projects: [{ id: 'p', engine: true }] },
+      '/api/branches': { branch: 'main', branches: ['main', 'dev'] },
+      '/api/branch-status': { branch: url.searchParams.get('branch'), upstream_version: 'v1' },
+    })[url.pathname] || {};
+  });
+  await wait(() => p.$('[role=alert]')?.textContent.includes('缺少升级技能'));
+  assert.equal(p.$('#nwf-submit').disabled, true);
+  unavailable = false;
+  p.btn('重新生成').click();
+  const goal = await wait(() => p.$('#nwf-goal').value.includes('main') && p.$('#nwf-goal'));
+  assert.match(p.doc.body.textContent, /upgrade-skill/);
+  p.input(goal, goal.value + ' 手动补充');
+  p.select(p.$('#nwf-branch'), 'dev');
+  await wait(() => p.btn('已核对，保留草稿'));
+  assert.equal(p.$('#nwf-submit').disabled, true);
+  assert.match(goal.value, /main 手动补充/);
+  (await wait(() => p.btn('使用当前模板'))).click();
+  await wait(() => goal.value === '本次任务：升级 dev');
+  p.btn('恢复手动草稿').click();
+  await wait(() => goal.value.includes('手动补充'));
+  assert.equal(p.$('#nwf-submit').disabled, true);
+  p.input(goal, goal.value.replace('main', 'dev'));
+  p.btn('已核对，保留草稿').click();
+  await wait(() => !p.$('#nwf-submit').disabled);
+  assert.ok(p.calls.every(c => c.method === 'GET' && !c.url.searchParams.get('goal')));
+  p.$('#nwf-submit').click();
+  const sent = await wait(() => p.calls.find(c => c.method === 'POST'));
+  assert.equal(sent.body.branch, 'dev');
+  assert.equal(sent.body.goal, '本次任务：升级 dev 手动补充');
+});
+
+test('attention filter and shortcut follow the blocking checkpoint without granting approval', async t => {
+  const run = { executor: 'harness', project_id: 'p', kind: 'precision_check', backend: 'cuda',
+    branch: 'dev', steps: ['环境准备', '精度对齐报告'], checkpoints: [] };
+  const gate = { blocked: true, step: 2, label: '精度对齐报告' };
+  const runs = [
+    { ...run, run_id: 'one', status: 'completed', checkpoint_gate: { ...gate, status: 'reported' } },
+    { ...run, run_id: 'two', status: 'running', checkpoint_gate: { ...gate, status: 'missing' } },
+    { ...run, run_id: 'three', status: 'passed' },
+    { ...run, run_id: 'four', status: 'idle', checkpoint_gate: { ...gate, status: 'stale' } },
+  ];
+  const p = page(t, '?project=p#tab-workflow', () => ({ runs }));
+  await wait(() => p.$('.run-context'));
+  assert.deepEqual([...p.doc.querySelectorAll('.stat-val')].map(el => el.textContent), ['4','1','1','2','0']);
+  p.btn('只看待处理').click();
+  await wait(() => p.doc.querySelectorAll('.run-item:not([hidden])').length === 2);
+  assert.match(p.$('.run-context').textContent, /dev · cuda · Harness.*人工复核精度报告/);
+  p.$('.run-context button').click();
+  await wait(() => p.$('.checkpoint-history')?.textContent.includes('第 2 步'));
+  p.btn('显示全部').click();
+  await wait(() => p.doc.querySelectorAll('.run-item:not([hidden])').length === 4);
+  assert.ok(p.calls.every(c => c.method === 'GET'));
+});
+
 test('typing and live heartbeats reuse history, including when older messages arrive', async t => {
   const polls = new Map();
   const at = '2025-01-01T12:00:00Z';

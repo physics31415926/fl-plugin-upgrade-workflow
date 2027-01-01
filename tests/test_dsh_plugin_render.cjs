@@ -1019,6 +1019,20 @@ test('reopening uses the exact workspace member and excludes archived or unrelat
   assert.deepEqual(opened, ['s1'])
 })
 
+test('workflow attention shortcut opens evidence, never counts completed sessions as passes', () => {
+  const props = { projects: [{ id: 'p' }], t }
+  const gate = { blocked: true, status: 'reported', step: 1, label: '精度对齐报告' }
+  const run = { key: 'p/1', project: 'p', executor: 'flagscale', branch: 'dev', backend: 'cuda',
+    kind: 'precision_check', status: 'completed', steps: [gate.label], checkpoint_gate: gate, platforms: [] }
+  let tree = render(probe.WorkflowRuns, props, [[run], '12:00', []])
+  assert.deepEqual(find(tree, 'div').filter(el => el.props.className === 'stat-val').map(el => text(el).trim()), ['1','0','0','1','0'])
+  const shortcut = find(tree, 'button').find(el => text(el).includes('Review the precision report'))
+  shortcut.props.onClick()
+  tree = render(probe.WorkflowRuns, props, hookValues)
+  assert.ok(classes(tree).has('checkpoint-history'))
+  assert.match(text(tree), /dev · cuda · FlagScale/)
+})
+
 test('archived idle sessions disappear from the workflow cards and counters immediately', t => {
   const state = { archivedSessionIds: ['s1'] }
   t.mock.method(React, 'useContext', () => ({ get: () => ({ list: { getSnapshot: () => state } }) }))
@@ -1090,11 +1104,15 @@ test('reported session step is visible in the card and drawer without implying a
     step_progress: { current: 2, total: 2, label: 'Check results' } }
   const tree = render(probe.WorkflowRuns, props, [[run]])
   const button = find(tree, 'button').find(b => b.props.className === 'run-toggle')
+  const header = find(button, 'span').find(el => el.props.className === 'run-top')
+  assert.ok(classes(header).has('run-step') && classes(header).has('run-more'))
+  assert.equal(button.props['aria-expanded'], false)
   assert.match(text(button), /第 2 步（共 2 步）：Check results/)
   assert.match(text(button), /运行中/)
   assert.equal(probe.workflowStages(run, t).map(s => s.state).join(','), 'pending,active')
   button.props.onClick()
   const expanded = render(probe.WorkflowRuns, props, hookValues)
+  assert.equal(find(expanded, 'button').find(b => b.props.className === 'run-toggle').props['aria-expanded'], true)
   const drawer = find(expanded, 'div').find(el => el.props.className === 'drawer')
   assert.match(text(drawer), /第 2 步（共 2 步）：Check results/)
   assert.equal(classes(drawer).has('checkpoint-history'), false)
@@ -1123,6 +1141,12 @@ test('private plugin checkpoint history preserves earlier evidence without showi
   const dots = buttons().map(b => find(b, 'span').find(n => n.props.className === 'chip-dot'))
   assert.deepEqual(dots.map(n => text(n).trim()), ['✓','?','✕','4'])
   assert.ok(buttons().every(b => classes(b).has('chip-lbl')))
+  for (const [i, button] of buttons().entries()) {
+    const links = find(button, 'span').filter(el => el.props.className === 'step-link')
+    assert.equal(links.length, i < run.steps.length - 1 ? 1 : 0)
+    assert.ok(links.every(el => el.props['aria-hidden']))
+    assert.ok(button.props['aria-label'].includes(t.wfStepNumber(i + 1, run.steps.length, run.steps[i])))
+  }
   assert.match(src, /\.checkpoint-buttons\{display:flex;align-items:stretch;flex-wrap:nowrap;/)
   assert.match(src, /\.checkpoint-buttons \.step-link\{position:absolute;pointer-events:none;left:50%;top:17px;width:100%;height:2px;background:var\(--line\);\}/)
   assert.ok(buttons().every((b, i) => b.props.type === 'button' && !b.props['aria-expanded'] && text(b).includes(run.steps[i])))

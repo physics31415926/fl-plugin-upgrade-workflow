@@ -30,7 +30,7 @@ const S_PILL = {
   pausing: 'running',
   starting: 'running',
   passed: 'passed',
-  completed: 'passed',
+  completed: 'idle',
   failed: 'failed',
   blocked: 'failed',
   cancelled: 'failed',

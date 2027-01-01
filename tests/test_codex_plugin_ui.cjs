@@ -565,6 +565,28 @@ test('reloading mounts the installed resource and keeps one host connection and 
   assert.equal(new Set(calls.map(m => m.id)).size, calls.length)
 })
 
+test('attention filter uses the blocking step, not a completed session or an active missing step', async t => {
+  const ui = page(); t.after(() => ui.dispose())
+  await bootstrap(ui)
+  await ui.click('tab-tasks')
+  await answerStatus(ui)
+  const run = { kind: 'precision_check', executor: 'flagscale', step: { current: 8, total: 8, label: '精度对齐报告' } }
+  await answerWorkspace(ui, '/api/workflow-runs',
+    { runs: [{ ...run, branch: 'review', status: 'completed', checkpoint: 'reported' }] },
+    { runs: [{ ...run, branch: 'active', status: 'accepted', checkpoint: 'missing' }] })
+  const body = () => ui.node('workflow-runs').textContent
+  assert.match(body(), /0已通过.*1待处理/)
+  assert.match(body(), /已接收/)
+  assert.doesNotMatch(body(), /已验收/)
+  const count = ui.messages.length
+  await ui.click('workflow-attention')
+  assert.match(body(), /review.*人工复核精度报告/)
+  assert.doesNotMatch(body(), /active/)
+  await ui.click('workflow-attention')
+  assert.match(body(), /active/)
+  assert.equal(ui.messages.length, count)
+})
+
 test('run cards identify each project and only creation offers project buttons', async t => {
   const ui = page(); t.after(() => ui.dispose())
   await bootstrap(ui)

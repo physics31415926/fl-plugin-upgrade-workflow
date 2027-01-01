@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { workflowTypes } from './sessions-status';
+import { workflowGuide } from './workflow-guide';
 import {
   ModelButton,
   ModelPicker,
@@ -109,12 +110,27 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
   const choices = machines.filter((p) => p.backend === activeBackend && profiles.data?.backends?.includes(activeBackend));
   const chosen = choices.find((p) => p.id === machine && machineUsable(p));
   const [drafts, setDrafts] = useState({}),
-    [preview, setPreview] = useState(''),
+    [response, setResponse] = useState(null),
+    [revision, setRevision] = useState(0),
     [result, setResult] = useState(''),
     [failed, setFailed] = useState(false),
     [busy, setBusy] = useState(false);
-  const flag = executor === 'flagscale',
-    goal = drafts[kind] ?? preview;
+  const flag = executor === 'flagscale';
+  const target = JSON.stringify([pid, kind, branch, activeBackend]);
+  const scope = new URLSearchParams({ project: pid, kind, branch, upstream: upstream.trim(), backend: activeBackend, head, goal: '' }).toString();
+  const preview = response?.scope === scope ? response : null;
+  const draft = drafts[kind];
+  const editing = draft && !draft.useTemplate;
+  const goal = editing ? draft.text : preview?.prompt || '';
+  // A full edited prompt is sent verbatim. Its embedded branch and backend
+  // must be reviewed when the target changes. Short goals are wrapped afresh.
+  const stale = editing && goal.trim() && (draft.target !== target ||
+    (goal.trim().startsWith('本次任务：') && draft.scope !== scope));
+  function updateDraft(value) {
+    setDrafts(prev => ({ ...prev, [kind]: value }));
+    setResult('');
+  }
+  useEffect(() => { setResult(''); }, [scope, executor, dry, machine, model]);
   useEffect(() => {
     let live = true;
     if (flag)
@@ -127,33 +143,23 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
   }, [pid, flag]);
   useEffect(() => {
     let live = true;
-    setPreview('');
-    if (!branch) return;
-    const timer = setTimeout(
-      () =>
-        request(
-          '/api/workflow-preview?' +
-            new URLSearchParams({
-              project: pid,
-              kind,
-              branch,
-              upstream,
-              backend: activeBackend,
-              head,
-              goal: '',
-            }),
-        )
-          .then((data) => {
-            if (live) setPreview(data.prompt || '');
-          })
-          .catch(() => {}),
-      150,
-    );
+    if (!branch || !activeBackend) return;
+    const timer = setTimeout(async () => {
+      try {
+        const data = await request('/api/workflow-preview?' + scope);
+        if (live) setResponse({ scope, prompt: data?.prompt || '', skill: data?.skill });
+      } catch (error) {
+        if (live) {
+          setResponse({ scope, error: error.message });
+          setResult('');
+        }
+      }
+    }, 150);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [pid, kind, branch, upstream, activeBackend, head]);
+  }, [scope, revision, branch, activeBackend]);
   const lock = useRef(false);
   async function submit(e) {
     e.preventDefault();
@@ -162,8 +168,12 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
     try {
       if (!branch || /\s/.test(branch) || branch.startsWith('-')) throw new Error('请选择有效的目标分支。');
       if (!isUpgrade && !activeBackend) throw new Error(workflowTypes[kind] + '需要选择一个目标后端。');
+      if (stale) throw new Error('请先核对提示词中的目标。');
+      if (preview?.error) throw new Error(preview.error);
+      const limit = goal.trim().startsWith('本次任务：') ? 8000 : 5000;
+      if (goal.length > limit) throw new Error('当前目标最多允许 ' + limit + ' 个字符。');
       if (dry) {
-        setResult('表单检查通过，未启动运行。');
+        setResult('表单检查通过，未启动运行。未执行环境探测、测试或验收。');
         return;
       }
       lock.current = true;
@@ -219,7 +229,6 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
             value={kind}
             onChange={(e) => {
               setKind(e.target.value);
-              setPreview('');
               setResult('');
               setBackend(e.target.value === 'version_upgrade' ? 'cuda' : '');
               setMachine('');
@@ -342,27 +351,42 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
             <span>模拟运行（dry-run）——不写文件、不创建 worktree，仅校验配置</span>
           </label>
         </div>
-        <Field full id="nwf-goal" label="目标（可选）">
+        <Field full id="nwf-goal" label="目标与验收要求" hint={preview?.skill}>
+          <span className="nwf-guide">{workflowGuide(kind)}</span>
+          {preview?.error && <Notice error>
+            提示词生成失败。{preview.error}{' '}
+            <button type="button" className="btn small" onClick={() => {
+              setResponse(null);
+              setRevision(n => n + 1);
+            }}>重新生成</button>
+          </Notice>}
           <textarea
             id="nwf-goal"
-            rows={preview ? Math.min(20, Math.max(6, goal.split('\n').length + 1)) : 4}
+            rows={goal ? Math.min(12, Math.max(5, goal.split('\n').length + 1)) : 4}
             maxLength={8000}
             placeholder={kind === 'precision_check' ? '填写待测模型、参考部署、用例和数值容差' : '填写任务范围、验收目标和执行限制'}
             value={goal}
-            onChange={(e) => setDrafts({ ...drafts, [kind]: e.target.value })}
+            onChange={e => updateDraft({ text: e.target.value,
+              scope: editing ? draft.scope : scope, target: editing ? draft.target : target })}
           />
           <span className="hint">
             {(plans?.[kind] || []).join(' → ')}
-            {kind === 'version_upgrade' && '。新增模型测试需要人工确认。'}
-            {kind === 'precision_check' && '。请注明待测模型、同框架同版本的原生基线、用例和预设阈值。最终报告需人工复核。'}
+            {kind === 'precision_check' && '。最终报告需人工复核。'}
           </span>
-          {preview && (
-            <span className="hint">已自动填写提示词。可直接修改，修改后不会再自动覆盖。</span>
-          )}
+          {stale && <Notice error>
+            运行目标已变化，草稿仍保留原内容。请核对分支、后端、版本和基线，或使用当前模板。
+            <button type="button" className="btn small" onClick={() => updateDraft({ ...draft, scope, target })}>已核对，保留草稿</button>
+          </Notice>}
+          {preview?.prompt && <div className="nwf-draft">
+            <span className="hint">{editing ? '已保留手动编辑的内容。' : '已自动填写提示词。可直接修改。'}</span>
+            {draft && <button type="button" className="btn small" onClick={() => updateDraft({ ...draft, useTemplate: editing })}>
+              {editing ? '使用当前模板' : '恢复手动草稿'}
+            </button>}
+          </div>}
         </Field>
         <div className="nwf-actions">
-          <button id="nwf-submit" className="btn primary nwf-submit" disabled={busy || !branches.data}>
-            启动 Workflow 运行
+          <button id="nwf-submit" className="btn primary nwf-submit" disabled={busy || !branches.data || !!stale || !!preview?.error}>
+            {dry ? '检查表单' : '启动 Workflow 运行'}
           </button>
           <span className="hint">启动前请确认代码树干净、目标 commit 存在</span>
         </div>

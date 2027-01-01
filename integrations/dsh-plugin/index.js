@@ -852,13 +852,13 @@ function workflowRows(body, project) {
   const token = value => typeof value === 'string' && /^[\w.+-]{1,120}$/.test(value) ? value : null
   const progress = run => {
     const p = run.step_progress
-    if (run.executor !== 'harness' || !Array.isArray(run.steps) || !Number.isInteger(p?.current) ||
+    if (!['harness', 'flagscale'].includes(run.executor) || !Array.isArray(run.steps) || !Number.isInteger(p?.current) ||
         p.current < 1 || p.current > p.total || p.total !== run.steps.length || p.total > 15 ||
         typeof p.label !== 'string' || !p.label.length || p.label.length >= 30 || p.label !== run.steps[p.current - 1]) return null
     return { current: p.current, total: p.total, label: p.label }
   }
   const checkpoints = run => {
-    if (run.executor !== 'harness' || !Array.isArray(run.steps) || !Array.isArray(run.checkpoints)) return []
+    if (!['harness', 'flagscale'].includes(run.executor) || !Array.isArray(run.steps) || !Array.isArray(run.checkpoints)) return []
     return run.checkpoints.filter(c => Number.isInteger(c?.step) && c.step >= 1 && c.step <= 15 &&
       typeof c.label === 'string' && c.label.length < 30 && c.label === run.steps[c.step - 1] &&
       Number.isInteger(c.attempt) && c.attempt > 0 && c.attempt <= 100 &&
@@ -876,7 +876,7 @@ function workflowRows(body, project) {
   }
   const gate = run => {
     const g = run.checkpoint_gate
-    if (run.executor !== 'harness' || !Array.isArray(run.steps) || g?.blocked !== true ||
+    if (!['harness', 'flagscale'].includes(run.executor) || !Array.isArray(run.steps) || g?.blocked !== true ||
         !Number.isInteger(g.step) || g.step < 1 || g.step > 15 || typeof g.label !== 'string' ||
         g.label.length >= 30 || g.label !== run.steps[g.step - 1] || !['missing', 'reported', 'failed', 'stale'].includes(g.status)) return null
     return { blocked: true, step: g.step, label: g.label, status: g.status }

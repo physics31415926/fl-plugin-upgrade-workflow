@@ -74,6 +74,10 @@ test('workflow projection keeps only this project and no raw diagnostics even fo
   const projected = JSON.parse(JSON.stringify(rows({runs: [run]}, 'demo')[0]))
   assert.deepEqual(projected.checkpoint_gate, { step: 1, label: '准备', status: 'reported', blocked: true })
   assert.deepEqual(projected.stale_checkpoint_steps, [2])
+  const flag = JSON.parse(JSON.stringify(rows({runs: [{ ...run, executor: 'flagscale' }]}, 'demo')[0]))
+  assert.deepEqual(flag.checkpoint_gate, projected.checkpoint_gate)
+  assert.deepEqual(flag.checkpoints, projected.checkpoints)
+  assert.doesNotMatch(JSON.stringify(flag), /private|untrusted/)
   run.checkpoint_gate.label = 'private'
   assert.equal(rows({runs: [run]}, 'demo')[0].checkpoint_gate, null)
   for (const retry_step of [0, 3, '1', 1.5, true, null]) {

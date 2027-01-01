@@ -11,6 +11,10 @@ inside Codex with the shared dashboard header, project navigation,
 device status, workflow runs, and per-project adaptation progress.
 Devices are shared. Workflow runs and FlagScale sessions list unarchived records
 across projects and branches. Choose the target project and branch in New Workflow.
+For handoffs, use the needs-attention filter to locate the first blocking
+checkpoint, authorization request or interrupted session. A missing report on an
+active step is expected. A completed session alone does not prove acceptance.
+Inspect evidence and resume the original session from the local workbench.
 Adaptation tasks are under the project's Tasks tab. Never substitute task rows for workflow runs.
 The header's refresh control reads snapshots. Reload reopens the installed UI and
 preserves the current selection. Check for updates queries GitHub only on click.
