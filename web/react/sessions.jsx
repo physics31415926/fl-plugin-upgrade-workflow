@@ -49,7 +49,7 @@ function Workspace({ initialProject, selected, setSelected, verifiedModel }) {
         >
           {visited.has(key) &&
             (key === 'workflow' ? (
-              <WorkflowRuns resource={runs} project={project} />
+              <WorkflowRuns resource={runs} project={project} onCreate={() => navigate('new-workflow')} />
             ) : key === 'flagscale' ? (
               <SessionIndex active={tab === key} />
             ) : (

@@ -406,7 +406,12 @@ window.__ModuleLoader__.load({
         wfClear: 'No runs need attention',
         wfStages: ['Preflight','CUDA adapt','CUDA test','Backends','Gate'],
         launchBackend: 'Backend',
-        launchPickBackend: 'All backends',
+        launchPickBackend: 'Select a backend',
+        wfRequired: 'Required',
+        wfScope: 'Precision criteria',
+        wfScopeHint: 'Optional, appended to the goal on submission',
+        wfTooLong: 'Shorten the goal and criteria to 5,000 characters.',
+        wfPickFirst: 'Select a backend first',
         launchMachine: 'Machine',
         machineChoices: n => `Choose a machine (${n})`,
         noMachine: 'Do not specify a machine',
@@ -416,7 +421,7 @@ window.__ModuleLoader__.load({
         launchUpstream: 'Target upstream version',
         launchUpstreamHint: 'e.g. v0.8.5',
         launchGoal: 'Goal (optional)',
-        launchGoalHint: 'Describe the adaptation goal or use the default upgrade instructions.',
+        launchGoalHint: 'Describe the scope, acceptance criteria and constraints.',
         launchSubmit: 'Start workflow',
         launchStarting: 'Starting…',
         launchNoAgent: 'FlagScale or workspace registration is unavailable.',
@@ -855,8 +860,13 @@ window.__ModuleLoader__.load({
         wfAll: '显示全部',
         wfClear: '暂无待处理的运行',
         wfStages: ['预检','CUDA 适配','CUDA 验收','Backend','最终门禁'],
-        launchBackend: '目标 Backend',
-        launchPickBackend: '全部后端',
+        launchBackend: '目标后端',
+        launchPickBackend: '请选择目标后端',
+        wfRequired: '必选',
+        wfScope: '精度验收范围',
+        wfScopeHint: '选填，提交时追加到目标',
+        wfTooLong: '目标与验收范围合计不能超过 5000 字。',
+        wfPickFirst: '请先选择后端',
         launchMachine: '执行机器',
         machineChoices: n => `选择机器（${n} 台）`,
         noMachine: '不指定机器',
@@ -865,8 +875,8 @@ window.__ModuleLoader__.load({
         cacheReadFailed: '无法读取设备缓存，请确认看板已启动且版本为最新。',
         launchUpstream: '目标上游版本',
         launchUpstreamHint: '如 v0.8.5',
-        launchGoal: '目标（可选）',
-        launchGoalHint: '填写适配目标，留空使用默认升级指令。',
+        launchGoal: '目标与验收要求',
+        launchGoalHint: '填写任务范围、验收目标和执行限制',
         launchSubmit: '启动 Workflow 运行',
         launchStarting: '启动中…',
         launchNoAgent: 'FlagScale 或工作区注册服务不可用。',
@@ -1331,10 +1341,47 @@ window.__ModuleLoader__.load({
     .nwf-proj-btn-status.ok{color:var(--ok);background:var(--ok-bg);}
     .nwf-proj-btn-status.err{color:var(--err);background:var(--err-bg);}
     /* main form */
-    .nwf-form-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:24px 28px;box-shadow:var(--shadow);max-width:720px;}
-    .nwf-form-card h3{font-size:15px;margin:0 0 20px;padding-bottom:12px;border-bottom:1px solid var(--line);}
-    .nwf-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 24px;}
-    @container (max-width:640px){.nwf-form-grid{grid-template-columns:1fr;}}
+    .nwf-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(264px,31%);align-items:start;gap:18px;min-width:0;}
+    .nwf-form-card,.nwf-plan{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;box-shadow:var(--shadow);}
+    .nwf-layout h3{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px;line-height:1.4;margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;}
+    .nwf-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;}
+    .nwf-form-grid .field,.nwf-form-grid :is(select,input,textarea){min-width:0;max-width:100%;}
+    .nwf-layout .field{margin-bottom:12px;}
+    .nwf-layout .field select,.nwf-layout .field input[type=text]{box-sizing:border-box;width:100%;height:36px;min-width:0;padding:7px 10px;line-height:20px;border:1px solid var(--line);border-radius:var(--rs);background:var(--soft);color:var(--ink);font-size:13px;}
+    .nwf-layout .field select[aria-invalid=true]{border-color:var(--warn);}
+    .nwf-layout .nwf-error{color:var(--warn);font-size:12px;}
+    .nwf-layout .nwf-success{color:var(--ok);font-weight:600;}
+    .nwf-layout :is(input,select,textarea,button){scroll-margin-block:80px;}
+    .nwf-layout .nwf-actions{box-shadow:0 -8px 10px -8px var(--line);}
+    .nwf-layout .nwf-check{display:block;line-height:1.5;color:var(--muted);font-size:12px;margin:0;}
+    .nwf-layout .nwf-precision{grid-column:1/-1;border-top:1px solid var(--line);padding-top:12px;margin-bottom:10px;font-size:13px;font-weight:650;}
+    .nwf-precision small{font-size:12px;font-weight:400;color:var(--muted);margin-left:8px;}
+    .nwf-plan{position:sticky;top:12px;overflow-wrap:anywhere;}
+    .nwf-plan h3{margin-bottom:12px;}
+    .nwf-plan h3 span{font-size:12px;font-weight:500;color:var(--muted);}
+    .nwf-plan code{display:block;color:var(--accent);font-size:12px;line-height:1.5;}
+    .nwf-plan ol{padding:0;margin:14px 0;list-style:none;display:grid;gap:8px;}
+    .nwf-plan li{position:relative;display:flex;gap:10px;align-items:center;font-size:13px;line-height:1.45;color:var(--ink);}
+    .nwf-plan li:not(:last-child)::after{content:"";position:absolute;top:50%;left:11px;width:1px;height:calc(100% + 8px);background:var(--line);}
+    .nwf-plan li span{position:relative;z-index:1;display:grid;place-items:center;flex:none;width:23px;height:23px;border-radius:50%;font-size:12px;font-weight:600;background:var(--a-soft);color:var(--accent);}
+    .nwf-gate,.nwf-target{font-size:12px;line-height:1.6;color:var(--muted);}
+    .nwf-gate{background:var(--soft);padding:10px 12px;border-radius:var(--rs);}
+    .nwf-target{margin-top:12px;}
+    .nwf-plan strong{display:block;color:var(--ink);font-weight:650;}
+    .nwf-layout .nwf-actions{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0;padding:12px 0;background:var(--panel);border-top:1px solid var(--line);}
+    .nwf-actions > :is(small,.hint){flex:1 1 180px;color:var(--muted);font-size:12px;line-height:1.5;}
+    .nwf-start{display:grid;justify-items:center;gap:10px;padding:24px 12px;text-align:center;overflow-wrap:anywhere;font-size:13px;color:var(--muted);}
+    .nwf-start strong{font-size:15px;color:var(--ink);}
+    @container (max-width:840px){
+      .nwf-layout{grid-template-columns:minmax(0,1fr);gap:12px;}
+      .nwf-layout .nwf-plan{position:static;}
+    }
+    @container (max-width:640px){
+      .nwf-form-grid{grid-template-columns:minmax(0,1fr);}
+      .nwf-form-card,.nwf-plan{padding:14px;}
+      .nwf-layout .nwf-actions{position:static;}
+    }
+    /* end shared creation */
     .field{display:flex;flex-direction:column;gap:5px;margin-bottom:16px;}
     .field label{font-size:12px;font-weight:650;color:var(--muted);}
     .field input[type=text],.field select{border:1px solid var(--line);border-radius:var(--rs);padding:8px 10px;background:var(--soft);color:var(--ink);font-size:13px;width:100%;}
@@ -1453,6 +1500,8 @@ window.__ModuleLoader__.load({
   .sitenav button { background: none; border: none; cursor: pointer; }
   .sitenav button:last-child { margin-left: auto; }
   .flup-body { overflow-x: auto; padding: 0; }
+  /* Let the panel scroll the creation form so its action bar can stick. */
+  .flup-body:has(.nwf-layout) { overflow: visible; }
   .flup-sub, .flup-filter-inset { padding-inline: 0; }
   .flup-sub { border-bottom: 0; }
   .flup-card, .flup-table { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
@@ -1464,8 +1513,10 @@ window.__ModuleLoader__.load({
   .flup-btn-primary:hover:not(:disabled) { background: #234bc4; }
   .flup-btn, .flup-input, .flup-select { font-size: 13px; }
   .flup-summary { margin-bottom: 14px; }
-    .nwf-machine-toggle{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 10px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:var(--rs);text-align:start;cursor:pointer;}
+    .nwf-machine-toggle{height:36px;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 10px;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:var(--rs);text-align:start;cursor:pointer;}
     .nwf-machine-picker{position:relative;min-width:0;}
+    .nwf-layout .nwf-machine-toggle:disabled{opacity:.65;cursor:not-allowed;}
+    .nwf-layout .nwf-reload{align-self:start;cursor:pointer;background:transparent;border:none;color:var(--accent);padding:0;font-size:12px;}
     .nwf-machine-toggle .machine-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
     .nwf-machines{position:absolute;z-index:5;inset-inline:0;top:calc(100% + 3px);box-sizing:border-box;overflow:auto;max-height:min(14rem,40vh);background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:var(--rs);padding:4px;}
     .nwf-machines label{display:flex;gap:8px;align-items:center;padding:5px;cursor:pointer;color:var(--ink);overflow-wrap:anywhere;}
@@ -4462,6 +4513,74 @@ window.__ModuleLoader__.load({
         ? 'Specify the target upstream version, compatibility constraints and regression cases. Obtain approval before testing newly supported models.'
         : '写明目标上游版本、需要保留的兼容行为和回归用例。测试新增模型前，先列出模型和用例并等待人工确认。';
     }
+
+    // Both offline plugins use this reference plan when no dashboard plan is supplied.
+    // The contract test checks these labels against workflow_runs.PLANS.
+    const creationPlans = {
+      "version_upgrade": ["环境准备", "版本基线", "差异分析", "兼容适配", "回归验收", "新版本支持模型测试", "PR 与 CI 核查"],
+      "backend_adapt": ["环境准备", "范围确认", "复现定位", "后端适配", "定向验收", "PR 与 CI 核查"],
+      "precision_check": ["环境准备", "验收范围与阈值", "基线与输入核对", "生成行为比对", "固定前缀数值比对", "任务质量评估", "服务功能验证", "精度对齐报告"]
+    };
+    const englishPlans = {
+      version_upgrade: ['Environment', 'Baseline', 'Analyze changes', 'Compatibility', 'Regression', 'New model tests', 'PR and CI review'],
+      backend_adapt: ['Environment', 'Confirm scope', 'Reproduce', 'Adapt backend', 'Targeted tests', 'PR and CI review'],
+      precision_check: ['Environment', 'Scope and tolerances', 'Reference and inputs', 'Generation', 'Fixed-prefix comparison', 'Task quality', 'Serving', 'Precision report'],
+    };
+    function creationSpec(kind, project, english = false) {
+      const precision = kind === 'precision_check', upgrade = kind === 'version_upgrade';
+      const engine = String(typeof project.engine === 'string' ? project.engine : project.id || '').toLowerCase();
+      const known = ['vllm', 'sglang'].includes(engine);
+      const pick = (zh, en) => english ? en : zh;
+      return {
+        skill: precision ? 'infer-precision-check' : known ? 'infer-' + engine + (upgrade ? '-plugin-upgrade' : '-hw-adapt') : '',
+        steps: (english ? englishPlans : creationPlans)[kind],
+        branch: upgrade ? pick('升级分支', 'Upgrade branch') : precision ? pick('待测分支', 'Candidate branch') : pick('适配分支', 'Adaptation branch'),
+        version: upgrade ? pick('目标上游版本', 'Target upstream version') : pick('对照上游版本', 'Reference version'),
+        gate: upgrade ? pick('测试新增模型前，先确认模型清单、设备和用例。', 'Approve models, hardware and cases before testing new models.')
+          : precision ? pick('逐项复核四项证据，最终报告需人工复核。', 'Review all four evidence groups and sign off the report.')
+          : pick('先确认目标后端和改动范围，再进行适配。', 'Confirm the backend and scope before adapting.'),
+        guide: workflowGuide(kind, english),
+      };
+    }
+
+    function precisionFields(english = false) {
+      return english ? [
+        ['model', 'Model and revision', 'Model ID and revision'],
+        ['baseline', 'Vanilla reference', 'Same framework and version'],
+        ['cases', 'Test cases', 'Dataset, inputs and sampling'],
+        ['threshold', 'Acceptance thresholds', 'Metrics and tolerances'],
+      ] : [
+        ['model', '模型与修订', '模型名称、权重版本'],
+        ['baseline', '原生基线', '同一框架、同一版本的原生实现'],
+        ['cases', '测试用例', '数据集、输入与采样设置'],
+        ['threshold', '验收阈值', '指标、容差与通过标准'],
+      ];
+    }
+
+    // Keep scope fields out of GET previews. Append once to the submitted text,
+    // including when the user edited a complete dashboard prompt.
+    function workflowGoal(kind, text, values = {}) {
+      if (kind !== 'precision_check') return text.trim();
+      const extra = precisionFields().flatMap(([id, label]) =>
+        values[id]?.trim() ? [label + '：' + values[id].trim()] : []);
+      return [text.trim(), ...extra].filter(Boolean).join('\n');
+    }
+
+    // Accept React.createElement in both React hosts and a text-only DOM factory
+    // in the offline Codex page. No markup is parsed from dashboard values.
+    function workflowPlan(h, spec, { backend, machine, executor, english = false }) {
+      const pick = (zh, en) => english ? en : zh;
+      return h('aside', { className: 'nwf-plan' },
+        h('h3', null, pick('执行计划', 'Execution plan'),
+          h('span', null, spec.steps.length + pick(' 步', ' steps'))),
+        spec.skill && h('code', null, spec.skill),
+        h('ol', null, ...spec.steps.map((label, i) =>
+          h('li', { key: i }, h('span', null, i + 1), label))),
+        h('div', { className: 'nwf-gate' }, h('strong', null, pick('人工确认', 'Human review')), spec.gate),
+        h('div', { className: 'nwf-target' },
+          h('strong', null, executor + ' · ' + (backend || pick('待选后端', 'Select backend'))),
+          machine || pick('未指定机器', 'No machine selected')));
+    }
     // END generated workflow-guide.js
     const runPassed = status => ['passed', 'completed'].includes(status)
     const runFailed = status => ['failed', 'blocked', 'cancelled', 'error'].includes(status)
@@ -4677,7 +4796,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', key: id, className: 'tab-btn', role: 'tab',
               'aria-selected': tab === id, onClick: () => setTab(id) }, label))),
         tab === 'flagscale' ? h(FlagScaleSessions, { projects, port, t }) :
-          tab === 'runs' ? h(WorkflowRuns, { projects, port, t }) : h('section', { role: 'tabpanel' },
+          tab === 'runs' ? h(WorkflowRuns, { projects, port, t, onCreate: () => setTab('launch') }) : h('section', { role: 'tabpanel' },
           h('p', { className: 'nwf-section-label' }, t.chooseProject),
           h('div', { className: 'nwf-proj-row' }, projects.map(row =>
             h('button', { type: 'button', key: row.id, 'aria-pressed': project.id === row.id,
@@ -4717,7 +4836,7 @@ window.__ModuleLoader__.load({
         h(LaunchWorkflowCard, { t, project, branch, branches, setBranch, status, onCreated }))
     }
 
-    function WorkflowRuns({ projects, port, t }) {
+    function WorkflowRuns({ projects, port, t, onCreate }) {
       const [received, setRuns] = React.useState(null)
       const [observed, setObserved] = React.useState(null)
       const [repos, setRepos] = React.useState([])
@@ -4771,7 +4890,10 @@ window.__ModuleLoader__.load({
               onClick: () => setAttentionOnly(value => !value) }, attentionOnly ? t.wfAll : t.wfFilter),
             h('span', { className: 'refresh-ts' }, observed && t.collected + ' ' + observed))),
         h('div', { className: 'run-list' },
-          !runs?.length ? h('div', { className: 'empty' }, runs ? t.wfEmpty : error || t.loading) : null,
+          !runs?.length ? runs && !error ? h('div', { className: 'nwf-start' },
+            h('strong', null, t.wfEmpty), [t.wfUpgrade, t.wfAdapt, t.wfPrecision].join(' · '),
+            h('button', { className: 'btn primary', type: 'button', onClick: onCreate }, t.launchOpen))
+            : h('div', { className: 'empty' }, error || t.loading) : null,
           runs?.length && attentionOnly && !counts[3] ? h('div', { className: 'empty' }, t.wfClear) : null,
           (runs || []).map((run, index) => {
             const action = actions[index]
@@ -4901,23 +5023,26 @@ window.__ModuleLoader__.load({
       const precision = kind === 'precision_check'
       const goalKey = precision ? 'precisionGoal' : upgrading ? 'goal' : 'backendGoal'
       const draft = form[goalKey] || ''
-      const selectedBackend = upgrading ? form.upgradeBackend || 'cuda' : form.backend
-      const choices = machines.filter(row => !selectedBackend || row.backend === selectedBackend)
+      const english = t === TEXT.en
+      const spec = creationSpec(kind, project, english)
+      const submittedGoal = workflowGoal(kind, draft, form.precision)
+      const selectedBackend = upgrading ? form.upgradeBackend || 'cuda' : precision ? form.precisionBackend : form.backend
+      const backend = (upgrading && selectedBackend === 'cuda') || backends.includes(selectedBackend) ? selectedBackend : ''
+      const choices = machines.filter(row => row.backend === backend)
       const machine = choices.find(row => row.id === form.profile)
-      const backend = selectedBackend || machine?.backend
       const upstream = form.upstream ?? String(!branch || status?.branch === branch ? status?.upstream_version || '' : '')
       const target = branch || status?.branch || options?.defaultBranch || project.default_branch || ''
       const targets = [...new Set([target, ...branches].filter(Boolean))]
       const policy = options?.policies?.[backend]
+      const backendIssue = !backend ? (precision ? t.wfPrecisionBackend : upgrading ? t.launchPickBackend : t.wfChooseBackend)
+        : policy?.mode === 'monitor' && policy.branch === target ? t.createMonitorOnly : null
       const issue = !target ? t.wfNeedBranch
-        : kind === 'precision_check' && !backend ? t.wfPrecisionBackend
-        : kind === 'backend_adapt' && !backend ? t.wfChooseBackend
+        : backendIssue ? backendIssue
+        : submittedGoal.length > 5000 ? t.wfTooLong
         : native && !sessionReady ? t.repoNoSession
           : !native && !flagReady ? t.launchNoAgent
             : (!native || form.profile) && !machine ? t.createPickMachine
-              : !native && !machine.hasWorkspace ? t.createNeedsWorkspace
-                : policy?.mode === 'monitor' && policy.branch === target ? t.createMonitorOnly
-                  : null
+              : !native && !machine.hasWorkspace ? t.createNeedsWorkspace : null
       const edit = patch => {
         setForm(prev => ({ ...prev, ...patch }))
         setChecked(false)
@@ -4928,7 +5053,7 @@ window.__ModuleLoader__.load({
         upstream.trim() && '目标上游版本：' + upstream.trim(),
         backend && '目标 Backend：' + backend,
         machine && '执行机器：' + machine.label + ' (profile ' + machine.id + ')',
-        draft.trim() || '按任务范围执行并汇报验收结果。',
+        submittedGoal || '按任务范围执行并汇报验收结果。',
         precision ? t.wfPrecisionHint : '先读取 AGENTS.md，核对版本和分支，使用对应的适配或升级技能。请保留工作区现有改动，在独立 worktree 中执行。',
       ].filter(Boolean).join('\n')
       const submit = async () => {
@@ -4948,13 +5073,13 @@ window.__ModuleLoader__.load({
               if (data.tasks.some(task => task.backend === backend && task.branch === target)) throw new Error(t.createPairTaken)
             }
              const { command } = await workflowControl({ op: 'create', project: project.id, direct: true,
-              ...workflow, branch: target, goal: draft.trim(), machine: machine?.label || '' })
+              ...workflow, branch: target, goal: submittedGoal, machine: machine?.label || '' })
             await deliver(ctx, command, setReceipt)
           } else {
             const result = await callJson(BASE + 'launch-task', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ project: project.id, branch: target, profile: machine.id,
-                provider: 'flagscale', workflow, goal: draft.trim() || (precision ? '按任务范围完成推理精度对齐。' : '按任务范围完成适配和验收。') }),
+                provider: 'flagscale', workflow, goal: submittedGoal || (precision ? '按任务范围完成推理精度对齐。' : '按任务范围完成适配和验收。') }),
             })
             if (!result?.ok) throw new Error(result?.error || t.createFailed)
             setReceipt({ task: result.task, accepted: true })
@@ -4977,30 +5102,35 @@ window.__ModuleLoader__.load({
         id: 'nwf-' + id, value, onChange: e => change(e.target.value),
       }, children)
       const head = status?.branch === target ? status.head?.slice(0, 12) : null
-      return h('div', { className: 'nwf-form-card' },
+      return h('div', { className: 'nwf-layout' },
+        h('div', { className: 'nwf-form-card' },
         h('h3', null, t.launchTitle + ' · ' + (project.label || project.id)),
         h('fieldset', { className: 'nwf-form-grid', disabled: busy || Boolean(receipt) },
           field('type', t.wfType, select('type', kind, kind => edit({ kind, profile: '' }), [
             option('version_upgrade', t.wfUpgrade), option('backend_adapt', t.wfAdapt), option('precision_check', t.wfPrecision)])),
-          field('branch', t.createBranch, select('branch', target, setBranch, targets.map(name => option(name, name))), t.branchHint),
-          field('upstream', t.launchUpstream, h(React.Fragment, null,
+          field('branch', spec.branch, select('branch', target, name => { setBranch(name); edit({ profile: '', upstream: null }) }, targets.map(name => option(name, name)))),
+          field('upstream', spec.version, h(React.Fragment, null,
             h('input', { id: 'nwf-upstream', type: 'text', value: upstream, list: 'nwf-versions',
               placeholder: t.launchUpstreamHint, onChange: e => edit({ upstream: e.target.value }) }),
-            h('datalist', { id: 'nwf-versions' }, tags.map(tag => option(tag, tag)))), t.versionHint),
+            h('datalist', { id: 'nwf-versions' }, tags.map(tag => option(tag, tag))))),
           field('head', t.wfHead, h('input', { id: 'nwf-head', className: 'mono', type: 'text', readOnly: true, value: head || '—' })),
-          field('backend', t.launchBackend, select('backend', selectedBackend,
-            value => edit({ [upgrading ? 'upgradeBackend' : 'backend']: value, profile: '' }), upgrading
-              ? [option('cuda', 'NVIDIA CUDA'), ...backends.filter(name => name !== 'cuda').map(name => option(name, name))]
-              : [option('', t.launchPickBackend), ...backends.map(name => option(name, name))]), t.backendHint),
+          field('backend', t.launchBackend, h(React.Fragment, null,
+            h('select', { id: 'nwf-backend', value: backend, 'aria-invalid': !!backendIssue,
+              'aria-describedby': backendIssue ? 'nwf-backend-error' : undefined,
+              onChange: e => edit({ [upgrading ? 'upgradeBackend' : precision ? 'precisionBackend' : 'backend']: e.target.value, profile: '' }) },
+              (!upgrading || !backend) && option('', t.launchPickBackend),
+              upgrading && option('cuda', 'NVIDIA CUDA'),
+              backends.filter(name => !upgrading || name !== 'cuda').map(name => option(name, name))),
+            backendIssue && h('span', { id: 'nwf-backend-error', className: 'nwf-error' }, backendIssue)), t.wfRequired),
           field('machine', t.launchMachine, h(React.Fragment, null,
             h('div', { className: 'nwf-machine-picker', onBlur: e => {
               if (!e.currentTarget.contains(e.relatedTarget)) setMachinesOpen(false)
             }, onKeyDown: e => {
               if (machinesOpen && e.key === 'Escape') { e.stopPropagation(); setMachinesOpen(false); e.currentTarget.querySelector('button').focus() }
             } },
-            h('button', { type: 'button', id: 'nwf-machine', className: 'nwf-machine-toggle',
+            h('button', { type: 'button', id: 'nwf-machine', className: 'nwf-machine-toggle', disabled: !backend,
               'aria-expanded': machinesOpen, 'aria-controls': 'nwf-machines', onClick: () => setMachinesOpen(open => !open) },
-              h('span', { className: 'machine-name', title: machine?.label }, machine ? machine.label : !options ? t.loading : t.machineChoices(choices.length)),
+              h('span', { className: 'machine-name', title: machine?.label }, !backend ? t.wfPickFirst : machine ? machine.label : !options ? t.loading : t.machineChoices(choices.length)),
               h('span', { 'aria-hidden': true }, machinesOpen ? '▴' : '▾')),
             h('div', { id: 'nwf-machines', className: 'nwf-machines', role: 'group', 'aria-label': t.launchMachine,
               hidden: !machinesOpen },
@@ -5008,23 +5138,27 @@ window.__ModuleLoader__.load({
                 h('label', { key: row.id }, h('input', { type: 'radio', name: 'nwf-machine-choice', value: row.id,
                   checked: form.profile === row.id, onChange: () => { edit({ profile: row.id }); setMachinesOpen(false) } }),
                   row.label, row.stale ? ` · ${t.stale}` : null)))),
-            !options ? null : h('button', { type: 'button', className: 'btn small', onClick: () => {
+            !options || !backend ? null : h('button', { type: 'button', className: 'nwf-reload', onClick: () => {
               setOptions(null); rereadMachines(n => n + 1)
             } }, t.reloadMachines)),
-            !options ? t.loading : options.cacheError ? t.cacheReadFailed : !choices.length ? t.noCachedMachines : native ? t.wfOptional : null),
+            !backend ? null : !options ? t.loading : options.cacheError ? t.cacheReadFailed : !choices.length ? t.noCachedMachines : native ? t.wfOptional : t.wfRequired),
           field('executor', t.wfExecutor, select('executor', form.executor, executor => edit({ executor, profile: '' }), [
             option('harness', t.wfNative), option('flagscale', 'FlagScale'),
           ])),
           field('dry', t.runMode, h('label', { className: 'toggle-row' },
             h('input', { id: 'nwf-dry', type: 'checkbox', checked: form.dry, onChange: e => edit({ dry: e.target.checked }) }),
             h('span', null, t.wfDry))),
-          field('goal', t.launchGoal, h('textarea', { id: 'nwf-goal', rows: 3,
+          precision && h('div', { className: 'nwf-precision' }, t.wfScope, h('small', null, t.wfScopeHint)),
+          precision && precisionFields(english).map(([id, label, placeholder]) =>
+            h(React.Fragment, { key: id }, field('precision-' + id, label, h('input', { type: 'text', id: 'nwf-precision-' + id,
+              placeholder, maxLength: 240, value: form.precision?.[id] || '',
+              onChange: e => edit({ precision: { ...form.precision, [id]: e.target.value } }) })))),
+          field('goal', t.launchGoal, h(React.Fragment, null, h('span', { className: 'nwf-check' }, spec.guide),
+            h('textarea', { id: 'nwf-goal', rows: 4,
             value: draft, placeholder: precision ? t.wfPrecisionHint : t.launchGoalHint, maxLength: 5000,
-            onChange: e => edit({ [goalKey]: e.target.value }) }), workflowGuide(kind, t === TEXT.en), true)),
-        !native && !options ? h(Pending, { label: t.loading })
-          : issue && !receipt ? h('p', { className: 'flup-warn' }, issue) : null,
+            onChange: e => edit({ [goalKey]: e.target.value }) })), null, true)),
+        !native && !options ? h(Pending, { label: t.loading }) : null,
         error ? h('p', { className: 'notice error', role: 'alert' }, error) : null,
-        checked === goal && !issue ? h('p', { className: 'nwf-result', role: 'status' }, t.wfChecked) : null,
         receipt && !busy ? h('div', { className: receipt.accepted ? 'nwf-result' : 'nwf-result err', role: 'status' },
           h('strong', null, receipt.accepted ? t.launchDone : t.wfCheckSession),
           receipt.id ? h('button', { className: 'btn small', type: 'button', onClick: () => ui.openSession(receipt.id) }, t.wfOpen)
@@ -5033,7 +5167,9 @@ window.__ModuleLoader__.load({
           : h('div', { className: 'nwf-actions' },
             h('button', { className: 'btn primary nwf-submit', type: 'button', disabled: busy || Boolean(issue), onClick: submit },
               busy ? t.launchStarting : form.dry ? t.wfCheck : t.launchSubmit),
-            h('small', null, form.dry ? t.wfDry : native ? t.wfNativeCost : t.wfFlagCost)),
+            checked === goal && !issue ? h('small', { role: 'status', className: 'nwf-success' }, t.wfChecked)
+              : h('small', { className: issue ? 'nwf-error' : undefined }, issue || (form.dry ? t.wfDry : native ? t.wfNativeCost : t.wfFlagCost)))),
+        workflowPlan(h, spec, { backend, machine: machine?.label, executor: native ? 'Harness' : 'FlagScale', english }),
       )
     }
 

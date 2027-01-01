@@ -19,11 +19,17 @@
 .run-top .small{margin-left:auto}
 .run-meta{display:flex;flex-wrap:wrap;gap:8px 18px;padding:0 20px 16px;font-size:13px;color:var(--muted)}
 .run-metrics .stat-val{color:var(--text);font-weight:700}
-#panel-new-workflow{padding:18px 20px}
+#panel-new-workflow .field{display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:5px;font-size:12px;margin:0 0 12px;}
+#panel-new-workflow .field label{font-weight:650;color:var(--muted);}
+#panel-new-workflow #workflow-support{margin:4px 0 14px;font-size:13px;line-height:1.6;}
+#app #workflow-plan{min-width:0}
+#app .nwf-layout{--soft:var(--bg);--warn:var(--muted)}
+#workflow-precision{margin:14px 0 0;padding:12px;border-radius:var(--rs);background:var(--soft);font-size:13px;}
+#workflow-precision p{margin:6px 0 0;font-size:12px;color:var(--muted);}
+#app #new-workflow{background:#315bdb;color:white;border-color:transparent;}
 #workflow-projects .nwf-proj-btn-status{flex:none;background:var(--green-bg);color:var(--green)}
 #workflow-projects .nwf-proj-btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}
-#panel-new-workflow .section-head{margin:0;align-items:center}
-#workflow-kind{width:auto;min-width:0}
+
 #update-info a{margin-left:12px}
 #app #install-update{background:var(--brand);color:var(--surface);font-weight:600}
 #app .filters{background:transparent;padding:0;border:none;margin-bottom:20px}
@@ -234,6 +240,48 @@
     .run-metrics .stat{display:flex;align-items:center;flex-direction:row-reverse;gap:4px;padding:0;background:none;box-shadow:none;min-width:0;flex:none;border:none;}
     .run-metrics .stat-val{font-size:13px;}
     .run-metrics .stat-lbl{font-size:12px;margin:0;white-space:nowrap;}
+/* main form */
+    .nwf-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(264px,31%);align-items:start;gap:18px;min-width:0;}
+    .nwf-form-card,.nwf-plan{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;box-shadow:var(--shadow);}
+    .nwf-layout h3{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px;line-height:1.4;margin:0 0 16px;padding-bottom:12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;}
+    .nwf-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;}
+    .nwf-form-grid .field,.nwf-form-grid :is(select,input,textarea){min-width:0;max-width:100%;}
+    .nwf-layout .field{margin-bottom:12px;}
+    .nwf-layout .field select,.nwf-layout .field input[type=text]{box-sizing:border-box;width:100%;height:36px;min-width:0;padding:7px 10px;line-height:20px;border:1px solid var(--line);border-radius:var(--rs);background:var(--soft);color:var(--ink);font-size:13px;}
+    .nwf-layout .field select[aria-invalid=true]{border-color:var(--warn);}
+    .nwf-layout .nwf-error{color:var(--warn);font-size:12px;}
+    .nwf-layout .nwf-success{color:var(--ok);font-weight:600;}
+    .nwf-layout :is(input,select,textarea,button){scroll-margin-block:80px;}
+    .nwf-layout .nwf-actions{box-shadow:0 -8px 10px -8px var(--line);}
+    .nwf-layout .nwf-check{display:block;line-height:1.5;color:var(--muted);font-size:12px;margin:0;}
+    .nwf-layout .nwf-precision{grid-column:1/-1;border-top:1px solid var(--line);padding-top:12px;margin-bottom:10px;font-size:13px;font-weight:650;}
+    .nwf-precision small{font-size:12px;font-weight:400;color:var(--muted);margin-left:8px;}
+    .nwf-plan{position:sticky;top:12px;overflow-wrap:anywhere;}
+    .nwf-plan h3{margin-bottom:12px;}
+    .nwf-plan h3 span{font-size:12px;font-weight:500;color:var(--muted);}
+    .nwf-plan code{display:block;color:var(--accent);font-size:12px;line-height:1.5;}
+    .nwf-plan ol{padding:0;margin:14px 0;list-style:none;display:grid;gap:8px;}
+    .nwf-plan li{position:relative;display:flex;gap:10px;align-items:center;font-size:13px;line-height:1.45;color:var(--ink);}
+    .nwf-plan li:not(:last-child)::after{content:"";position:absolute;top:50%;left:11px;width:1px;height:calc(100% + 8px);background:var(--line);}
+    .nwf-plan li span{position:relative;z-index:1;display:grid;place-items:center;flex:none;width:23px;height:23px;border-radius:50%;font-size:12px;font-weight:600;background:var(--a-soft);color:var(--accent);}
+    .nwf-gate,.nwf-target{font-size:12px;line-height:1.6;color:var(--muted);}
+    .nwf-gate{background:var(--soft);padding:10px 12px;border-radius:var(--rs);}
+    .nwf-target{margin-top:12px;}
+    .nwf-plan strong{display:block;color:var(--ink);font-weight:650;}
+    .nwf-layout .nwf-actions{position:sticky;bottom:0;z-index:2;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0;padding:12px 0;background:var(--panel);border-top:1px solid var(--line);}
+    .nwf-actions > :is(small,.hint){flex:1 1 180px;color:var(--muted);font-size:12px;line-height:1.5;}
+    .nwf-start{display:grid;justify-items:center;gap:10px;padding:24px 12px;text-align:center;overflow-wrap:anywhere;font-size:13px;color:var(--muted);}
+    .nwf-start strong{font-size:15px;color:var(--ink);}
+    @media(max-width:840px){
+      .nwf-layout{grid-template-columns:minmax(0,1fr);gap:12px;}
+      .nwf-layout .nwf-plan{position:static;}
+    }
+    @media(max-width:640px){
+      .nwf-form-grid{grid-template-columns:minmax(0,1fr);}
+      .nwf-form-card,.nwf-plan{padding:14px;}
+      .nwf-layout .nwf-actions{position:static;}
+    }
+    /* end shared creation */
     .nwf-proj-row{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px;}
     .nwf-proj-btn{display:flex;align-items:center;gap:8px;
       padding:9px 16px;border:2px solid var(--line);border-radius:var(--r);
@@ -281,7 +329,7 @@
         <p>查看各后端的代码合入、CI 和验收结果。</p>
       </div>
       <div id="scope-actions">
-        <div class="field" id="branch-field"><label for="branch">分支</label><select id="branch" aria-label="分支"></select></div>
+        <div class="field" id="branch-field"><label id="branch-label" for="branch">分支</label><select id="branch" aria-label="分支"></select></div>
         <div id="branch-actions"></div>
       </div>
     </div>
@@ -296,15 +344,22 @@
   <section id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" hidden>
     <div id="workflow-runs"></div>
   </section>
-  <section id="panel-new-workflow" class="panel" role="tabpanel" aria-labelledby="tab-new-workflow" hidden>
-    <div class="section-head">
-      <div><h2 class="section-title">配置 Workflow 运行</h2><p class="muted">项目、分支和工作流类型会带入网页，确认后再启动。</p></div>
-      <div class="actions">
-        <select id="workflow-kind" aria-label="工作流类型"></select>
+  <section id="panel-new-workflow" class="nwf-layout" role="tabpanel" aria-labelledby="tab-new-workflow" hidden>
+    <div class="nwf-form-card">
+      <h3 id="workflow-title">配置 Workflow 运行</h3>
+      <div class="nwf-form-grid">
+        <div class="field"><label for="workflow-kind">Workflow 类型</label><select id="workflow-kind" aria-label="工作流类型"></select></div>
+        <div id="workflow-branch"></div>
+        <div class="field"><label for="workflow-backend">目标后端</label><select id="workflow-backend"></select></div>
+        <div class="field"><label for="workflow-executor">执行方式</label><select id="workflow-executor"></select></div>
+      </div>
+      <div id="workflow-support"></div>
+      <div class="nwf-actions">
         <button type="button" class="primary" id="new-workflow" disabled>打开配置表单 ↗</button>
+        <small>选择会带入本机网页，在网页填写目标、选择机器并确认启动。</small>
       </div>
     </div>
-    <div id="workflow-support"></div>
+    <div id="workflow-plan"></div>
   </section>
   <section id="panel-flagscale" role="tabpanel" aria-labelledby="tab-flagscale" hidden></section>
   <section id="content" aria-label="工作台内容" aria-busy="true"><div class="empty"><div class="loading-line"><span class="spinner"></span>正在准备工作台</div></div></section>
@@ -395,6 +450,7 @@
         : model.tab==='tasks' ? (model.workspace==='flagscale' ? '/api/flagscale-sessions' : '/api/workflow-runs')
         : taskView() ? '/api/adaptation-tasks'
         : '/api/branch-status';
+      if (model.tab==='tasks' && model.workspace==='new-workflow') loadCreationBackends(metadata);
       const result=workspaceList()?await readWorkspace(path):await read(path);
       if(!valid())return;
       if(listView() && resultError(result))throw new Error(resultError(result));
@@ -528,6 +584,74 @@
       ? 'Specify the target upstream version, compatibility constraints and regression cases. Obtain approval before testing newly supported models.'
       : '写明目标上游版本、需要保留的兼容行为和回归用例。测试新增模型前，先列出模型和用例并等待人工确认。';
   }
+
+  // Both offline plugins use this reference plan when no dashboard plan is supplied.
+  // The contract test checks these labels against workflow_runs.PLANS.
+  const creationPlans = {
+    "version_upgrade": ["环境准备", "版本基线", "差异分析", "兼容适配", "回归验收", "新版本支持模型测试", "PR 与 CI 核查"],
+    "backend_adapt": ["环境准备", "范围确认", "复现定位", "后端适配", "定向验收", "PR 与 CI 核查"],
+    "precision_check": ["环境准备", "验收范围与阈值", "基线与输入核对", "生成行为比对", "固定前缀数值比对", "任务质量评估", "服务功能验证", "精度对齐报告"]
+  };
+  const englishPlans = {
+    version_upgrade: ['Environment', 'Baseline', 'Analyze changes', 'Compatibility', 'Regression', 'New model tests', 'PR and CI review'],
+    backend_adapt: ['Environment', 'Confirm scope', 'Reproduce', 'Adapt backend', 'Targeted tests', 'PR and CI review'],
+    precision_check: ['Environment', 'Scope and tolerances', 'Reference and inputs', 'Generation', 'Fixed-prefix comparison', 'Task quality', 'Serving', 'Precision report'],
+  };
+  function creationSpec(kind, project, english = false) {
+    const precision = kind === 'precision_check', upgrade = kind === 'version_upgrade';
+    const engine = String(typeof project.engine === 'string' ? project.engine : project.id || '').toLowerCase();
+    const known = ['vllm', 'sglang'].includes(engine);
+    const pick = (zh, en) => english ? en : zh;
+    return {
+      skill: precision ? 'infer-precision-check' : known ? 'infer-' + engine + (upgrade ? '-plugin-upgrade' : '-hw-adapt') : '',
+      steps: (english ? englishPlans : creationPlans)[kind],
+      branch: upgrade ? pick('升级分支', 'Upgrade branch') : precision ? pick('待测分支', 'Candidate branch') : pick('适配分支', 'Adaptation branch'),
+      version: upgrade ? pick('目标上游版本', 'Target upstream version') : pick('对照上游版本', 'Reference version'),
+      gate: upgrade ? pick('测试新增模型前，先确认模型清单、设备和用例。', 'Approve models, hardware and cases before testing new models.')
+        : precision ? pick('逐项复核四项证据，最终报告需人工复核。', 'Review all four evidence groups and sign off the report.')
+        : pick('先确认目标后端和改动范围，再进行适配。', 'Confirm the backend and scope before adapting.'),
+      guide: workflowGuide(kind, english),
+    };
+  }
+
+  function precisionFields(english = false) {
+    return english ? [
+      ['model', 'Model and revision', 'Model ID and revision'],
+      ['baseline', 'Vanilla reference', 'Same framework and version'],
+      ['cases', 'Test cases', 'Dataset, inputs and sampling'],
+      ['threshold', 'Acceptance thresholds', 'Metrics and tolerances'],
+    ] : [
+      ['model', '模型与修订', '模型名称、权重版本'],
+      ['baseline', '原生基线', '同一框架、同一版本的原生实现'],
+      ['cases', '测试用例', '数据集、输入与采样设置'],
+      ['threshold', '验收阈值', '指标、容差与通过标准'],
+    ];
+  }
+
+  // Keep scope fields out of GET previews. Append once to the submitted text,
+  // including when the user edited a complete dashboard prompt.
+  function workflowGoal(kind, text, values = {}) {
+    if (kind !== 'precision_check') return text.trim();
+    const extra = precisionFields().flatMap(([id, label]) =>
+      values[id]?.trim() ? [label + '：' + values[id].trim()] : []);
+    return [text.trim(), ...extra].filter(Boolean).join('\n');
+  }
+
+  // Accept React.createElement in both React hosts and a text-only DOM factory
+  // in the offline Codex page. No markup is parsed from dashboard values.
+  function workflowPlan(h, spec, { backend, machine, executor, english = false }) {
+    const pick = (zh, en) => english ? en : zh;
+    return h('aside', { className: 'nwf-plan' },
+      h('h3', null, pick('执行计划', 'Execution plan'),
+        h('span', null, spec.steps.length + pick(' 步', ' steps'))),
+      spec.skill && h('code', null, spec.skill),
+      h('ol', null, ...spec.steps.map((label, i) =>
+        h('li', { key: i }, h('span', null, i + 1), label))),
+      h('div', { className: 'nwf-gate' }, h('strong', null, pick('人工确认', 'Human review')), spec.gate),
+      h('div', { className: 'nwf-target' },
+        h('strong', null, executor + ' · ' + (backend || pick('待选后端', 'Select backend'))),
+        machine || pick('未指定机器', 'No machine selected')));
+  }
   // END generated workflow-guide.js
   function renderRuns(root,rows) {
     const summary=element('div','run-summary');
@@ -559,7 +683,15 @@
     summary.append(element('h2','','步骤概览'),metrics);
     root.append(summary);
     if(!rows.length||model.attentionOnly&&!attention) {
-      root.append(element('div','empty',rows.length?'暂无待处理的运行':'暂无工作流运行记录。'));
+      if(rows.length)root.append(element('div','empty','暂无待处理的运行'));
+      else {
+        const start=element('div','nwf-start');
+        const create=element('button','primary','新建 Workflow');
+        create.type='button';
+        create.addEventListener('click',()=>$('tab-new-workflow').click());
+        start.append(element('strong','','暂无工作流运行记录。'),element('span','',Object.values(workflowNames).join(' · ')),create);
+        root.append(start);
+      }
       return;
     }
     const gateNames={reported:'待复核',failed:'核验失败',stale:'需重报',missing:'待上报'};
@@ -587,6 +719,63 @@
     }
     root.append(list);
   }
+  function planElement(tag,props,...children) {
+    const node=element(tag,props?.className);
+    node.append(...children.filter(child=>child!==null&&child!==undefined&&child!==false));
+    return node;
+  }
+  function addOption(node,value,label) {
+    const option=element('option','',label);
+    option.value=value;
+    node.append(option);
+  }
+  addOption($('workflow-executor'),'harness','Harness 原生会话');
+  addOption($('workflow-executor'),'flagscale','FlagScale');
+  let creationScope=resume?.creationScope || null;
+  async function loadCreationBackends(refresh) {
+    const key=JSON.stringify([model.project,model.branch]);
+    if(!refresh && creationScope?.key===key)return;
+    const prior=creationScope?.key===key ? creationScope : null;
+    const scope={key,backends:prior?.backends || [],selected:prior?.selected || ''};
+    creationScope=scope;
+    try {
+      const result=await read('/api/branch-status');
+      if(creationScope!==scope||model.disposed)return;
+      if(!resultError(result) && (!result.body?.branch || result.body.branch===model.branch)) {
+        scope.backends=array(result.body?.backends).map(row=>row?.id).filter(id=>typeof id==='string'&&id);
+      }
+    } catch { /* The browser can still offer cached devices. */ }
+    if(creationScope===scope&&!model.disposed)renderWorkflows(model.state?.running);
+  }
+  function renderCreation(kind) {
+    const project=model.projects.find(row=>row.id===model.project)||{};
+    const spec=creationSpec(kind,project);
+    const select=$('workflow-backend');
+    const ids=new Set(creationScope?.backends);
+    if (creationScope?.selected)ids.add(creationScope.selected);
+    const upgrade=kind==='version_upgrade';
+    if(upgrade)ids.add('cuda');
+    const selected=creationScope?.selected;
+    const backend=ids.has(selected)?selected:upgrade?'cuda':'';
+    select.replaceChildren();
+    if(!upgrade)addOption(select,'','在网页选择目标后端');
+    for(const id of [...ids].sort())addOption(select,id,upgrade&&id==='cuda'?'NVIDIA CUDA':id);
+    select.value=backend;
+    $('workflow-title').textContent='配置 Workflow 运行 · '+(project.label||model.project);
+    $('branch-label').textContent=spec.branch;
+    $('workflow-plan').replaceChildren(workflowPlan(planElement,spec,{
+      backend, executor:$('workflow-executor').value==='flagscale'?'FlagScale':'Harness',machine:'在网页选择执行机器',
+    }));
+    const support=$('workflow-support');
+    support.append(element('p','nwf-check',spec.guide));
+    if(kind==='precision_check') {
+      const fields=element('div');
+      fields.id='workflow-precision';
+      fields.append(element('strong','','精度验收范围 · 在本机网页填写'));
+      for(const [,label,hint] of precisionFields())fields.append(element('p','',label+' · '+hint));
+      support.append(fields);
+    }
+  }
   function renderWorkflows(running) {
     const ready=running&&Boolean(model.project);
     const workflow=ready&&model.tab==='tasks';
@@ -609,6 +798,7 @@
     root.replaceChildren();
     sessions.replaceChildren();
     support.replaceChildren();
+    $('workflow-plan').replaceChildren();
     $('new-workflow').disabled=true;
     if(!workflow||model.error)return;
     const data=object(model.data);
@@ -630,9 +820,17 @@
     const supported=array(data.kinds).includes($('workflow-kind').value);
     $('new-workflow').disabled=!supported||!safeUrl(model.state.dashboardUrl,true);
     if(!supported)support.append(notice('当前看板不支持该工作流','请更新并重启本机看板后刷新。'));
-    else support.append(element('p','muted',workflowGuide($('workflow-kind').value)));
+    else renderCreation($('workflow-kind').value);
   }
-  $('workflow-kind').addEventListener('change',()=>renderWorkflows(model.state?.running));
+  $('workflow-kind').addEventListener('change',()=>{
+    if(creationScope)creationScope.selected='';
+    renderWorkflows(model.state?.running);
+  });
+  $('workflow-backend').addEventListener('change',()=>{
+    if(creationScope)creationScope.selected=$('workflow-backend').value;
+    renderWorkflows(model.state?.running);
+  });
+  $('workflow-executor').addEventListener('change',()=>renderWorkflows(model.state?.running));
   $('new-workflow').addEventListener('click',()=>{
     const base=safeUrl(model.state?.dashboardUrl,true);
     const kind=$('workflow-kind').value;
@@ -642,6 +840,9 @@
     url.searchParams.set('project',model.project);
     url.searchParams.set('kind',kind);
     if(model.branch)url.searchParams.set('branch',model.branch);
+    const backend=$('workflow-backend').value;
+    if(backend && (creationScope?.selected===backend || creationScope?.backends.includes(backend)))url.searchParams.set('backend',backend);
+    if($('workflow-executor').value==='flagscale')url.searchParams.set('executor','flagscale');
     url.hash='tab-new-workflow';
     openLink(url.href);
   });
@@ -659,6 +860,10 @@
     const creating=model.tab==='tasks'&&model.workspace==='new-workflow';
     $('filters').hidden=!progress&&!creating;
     $('workflow-picker').hidden=!creating;
+    $('scope-row').hidden=creating;
+    const slot=creating?$('workflow-branch'):$('scope-actions');
+    if($('branch-field').parentNode!==slot)slot.prepend($('branch-field'));
+    if(!creating)$('branch-label').textContent='分支';
     $('branch-field').hidden=$('filters').hidden;
     if($('filters').hidden)return;
     const data=object(model.data);
@@ -883,6 +1088,7 @@
       script.textContent=runtime.textContent;
       const {tab,workspace,projectView,project,branch}=model;
       window.flWorkbenchResume={nextId,scope:{tab,workspace,projectView,project,branch,attentionOnly:model.attentionOnly},
+        creationScope,executor:$('workflow-executor').value,
         context:model.context,kind:$('workflow-kind').value,upgraded:version!=='__FL_PLUGIN_VERSION__',restartRequired:result.restartRequired};
       dispose();
       document.head.replaceChildren(...fresh.head.childNodes);
@@ -966,6 +1172,7 @@
     model.connected=true;
     $('connection-notice').hidden=true;
     $('workflow-kind').value=resume.kind;
+    $('workflow-executor').value=resume.executor || 'harness';
     announce(resume.restartRequired?'页面已重载。插件服务文件已变更，请重启 Codex 以加载服务端改动。':resume.upgraded?'已更新到 v__FL_PLUGIN_VERSION__，工作台已重载。':'页面已重载。',resume.restartRequired?'warn':'');
     load(true,true);
   } else connect();

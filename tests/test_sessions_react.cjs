@@ -644,6 +644,24 @@ test('Codex links preselect the workflow and branch without starting a run or si
   }
 });
 
+test('Codex handoff respects available backends and keeps unknown targets unselected', async t => {
+  for (const backend of ['ascend', 'removed']) {
+    const p = page(t, '?project=sglang&kind=backend_adapt&branch=dev&backend=' + backend + '&executor=flagscale#tab-new-workflow',
+      ({ url }) => ({
+        '/api/workflow-runs': { runs: [] },
+        '/api/projects': { projects: [{ id: 'sglang', engine: 'sglang' }] },
+        '/api/branches': { branch: 'dev', branches: ['dev'] },
+        '/api/task-options': { backends: ['ascend'] },
+      }[url.pathname] || {}));
+    await wait(() => p.$('#nwf-backend option[value="ascend"]'));
+    assert.equal(p.$('#nwf-backend').value, backend === 'removed' ? '' : backend);
+    assert.equal(p.$('#nwf-executor').value, 'flagscale');
+    assert.equal(p.$('#nwf-submit').disabled, backend === 'removed');
+    assert.match(p.$('.nwf-plan').textContent, /6 步.*infer-sglang-hw-adapt/);
+    assert.equal(p.calls.some(c => c.method === 'POST'), false);
+  }
+});
+
 for (const executor of ['harness', 'flagscale']) {
   test('precision alignment keeps its own goal and selected backend for ' + executor, async (t) => {
     const p = page(t, '?project=p#tab-new-workflow', ({ url }) => ({
@@ -664,7 +682,12 @@ for (const executor of ['harness', 'flagscale']) {
     assert.equal(p.calls.some(c => c.method === 'POST'), false);
     p.select(p.$('#nwf-backend'), 'ascend');
     await wait(() => p.$('#nwf-goal').value === 'precision_check preview');
-    assert.match(p.doc.body.textContent, /环境准备 → 精度对齐报告/);
+    assert.deepEqual([...p.doc.querySelectorAll('.nwf-plan li')].map(li => li.lastChild.textContent), ['环境准备', '精度对齐报告']);
+    assert.match(p.$('.nwf-plan').textContent, /infer-precision-check.*人工复核/);
+    p.input(p.$('#nwf-precision-model'), 'test v1');
+    p.input(p.$('#nwf-precision-baseline'), 'reference v1');
+    p.input(p.$('#nwf-precision-cases'), 'case A');
+    p.input(p.$('#nwf-precision-threshold'), 'error < 0.01');
     p.input(p.$('#nwf-goal'), 'Check reference and candidate');
     p.select(p.$('#nwf-wf-type'), 'version_upgrade');
     assert.equal(p.$('#nwf-goal').value, 'Edited upgrade prompt');
@@ -676,7 +699,9 @@ for (const executor of ['harness', 'flagscale']) {
     const workflow = executor === 'flagscale' ? sent.body.workflow : sent.body;
     assert.equal(workflow.kind, 'precision_check');
     assert.equal(workflow.backend, 'ascend');
-    assert.equal(sent.body.goal, 'Check reference and candidate');
+    assert.equal(sent.body.goal, 'Check reference and candidate\n模型与修订：test v1\n原生基线：reference v1\n测试用例：case A\n验收阈值：error < 0.01');
+    assert.ok(!p.calls.some(c => c.url.href.includes('reference+v1')));
+    assert.equal(p.doc.querySelectorAll('#nwf-precision-model').length, 1);
   });
 }
 

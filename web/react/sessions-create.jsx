@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { workflowTypes } from './sessions-status';
-import { workflowGuide } from './workflow-guide';
+import { creationSpec, precisionFields, workflowGoal, workflowPlan } from './workflow-guide';
 import {
   ModelButton,
   ModelPicker,
@@ -60,13 +60,14 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
     const params = new URLSearchParams(location.search);
     const kind = params.get('kind');
     if (params.get('project') !== pid || !Object.hasOwn(workflowTypes, kind)) return {};
-    return { kind, branch: params.get('branch') };
+    return { kind, branch: params.get('branch'), backend: params.get('backend'),
+      executor: params.get('executor') === 'flagscale' ? 'flagscale' : 'harness' };
   });
   const branches = useResource(scoped('/api/branches', pid)),
     tags = useResource(scoped('/api/upstream-tags', pid));
   const [chosenBranch, setBranch] = useState(null),
     [kind, setKind] = useState(initial.kind || 'version_upgrade'),
-    [executor, setExecutor] = useState('harness');
+    [executor, setExecutor] = useState(initial.executor || 'harness');
   const allBranches =
     branches.data?.branches || [project.status?.branch || branches.data?.branch].filter(Boolean);
   const preferred = initial.branch || project.status?.branch || branches.data?.branch;
@@ -79,7 +80,8 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
   const detail = details.data?.branch === branch ? details.data : null,
     head = detail?.head?.slice(0, 12) || '';
   const [manualUpstream, setUpstream] = useState(null),
-    [backend, setBackend] = useState(initial.kind && initial.kind !== 'version_upgrade' ? '' : 'cuda'),
+    [backend, setBackend] = useState(initial.backend || (initial.kind && initial.kind !== 'version_upgrade' ? '' : 'cuda')),
+    [precision, setPrecision] = useState({}),
     [machine, setMachine] = useState(''),
     [dry, setDry] = useState(false),
     [model, setModel] = useState(''),
@@ -106,7 +108,8 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
       ].filter(Boolean),
     ),
   ].sort();
-  const activeBackend = backends.includes(backend) ? backend : (isUpgrade ? 'cuda' : '');
+  const activeBackend = backends.includes(backend) ? backend : '';
+  const backendIssue = !activeBackend && workflowTypes[kind] + '需要选择一个目标后端。';
   const choices = machines.filter((p) => p.backend === activeBackend && profiles.data?.backends?.includes(activeBackend));
   const chosen = choices.find((p) => p.id === machine && machineUsable(p));
   const [drafts, setDrafts] = useState({}),
@@ -122,6 +125,10 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
   const draft = drafts[kind];
   const editing = draft && !draft.useTemplate;
   const goal = editing ? draft.text : preview?.prompt || '';
+  const submittedGoal = workflowGoal(kind, goal, precision);
+  const spec = creationSpec(kind, project);
+  if (plans?.[kind]?.length) spec.steps = plans[kind];
+  if (preview?.skill) spec.skill = preview.skill;
   // A full edited prompt is sent verbatim. Its embedded branch and backend
   // must be reviewed when the target changes. Short goals are wrapped afresh.
   const stale = editing && goal.trim() && (draft.target !== target ||
@@ -130,7 +137,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
     setDrafts(prev => ({ ...prev, [kind]: value }));
     setResult('');
   }
-  useEffect(() => { setResult(''); }, [scope, executor, dry, machine, model]);
+  useEffect(() => { setResult(''); }, [scope, executor, dry, machine, model, precision]);
   useEffect(() => {
     let live = true;
     if (flag)
@@ -167,11 +174,11 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
     setFailed(false);
     try {
       if (!branch || /\s/.test(branch) || branch.startsWith('-')) throw new Error('请选择有效的目标分支。');
-      if (!isUpgrade && !activeBackend) throw new Error(workflowTypes[kind] + '需要选择一个目标后端。');
+      if (backendIssue) throw new Error(backendIssue);
       if (stale) throw new Error('请先核对提示词中的目标。');
       if (preview?.error) throw new Error(preview.error);
-      const limit = goal.trim().startsWith('本次任务：') ? 8000 : 5000;
-      if (goal.length > limit) throw new Error('当前目标最多允许 ' + limit + ' 个字符。');
+      const limit = submittedGoal.startsWith('本次任务：') ? 8000 : 5000;
+      if (submittedGoal.length > limit) throw new Error('当前目标最多允许 ' + limit + ' 个字符。');
       if (dry) {
         setResult('表单检查通过，未启动运行。未执行环境探测、测试或验收。');
         return;
@@ -190,7 +197,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
         await post('/api/workflow-control', pid, {
           op: 'create',
           branch,
-          goal: goal.trim(),
+          goal: submittedGoal,
           ...workflow,
           machine: chosen ? machineLabel(chosen) : '',
         });
@@ -199,7 +206,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
           provider: 'flagscale',
           profile_id: chosen?.id || '',
           branch,
-          goal: goal.trim() || (kind === 'precision_check' ? '按任务范围完成推理精度对齐。' : '按任务范围完成适配和验收。'),
+          goal: submittedGoal || (kind === 'precision_check' ? '按任务范围完成推理精度对齐。' : '按任务范围完成适配和验收。'),
           session_model: model,
           start: true,
           workflow,
@@ -220,8 +227,9 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
     }
   }
   return (
-    <form className="nwf-form-card" onSubmit={submit}>
-      <h3>配置 Workflow 运行 — {project.label || pid}</h3>
+    <form className="nwf-layout" onSubmit={submit}>
+      <div className="nwf-form-card">
+      <h3>配置 Workflow 运行 · {project.label || pid}</h3>
       <div className="nwf-form-grid">
         <Field id="nwf-wf-type" label="Workflow 类型">
           <select
@@ -237,7 +245,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
             {Object.entries(workflowTypes).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
           </select>
         </Field>
-        <Field id="nwf-branch" label="目标分支" hint="（选择要运行工作流的分支）">
+        <Field id="nwf-branch" label={spec.branch}>
           <select
             id="nwf-branch"
             disabled={!branches.data}
@@ -258,7 +266,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
             )}
           </select>
         </Field>
-        <Field id="nwf-upstream" label="目标上游版本" hint="（可手动输入或从下拉选取）">
+        <Field id="nwf-upstream" label={spec.version}>
           <input
             id="nwf-upstream"
             type="text"
@@ -277,16 +285,18 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
         <Field id="nwf-head" label="插件仓库 HEAD">
           <input type="text" className="mono" id="nwf-head" readOnly value={head || '—'} />
         </Field>
-        <Field id="nwf-backend" label="目标 Backend" hint="（按硬件厂商筛选机器）">
+        <Field id="nwf-backend" label="目标后端" hint="必选">
           <select
             id="nwf-backend"
+            aria-invalid={!!backendIssue}
+            aria-describedby={backendIssue ? 'nwf-backend-error' : undefined}
             value={activeBackend}
             onChange={(e) => {
               setBackend(e.target.value);
               setMachine('');
             }}
           >
-            {!isUpgrade && <option value="">— 选择 Backend（必选）—</option>}
+            {!activeBackend && <option value="">请选择目标后端</option>}
             {backends.map((b) => {
               const hosts = machines.filter((p) => p.backend === b);
               return (
@@ -297,8 +307,9 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
               );
             })}
           </select>
+          {backendIssue && <span className="nwf-error" id="nwf-backend-error">{backendIssue}</span>}
         </Field>
-        <Field id="nwf-machine" label="执行机器" hint="（可选，留空不分配远程设备）">
+        <Field id="nwf-machine" label="执行机器" hint="可选">
           <select
             id="nwf-machine"
             value={chosen?.id || ''}
@@ -307,7 +318,7 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
           >
             <option value="">
               {!activeBackend
-                ? '— 先选择 Backend —'
+                ? '请先选择后端'
                 : profiles.error
                   ? '未指定（设备缓存读取失败）'
                   : profiles.data
@@ -348,11 +359,20 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
           <span>运行模式</span>
           <label className="toggle-row">
             <input type="checkbox" id="nwf-dryrun" checked={dry} onChange={(e) => setDry(e.target.checked)} />
-            <span>模拟运行（dry-run）——不写文件、不创建 worktree，仅校验配置</span>
+            <span>模拟运行 · 仅检查表单</span>
           </label>
         </div>
-        <Field full id="nwf-goal" label="目标与验收要求" hint={preview?.skill}>
-          <span className="nwf-guide">{workflowGuide(kind)}</span>
+        {kind === 'precision_check' && <>
+          <div className="nwf-precision">精度验收范围<small>选填，提交时追加到目标</small></div>
+          {precisionFields().map(([id, label, placeholder]) => (
+            <Field key={id} id={'nwf-precision-' + id} label={label}>
+              <input type="text" id={'nwf-precision-' + id} maxLength={240} placeholder={placeholder}
+                value={precision[id] || ''} onChange={e => setPrecision({ ...precision, [id]: e.target.value })} />
+            </Field>
+          ))}
+        </>}
+        <Field full id="nwf-goal" label="目标与验收要求">
+          <span className="nwf-check">{spec.guide}</span>
           {preview?.error && <Notice error>
             提示词生成失败。{preview.error}{' '}
             <button type="button" className="btn small" onClick={() => {
@@ -362,17 +382,13 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
           </Notice>}
           <textarea
             id="nwf-goal"
-            rows={goal ? Math.min(12, Math.max(5, goal.split('\n').length + 1)) : 4}
+            rows={5}
             maxLength={8000}
             placeholder={kind === 'precision_check' ? '填写待测模型、参考部署、用例和数值容差' : '填写任务范围、验收目标和执行限制'}
             value={goal}
             onChange={e => updateDraft({ text: e.target.value,
               scope: editing ? draft.scope : scope, target: editing ? draft.target : target })}
           />
-          <span className="hint">
-            {(plans?.[kind] || []).join(' → ')}
-            {kind === 'precision_check' && '。最终报告需人工复核。'}
-          </span>
           {stale && <Notice error>
             运行目标已变化，草稿仍保留原内容。请核对分支、后端、版本和基线，或使用当前模板。
             <button type="button" className="btn small" onClick={() => updateDraft({ ...draft, scope, target })}>已核对，保留草稿</button>
@@ -384,18 +400,20 @@ function ProjectForm({ project, plans, online, onStarted, verifiedModel }) {
             </button>}
           </div>}
         </Field>
+      </div>
         <div className="nwf-actions">
-          <button id="nwf-submit" className="btn primary nwf-submit" disabled={busy || !branches.data || !!stale || !!preview?.error}>
+          <button id="nwf-submit" className="btn primary nwf-submit" disabled={busy || !branch || !branches.data || !!backendIssue || !!stale || !!preview?.error}>
             {dry ? '检查表单' : '启动 Workflow 运行'}
           </button>
-          <span className="hint">启动前请确认代码树干净、目标 commit 存在</span>
+          {result ? <small role="status" className={failed ? 'nwf-error' : 'nwf-success'}>{result}</small> :
+            <span className={backendIssue || stale || preview?.error ? 'nwf-error' : 'hint'}>
+              {backendIssue || (stale ? '请先核对提示词中的目标。' : preview?.error ? '请先重新生成提示词。' :
+                dry ? '只校验表单，不创建会话或连接设备。' : '启动前请确认代码树干净、目标 commit 存在')}
+            </span>}
         </div>
-        {result && (
-          <div role="status" className={'nwf-result' + (failed ? ' err' : '')}>
-            {result}
-          </div>
-        )}
       </div>
+      {workflowPlan(React.createElement, spec, { backend: activeBackend, machine: chosen?.label || chosen?.id,
+        executor: flag ? 'FlagScale' : 'Harness' })}
       {picker && (
         <ModelPicker
           value={model}

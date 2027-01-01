@@ -1,4 +1,5 @@
 """Local workflow bridge tests. No model, remote host or GPU required."""
+import json
 import tempfile
 import threading
 import unittest
@@ -12,6 +13,11 @@ from fl_dashboard.services.workflow_runs import PLANS, PR_FORMAT, WorkflowRuns, 
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_offline_creation_plans_match_the_dashboard(self):
+        guide = Path(__file__).resolve().parents[1] / "web/react/workflow-guide.js"
+        plans = guide.read_text(encoding="utf-8").split("const creationPlans = ", 1)[1].split(";", 1)[0]
+        self.assertEqual(json.loads(plans), PLANS)
+
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)

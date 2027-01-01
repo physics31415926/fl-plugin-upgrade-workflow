@@ -428,7 +428,7 @@ const RunItem = memo(function RunItem({ run, project, reload, online, enabled, p
   );
 });
 
-export function WorkflowRuns({ resource, project }) {
+export function WorkflowRuns({ resource, project, onCreate }) {
   const { data, error, reload } = resource,
     [selected, setSelected] = useState(null),
     [selectedStep, setSelectedStep] = useState(null);
@@ -473,7 +473,11 @@ export function WorkflowRuns({ resource, project }) {
             open={key === selected} onToggle={setSelected}
             selectedStep={selectedStep?.run === key ? selectedStep : null} onStep={setSelectedStep} />;
         })}
-        {!runs.length && <div className="empty">{data ? '暂无 Workflow 运行数据' : '正在加载…'}</div>}
+        {!runs.length && !error && (data ? <div className="nwf-start">
+          <strong>暂无 Workflow 运行数据</strong>
+          <span>版本升级 · 单后端适配 · 精度对齐</span>
+          <button type="button" className="btn primary" onClick={onCreate}>新建 Workflow</button>
+        </div> : <div className="empty">正在加载…</div>)}
         {!!runs.length && attentionOnly && !needsAttention && <div className="empty">暂无待处理的运行</div>}
       </div>
     </>

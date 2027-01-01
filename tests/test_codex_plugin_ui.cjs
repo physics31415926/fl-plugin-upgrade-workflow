@@ -260,12 +260,22 @@ test('precision alignment opens a scoped creation form and never issues a launch
   await answerRead(ui, '/api/workflow-runs', { kinds: ['precision_check'], runs: [] })
   assert.equal(ui.node('panel-new-workflow').hidden, false)
   assert.equal(ui.node('panel-workflow').hidden, true)
+  await answerRead(ui, '/api/branch-status', { branch: 'dev', backends: [{ id: 'ascend' }] })
   await ui.change('workflow-kind', 'precision_check')
   await ui.click('new-workflow')
   assert.equal(ui.take('ui/open-link').params.url,
     state.dashboardUrl + 'sessions?project=vllm&kind=precision_check&branch=dev#tab-new-workflow')
   assert(ui.messages.filter(m => m.method === 'tools/call').every(m =>
     ['status', 'read'].includes(m.params.arguments.action)))
+  assert.match(ui.node('workflow-plan').textContent, /8 步.*infer-precision-check.*精度对齐报告/)
+  assert.match(ui.node('workflow-support').textContent, /模型与修订.*原生基线.*测试用例.*验收阈值/)
+  assert.equal(ui.node('branch-label').textContent, '待测分支')
+  await ui.change('workflow-backend', 'ascend')
+  await ui.change('workflow-executor', 'flagscale')
+  assert.match(ui.node('workflow-plan').textContent, /FlagScale · ascend/)
+  await ui.click('new-workflow')
+  assert.equal(ui.take('ui/open-link').params.url,
+    state.dashboardUrl + 'sessions?project=vllm&kind=precision_check&branch=dev&backend=ascend&executor=flagscale#tab-new-workflow')
   await ui.change('branch', 'next')
   assert.equal(ui.node('new-workflow').disabled, true)
   await answerStatus(ui)

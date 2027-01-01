@@ -53,6 +53,8 @@ export async function codexTopbar() {
   // Harness and the web workspace also consume these rules from sessions.html.
   const template = await readFile(new URL('./templates/sessions.html', import.meta.url), 'utf8');
   const picker = template.match(/^    \.nwf-proj-row\{[\s\S]*?(?=^    \/\* main form)/m)?.[0].trimEnd();
+  const creation = template.match(/\/\* main form \*\/[\s\S]*?\/\* end shared creation \*\//)?.[0].replaceAll('\r\n', '\n');
+  if (!creation) throw Error('Missing shared creation styles');
   const styles = template.split(/\r?\n/).filter(line =>
     /^    \.(tabs-nav|tab-btn|run-list|run-item|run-top|run-summary|run-metrics|stats-row|stat|refresh-ts|nwf-section-label)\b/.test(line)
   ).join('\n');
@@ -63,7 +65,7 @@ export async function codexTopbar() {
   if (!styles.includes('.tabs-nav{') || !projectStyles.includes('.hero-content') || !picker) {
     throw Error('Missing shared workspace styles');
   }
-  return [header.outerHTML, '<style>', styles, picker.replaceAll('\r\n', '\n'), projectStyles, '</style>', fragment.lastElementChild.outerHTML].join('\n');
+  return [header.outerHTML, '<style>', styles, creation, picker.replaceAll('\r\n', '\n'), projectStyles, '</style>', fragment.lastElementChild.outerHTML].join('\n');
 }
 
 export async function syncCodexTopbar() {

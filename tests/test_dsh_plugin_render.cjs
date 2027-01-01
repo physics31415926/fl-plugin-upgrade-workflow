@@ -845,6 +845,15 @@ test('upgrade defaults to CUDA independently of adaptation and allows an explici
   tree = change(tree, 'type', 'precision_check')
   assert.equal(select(tree, 'type').props.value, 'precision_check')
   assert.match(text(tree), /same-framework vanilla reference/)
+  assert.equal(find(tree, 'li').length, 8)
+  assert.match(text(tree), /infer-precision-check/)
+  assert.equal(select(tree, 'backend').props.value, '')
+  assert.equal(toggle(tree).props.disabled, true)
+  assert.equal(find(tree, 'input').filter(el => el.props.id?.startsWith('nwf-precision-')).length, 4)
+  assert.equal(find(tree, 'button').at(-1).props.disabled, true)
+  tree = change(tree, 'backend', 'musa')
+  assert.match(text(tree), /Harness · musa/)
+  assert.equal(toggle(tree).props.disabled, false)
   tree = change(tree, 'backend', '')
   assert.match(text(tree), /Select the backend to check for precision alignment/)
 })
@@ -933,6 +942,11 @@ test('workflow execution targets one real session or one dashboard task, never b
   for (const token of ['main', 'cuda', 'v1.2', 'Check kernels']) assert.ok(calls[4][2].includes(token))
   assert.equal(calls[6][1], 'new')
   assert.equal(calls[6][2], true, 'acceptance saved before navigation unmounts the panel')
+  probe.dropCache('launch:demo\u0000receipt')
+  calls.length = 0
+  await launch({ ...form, kind: 'precision_check', precisionBackend: 'cuda', precisionGoal: 'check',
+    precision: { model: 'test', threshold: '0.01' } }, { machines: [MACHINE] }).props.onClick()
+  assert.equal(calls[0][1].goal, 'check\n模型与修订：test\n验收阈值：0.01')
   probe.dropCache('launch:demo\u0000receipt')
   calls.length = 0
   existingTasks = [{ backend: 'cuda', branch: 'main' }]
